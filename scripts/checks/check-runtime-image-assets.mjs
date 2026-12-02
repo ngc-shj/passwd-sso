@@ -6,8 +6,8 @@
  * ## The class
  *
  * `infra/terraform/ecs.tf` runs the migrate task as
- * `node scripts/rls-enforce-preflight.mjs; npx prisma migrate deploy; node
- * scripts/audit-db-grants.mjs`, and `scripts/bootstrap-rds-roles.mjs` is invoked
+ * `node scripts/rls-enforce-preflight.mjs; node node_modules/prisma/build/index.js
+ * migrate deploy; node scripts/audit-db-grants.mjs`, and `scripts/bootstrap-rds-roles.mjs` is invoked
  * via ECS Exec on a fresh environment. These read JSON out of `scripts/checks/`
  * and import shared modules out of `scripts/lib/`. The Dockerfile copies those assets one `COPY` line at a
  * time, so adding a reference to a script and forgetting the `COPY` produces an

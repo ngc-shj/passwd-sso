@@ -48,12 +48,10 @@ const GOOD_SIGS = `jobs:
     steps:
       - run: npm install -g npm@11.16.0 --ignore-scripts
 `;
-const GOOD_DOCKER = `RUN NPM_VER=11.16.0 && npm install -g "npm@\${NPM_VER}"\n`;
 
 let dir;
 let release;
 let sigs;
-let docker;
 
 function runGuard() {
   return spawnSync("bash", [GUARD], {
@@ -62,7 +60,6 @@ function runGuard() {
       ...process.env,
       PUBLISH_TOOLCHAIN_RELEASE_WF: release,
       PUBLISH_TOOLCHAIN_SIGS_WF: sigs,
-      PUBLISH_TOOLCHAIN_DOCKERFILE: docker,
     },
   });
 }
@@ -75,10 +72,8 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "pubtc-"));
   release = join(dir, "release.yml");
   sigs = join(dir, "dependency-signatures.yml");
-  docker = join(dir, "Dockerfile");
   writeFileSync(release, GOOD_RELEASE);
   writeFileSync(sigs, GOOD_SIGS);
-  writeFileSync(docker, GOOD_DOCKER);
 });
 
 afterEach(() => {

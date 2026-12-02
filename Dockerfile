@@ -165,7 +165,9 @@ RUN npx esbuild scripts/audit-chain-verify-worker.ts \
 # Stage 3: Production image
 FROM node:24-alpine@sha256:a0b9bf06e4e6193cf7a0f58816cc935ff8c2a908f81e6f1a95432d679c54fbfd AS runner
 WORKDIR /app
-RUN apk upgrade --no-cache zlib libcrypto3 libssl3 musl musl-utils busybox busybox-binsh ssl_client
+# Upgrade every installed package, not a named list: each Alpine advisory used
+# to need its package added here by hand (zlib, libssl3, musl, then busybox).
+RUN apk upgrade --no-cache
 
 ENV NODE_ENV=production
 
@@ -181,184 +183,23 @@ COPY --from=builder /app/prisma.config.ts ./prisma.config.ts
 # so the generated client always wins over the CLI stage's tree.
 COPY --from=builder /app/node_modules/dotenv ./node_modules/dotenv
 
-# Upgrade npm and patch npm-bundled CVE deps in a single layer.
-# NPM_VER=11.16.0 matches the npm bundled with node:24-alpine (24.18.0) and the
-# release.yml PUBLISH_NPM_VERSION pin — the `npm install -g` is a no-op version-lock,
-# not a real upgrade, so a future base-image bump that ships a different npm is
-# caught by the post-patch `npm -v` assertion.
-# - npm 11.16.0: drops bundled cross-spawn entirely and ships glob 13.x /
-#   minimatch 10.x, closing CVE-2024-21538, CVE-2025-64756,
-#   CVE-2026-26996/27903/27904.
-# - tar >=7.5.21: closes CVE-2026-31802 (fixed 7.5.11), CVE-2026-59874
-#   (malformed tar-header DoS, fixed 7.5.18), CVE-2026-59873 (gzip-bomb DoS,
-#   fixed 7.5.19) and CVE-2026-73566 (long-path DoS, affects <= 7.5.20, fixed
-#   7.5.21). The 2026-12 tar advisories are fixed only in tar 8, a rewritten
-#   API no npm release bundles yet; they are listed in .trivyignore. Do not
-#   raise this pin to 7.5.22-7.5.24: those close one of them (CVE-2026-140242)
-#   but fall inside four more (>= 7.5.22, < 8.0.0).
-#   npm 11.16.0 ships tar 7.5.15 under its own node_modules, so the
-#   patch block below force-upgrades it. Note the pin has to move for each new
-#   advisory: the block installs an exact version, so a CVE against the pinned
-#   version is not covered by "we already patch tar".
-# - picomatch >=4.0.4: closes CVE-2026-33671. npm 11.16.0 already bundles 4.0.4
-#   (nested under tinyglobby), so the patch is a no-op skip — kept as a
-#   fail-closed tripwire in case a future npm regresses it.
-# - sigstore >=4.1.1: closes CVE-2026-48815 (certificateOIDs verification
-#   constraints silently dropped). npm 11.16.0 already bundles 4.1.1, so the
-#   patch is a no-op skip — kept as a fail-closed tripwire.
-# - undici >=6.28.0: closes CVE-2026-12151 (unbounded memory growth via
-#   WebSocket → DoS). npm 11.16.0 bundles 6.26.0. The app's own top-level undici
-#   is already 7.28.0 (also fixed); this patches npm's bundled copy, which Trivy
-#   reports separately.
-# - pacote >=21.5.1: closes CVE-2026-9496 (High, DoS via addGitSha; range
-#   >= 11.2.7, < 21.5.1). npm 11.16.0 bundles 21.5.0, so this patch is doing
-#   real work. pacote is npm's own package fetcher and appears nowhere in any
-#   package-lock.json — Trivy sees it only because it scans the image, which is
-#   why it surfaced here and not in the dependency-audit jobs.
-# - brace-expansion >=5.0.9: closes CVE-2026-13149 (exponential-time DoS),
-#   GHSA-mh99-v99m-4gvg (unbounded expansion → OOM, range <=5.0.7) AND
-#   GHSA-rgw5-rvv9-x895 / CVE-2026-69152, whose range is 4.0.0 – 5.0.8
-#   INCLUSIVE — so each pin in turn has been inside the next advisory's band.
-#   That has now happened twice; the version here is a floor to raise, not a
-#   value to trust because it was once correct.
-#   npm 11.16.0 bundles 5.0.6, so this patch is doing real work. The app's own
-#   copy is pinned separately via the package.json overrides block; this patches
-#   npm's bundled copy, which Trivy scans as part of the image.
-# Patch blocks fail-closed (exit 1) when expected directories disappear, so a
-# silent npm-layout drift cannot reintroduce the CVEs.
-# `--ignore-scripts` on the global npm upgrade limits root-execution blast
-# radius if the registry is compromised. Cache is cleared at the end to avoid
-# shipping the downloaded tarballs in the final layer.
-# PRISMA_VER is pinned to the package-lock.json `prisma` version (the CLI the
-# `migrate` compose service runs); a floating `latest` here breaks build
-# reproducibility and risks CLI/generated-client skew. Kept in lockstep with the
-# lockfile by scripts/checks/check-dockerfile-prisma-pin.sh.
-RUN TAR_VER=7.5.21 && \
-    PICOMATCH_VER=4.0.4 && \
-    SIGSTORE_VER=4.1.1 && \
-    BE_VER=5.0.12 && \
-    UNDICI_VER=6.29.1 && \
-    IPADDR_VER=10.4.0 && \
-    PACOTE_VER=21.5.1 && \
-    NPM_VER=11.16.0 && \
-    npm install -g "npm@${NPM_VER}" --loglevel=error --ignore-scripts && \
-    TAR_DIR=/usr/local/lib/node_modules/npm/node_modules/tar && \
-    if [ -d "$TAR_DIR" ]; then \
-      CURRENT=$(node -p "require('${TAR_DIR}/package.json').version") && \
-      if [ "$(printf '%s\n' "$TAR_VER" "$CURRENT" | sort -V | head -n1)" != "$TAR_VER" ]; then \
-        cd "$TAR_DIR" && \
-        npm pack "tar@${TAR_VER}" --quiet && \
-        tar xzf "tar-${TAR_VER}.tgz" --strip-components=1 && \
-        rm -f "tar-${TAR_VER}.tgz" && \
-        node -e "const v=require('./package.json').version;if(v!=='${TAR_VER}'){console.error('tar patch failed: got '+v);process.exit(1)}"; \
-      else \
-        echo "tar ${CURRENT} already >= ${TAR_VER}, skipping patch"; \
-      fi; \
-    else \
-      echo "ERROR: tar directory not found at ${TAR_DIR}; npm layout changed, re-verify patch path" >&2 && exit 1; \
-    fi && \
-    PICOMATCH_DIR=/usr/local/lib/node_modules/npm/node_modules/tinyglobby/node_modules/picomatch && \
-    if [ -d "$PICOMATCH_DIR" ]; then \
-      CURRENT=$(node -p "require('${PICOMATCH_DIR}/package.json').version") && \
-      if [ "$(printf '%s\n' "$PICOMATCH_VER" "$CURRENT" | sort -V | head -n1)" != "$PICOMATCH_VER" ]; then \
-        cd "$PICOMATCH_DIR" && \
-        npm pack "picomatch@${PICOMATCH_VER}" --quiet && \
-        tar xzf "picomatch-${PICOMATCH_VER}.tgz" --strip-components=1 && \
-        rm -f "picomatch-${PICOMATCH_VER}.tgz" && \
-        node -e "const v=require('./package.json').version;if(v!=='${PICOMATCH_VER}'){console.error('picomatch patch failed: got '+v);process.exit(1)}"; \
-      else \
-        echo "picomatch ${CURRENT} already >= ${PICOMATCH_VER}, skipping patch"; \
-      fi; \
-    else \
-      echo "ERROR: picomatch directory not found at ${PICOMATCH_DIR}; npm layout changed, re-verify patch path" >&2 && exit 1; \
-    fi && \
-    SIGSTORE_DIR=/usr/local/lib/node_modules/npm/node_modules/sigstore && \
-    if [ -d "$SIGSTORE_DIR" ]; then \
-      CURRENT=$(node -p "require('${SIGSTORE_DIR}/package.json').version") && \
-      if [ "$(printf '%s\n' "$SIGSTORE_VER" "$CURRENT" | sort -V | head -n1)" != "$SIGSTORE_VER" ]; then \
-        cd "$SIGSTORE_DIR" && \
-        npm pack "sigstore@${SIGSTORE_VER}" --quiet && \
-        tar xzf "sigstore-${SIGSTORE_VER}.tgz" --strip-components=1 && \
-        rm -f "sigstore-${SIGSTORE_VER}.tgz" && \
-        node -e "const v=require('./package.json').version;if(v!=='${SIGSTORE_VER}'){console.error('sigstore patch failed: got '+v);process.exit(1)}"; \
-      else \
-        echo "sigstore ${CURRENT} already >= ${SIGSTORE_VER}, skipping patch"; \
-      fi; \
-    else \
-      echo "ERROR: sigstore directory not found at ${SIGSTORE_DIR}; npm layout changed, re-verify patch path" >&2 && exit 1; \
-    fi && \
-    BE_DIR=/usr/local/lib/node_modules/npm/node_modules/brace-expansion && \
-    if [ -d "$BE_DIR" ]; then \
-      CURRENT=$(node -p "require('${BE_DIR}/package.json').version") && \
-      if [ "$(printf '%s\n' "$BE_VER" "$CURRENT" | sort -V | head -n1)" != "$BE_VER" ]; then \
-        cd "$BE_DIR" && \
-        npm pack "brace-expansion@${BE_VER}" --quiet && \
-        tar xzf "brace-expansion-${BE_VER}.tgz" --strip-components=1 && \
-        rm -f "brace-expansion-${BE_VER}.tgz" && \
-        node -e "const v=require('./package.json').version;if(v!=='${BE_VER}'){console.error('brace-expansion patch failed: got '+v);process.exit(1)}"; \
-      else \
-        echo "brace-expansion ${CURRENT} already >= ${BE_VER}, skipping patch"; \
-      fi; \
-    else \
-      echo "ERROR: brace-expansion directory not found at ${BE_DIR}; npm layout changed, re-verify patch path" >&2 && exit 1; \
-    fi && \
-    PACOTE_DIR=/usr/local/lib/node_modules/npm/node_modules/pacote && \
-    if [ -d "$PACOTE_DIR" ]; then \
-      CURRENT=$(node -p "require('${PACOTE_DIR}/package.json').version") && \
-      if [ "$(printf '%s\n' "$PACOTE_VER" "$CURRENT" | sort -V | head -n1)" != "$PACOTE_VER" ]; then \
-        cd "$PACOTE_DIR" && \
-        npm pack "pacote@${PACOTE_VER}" --quiet && \
-        tar xzf "pacote-${PACOTE_VER}.tgz" --strip-components=1 && \
-        rm -f "pacote-${PACOTE_VER}.tgz" && \
-        node -e "const v=require('./package.json').version;if(v!=='${PACOTE_VER}'){console.error('pacote patch failed: got '+v);process.exit(1)}"; \
-      else \
-        echo "pacote ${CURRENT} already >= ${PACOTE_VER}, skipping patch"; \
-      fi; \
-    else \
-      echo "ERROR: pacote directory not found at ${PACOTE_DIR}; npm layout changed, re-verify patch path" >&2 && exit 1; \
-    fi && \
-    IPADDR_DIR=/usr/local/lib/node_modules/npm/node_modules/ip-address && \
-    if [ -d "$IPADDR_DIR" ]; then \
-      CURRENT=$(node -p "require('${IPADDR_DIR}/package.json').version") && \
-      if [ "$(printf '%s\n' "$IPADDR_VER" "$CURRENT" | sort -V | head -n1)" != "$IPADDR_VER" ]; then \
-        cd "$IPADDR_DIR" && \
-        npm pack "ip-address@${IPADDR_VER}" --quiet && \
-        tar xzf "ip-address-${IPADDR_VER}.tgz" --strip-components=1 && \
-        rm -f "ip-address-${IPADDR_VER}.tgz" && \
-        node -e "const v=require('./package.json').version;if(v!=='${IPADDR_VER}'){console.error('ip-address patch failed: got '+v);process.exit(1)}"; \
-      else \
-        echo "ip-address ${CURRENT} already >= ${IPADDR_VER}, skipping patch"; \
-      fi; \
-    else \
-      echo "ERROR: ip-address directory not found at ${IPADDR_DIR}; npm layout changed, re-verify patch path" >&2 && exit 1; \
-    fi && \
-    UNDICI_DIR=/usr/local/lib/node_modules/npm/node_modules/undici && \
-    if [ -d "$UNDICI_DIR" ]; then \
-      CURRENT=$(node -p "require('${UNDICI_DIR}/package.json').version") && \
-      if [ "$(printf '%s\n' "$UNDICI_VER" "$CURRENT" | sort -V | head -n1)" != "$UNDICI_VER" ]; then \
-        cd "$UNDICI_DIR" && \
-        npm pack "undici@${UNDICI_VER}" --quiet && \
-        tar xzf "undici-${UNDICI_VER}.tgz" --strip-components=1 && \
-        rm -f "undici-${UNDICI_VER}.tgz" && \
-        node -e "const v=require('./package.json').version;if(v!=='${UNDICI_VER}'){console.error('undici patch failed: got '+v);process.exit(1)}"; \
-      else \
-        echo "undici ${CURRENT} already >= ${UNDICI_VER}, skipping patch"; \
-      fi; \
-    else \
-      echo "ERROR: undici directory not found at ${UNDICI_DIR}; npm layout changed, re-verify patch path" >&2 && exit 1; \
-    fi && \
-    cd / && \
-    npm cache clean --force >/dev/null 2>&1 && \
-    rm -rf /root/.npm /tmp/* && \
-    # Post-patch invariant assertion: fail the build if any expected version is missing.
-    [ "$(npm -v)" = "${NPM_VER}" ] && \
-    node -e "const v=require('/usr/local/lib/node_modules/npm/node_modules/tar/package.json').version,c=v.split('.').map(Number),m='${TAR_VER}'.split('.').map(Number);for(let i=0;i<m.length;i++){const a=c[i]||0;if(a>m[i])break;if(a<m[i]){console.error('tar still '+v);process.exit(1)}}" && \
-    node -e "const v=require('/usr/local/lib/node_modules/npm/node_modules/tinyglobby/node_modules/picomatch/package.json').version,c=v.split('.').map(Number),m='${PICOMATCH_VER}'.split('.').map(Number);for(let i=0;i<m.length;i++){const a=c[i]||0;if(a>m[i])break;if(a<m[i]){console.error('picomatch still '+v);process.exit(1)}}" && \
-    node -e "const v=require('/usr/local/lib/node_modules/npm/node_modules/sigstore/package.json').version,c=v.split('.').map(Number),m='${SIGSTORE_VER}'.split('.').map(Number);for(let i=0;i<m.length;i++){const a=c[i]||0;if(a>m[i])break;if(a<m[i]){console.error('sigstore still '+v);process.exit(1)}}" && \
-    node -e "const v=require('/usr/local/lib/node_modules/npm/node_modules/brace-expansion/package.json').version,c=v.split('.').map(Number),m='${BE_VER}'.split('.').map(Number);for(let i=0;i<m.length;i++){const a=c[i]||0;if(a>m[i])break;if(a<m[i]){console.error('brace-expansion still '+v);process.exit(1)}}" && \
-    node -e "const v=require('/usr/local/lib/node_modules/npm/node_modules/pacote/package.json').version,c=v.split('.').map(Number),m='${PACOTE_VER}'.split('.').map(Number);for(let i=0;i<m.length;i++){const a=c[i]||0;if(a>m[i])break;if(a<m[i]){console.error('pacote still '+v);process.exit(1)}}" && \
-    node -e "const v=require('/usr/local/lib/node_modules/npm/node_modules/undici/package.json').version,c=v.split('.').map(Number),m='${UNDICI_VER}'.split('.').map(Number);for(let i=0;i<m.length;i++){const a=c[i]||0;if(a>m[i])break;if(a<m[i]){console.error('undici still '+v);process.exit(1)}}" && \
-    node -e "const v=require('/usr/local/lib/node_modules/npm/node_modules/ip-address/package.json').version,c=v.split('.').map(Number),m='${IPADDR_VER}'.split('.').map(Number);for(let i=0;i<m.length;i++){const a=c[i]||0;if(a>m[i])break;if(a<m[i]){console.error('ip-address still '+v);process.exit(1)}}"
+# Remove the base image's package managers (npm, npx, corepack, yarn). Nothing
+# in this image installs packages at runtime: the app and workers run with
+# `node`, and the migrate task runs the Prisma CLI copied in below as
+# `node node_modules/prisma/build/index.js` (infra/terraform/ecs.tf,
+# docker-compose.yml). npm's bundled dependencies were the image's recurring
+# CVE source (tar, pacote, undici, brace-expansion, ...); patching them in
+# place stopped working when tar's fixes landed only in tar 8, which no npm
+# release bundles. Removing them closes that class instead of tracking it.
+# The assertion fails the build if a base-image change brings one back.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v* && \
+    for bin in npm npx corepack yarn yarnpkg; do \
+      if command -v "$bin" >/dev/null 2>&1; then echo "ERROR: $bin still present" >&2; exit 1; fi; \
+    done && \
+    [ -z "$(ls -A /usr/local/lib/node_modules)" ] && \
+    [ -z "$(ls -d /opt/yarn* 2>/dev/null)" ]
 
 # Prisma CLI: COPY the self-contained closure from the dedicated `prisma-cli`
 # stage (isolated npm install with .npmrc), NOT a runner-side `npm install`
