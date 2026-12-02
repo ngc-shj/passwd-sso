@@ -117,6 +117,36 @@ describe("useEmergencyVault", () => {
     act(() => result.current.setExpandedId("x"));
     expect(result.current.expandedId).toBe("x");
   });
+
+  it("drops a superseded grant's decrypt that resolves after the grant changed", async () => {
+    const stale = await buildEmergencyVaultFixture([{ id: "old", overview: { title: "Old" }, blob: {} }]);
+    const current = await buildEmergencyVaultFixture([{ id: "new", overview: { title: "New" }, blob: {} }]);
+    let releaseStale: (res: Response) => void = () => {};
+    const staleVault = new Promise<Response>((resolve) => {
+      releaseStale = resolve;
+    });
+    mockFetchApi.mockImplementation(async (path: string) => {
+      const fx = path.includes("/grant-1/") ? stale : current;
+      if (path.endsWith("/grant-1/vault")) return staleVault;
+      return path.endsWith("/vault/entries") ? json(fx.entriesBody) : json(fx.vaultBody);
+    });
+    mockUseVault.mockReturnValue({ status: VAULT_STATUS.UNLOCKED, encryptionKey: current.granteeEncryptionKey });
+    const { result, rerender } = renderHook(({ grantId }) => useEmergencyVault(grantId), {
+      initialProps: { grantId: "grant-1" },
+    });
+    rerender({ grantId: "grant-2" });
+    await waitFor(() => expect(result.current.entries.map((e) => e.card.id)).toEqual(["new"]));
+
+    await act(async () => releaseStale(json(stale.vaultBody)));
+
+    // Unfixed, the stale run decrypts grant-1 and replaces the list within this
+    // window; the red run of this test is the positive control for it.
+    await expect(
+      waitFor(() => expect(result.current.entries.map((e) => e.card.id)).toEqual(["old"]), { timeout: 1000 }),
+    ).rejects.toThrow();
+    expect(result.current.entries.map((e) => e.card.id)).toEqual(["new"]);
+  });
+
   describe("key-material wiping", () => {
     // The fixture's owner secret key (buildEmergencyVaultFixture) and grantee
     // vault key seed.

@@ -90,17 +90,23 @@ export function useEmergencyVault(grantId: string) {
   useEffect(() => {
     if (vaultStatus !== VAULT_STATUS.UNLOCKED || !encryptionKey) return;
 
+    // A run superseded by a grant change (or unmounted) must not write its
+    // grant's list, error or owner key over the current one.
+    let cancelled = false;
     const decryptEntries = async () => {
       try {
         // 1. Fetch ECDH data
         const vaultRes = await fetchApi(apiPath.emergencyGrantVault(grantId));
+        if (cancelled) return;
         if (!vaultRes.ok) {
           const body = await readApiErrorBody(vaultRes);
+          if (cancelled) return;
           setError(t(eaErrorToI18nKey(body?.error)));
           setLoading(false);
           return;
         }
         const vaultData = await vaultRes.json();
+        if (cancelled) return;
         setOwnerName(vaultData.owner?.name || vaultData.owner?.email || "");
         ownerIdRef.current = vaultData.ownerId;
 
@@ -144,10 +150,12 @@ export function useEmergencyVault(grantId: string) {
         const ownerEncKey = await deriveEncryptionKey(ownerSecretKey).finally(() =>
           ownerSecretKey.fill(0),
         );
+        if (cancelled) return;
         ownerEncKeyRef.current = ownerEncKey;
 
         // 5. Fetch encrypted entries
         const entriesRes = await fetchApi(apiPath.emergencyGrantVaultEntries(grantId));
+        if (cancelled) return;
         if (!entriesRes.ok) {
           setError(t("networkError"));
           setLoading(false);
@@ -206,16 +214,20 @@ export function useEmergencyVault(grantId: string) {
           }
         }
 
+        if (cancelled) return;
         setDecryptFailCount(failCount);
         setEntries(decrypted);
       } catch {
-        setError(t("networkError"));
+        if (!cancelled) setError(t("networkError"));
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     void decryptEntries();
+    return () => {
+      cancelled = true;
+    };
   }, [vaultStatus, encryptionKey, grantId, t]);
 
   // Clear crypto refs on unmount
