@@ -143,7 +143,7 @@
   },
   "overrides": {
     "lodash": "^4.18.1",
-    "cross-spawn": "7.0.6",
+    "cross-spawn": "^7.1.0",
     "@babel/core": "^7.29.6",
     "nodemailer": "^10.1.4",
     "effect": "^3.22.1",
@@ -161,6 +161,6 @@
     "nanoid": "^3.3.18",
     "sharp": "^0.35.5",
     "postcss-selector-parser@<7.1.6": "^7.1.6",
-    "minimatch@>=7.0.0 <11.0.1": "^11.0.1"
+    "minimatch@>=7.0.0 <11.0.8": "^11.0.8"
   }
 }
