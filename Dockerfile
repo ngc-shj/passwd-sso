@@ -165,7 +165,7 @@ RUN npx esbuild scripts/audit-chain-verify-worker.ts \
 # Stage 3: Production image
 FROM node:24-alpine@sha256:a0b9bf06e4e6193cf7a0f58816cc935ff8c2a908f81e6f1a95432d679c54fbfd AS runner
 WORKDIR /app
-RUN apk upgrade --no-cache zlib libcrypto3 libssl3 musl musl-utils
+RUN apk upgrade --no-cache zlib libcrypto3 libssl3 musl musl-utils busybox busybox-binsh ssl_client
 
 ENV NODE_ENV=production
 
@@ -192,7 +192,11 @@ COPY --from=builder /app/node_modules/dotenv ./node_modules/dotenv
 # - tar >=7.5.21: closes CVE-2026-31802 (fixed 7.5.11), CVE-2026-59874
 #   (malformed tar-header DoS, fixed 7.5.18), CVE-2026-59873 (gzip-bomb DoS,
 #   fixed 7.5.19) and CVE-2026-73566 (long-path DoS, affects <= 7.5.20, fixed
-#   7.5.21). npm 11.16.0 ships tar 7.5.15 under its own node_modules, so the
+#   7.5.21). The 2026-12 tar advisories are fixed only in tar 8, a rewritten
+#   API no npm release bundles yet; they are listed in .trivyignore. Do not
+#   raise this pin to 7.5.22-7.5.24: those close one of them (CVE-2026-140242)
+#   but fall inside four more (>= 7.5.22, < 8.0.0).
+#   npm 11.16.0 ships tar 7.5.15 under its own node_modules, so the
 #   patch block below force-upgrades it. Note the pin has to move for each new
 #   advisory: the block installs an exact version, so a CVE against the pinned
 #   version is not covered by "we already patch tar".

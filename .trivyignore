@@ -20,3 +20,24 @@ CVE-2026-23950
 CVE-2026-24842
 CVE-2026-26960
 CVE-2026-29786
+
+# node-tar 2026-12 advisories (npm's bundled copy, not app deps). Fixed only in
+# tar 8.0, a rewritten API (no streams/callbacks) that npm does not bundle as of
+# npm 12.2.3 (tar ^7.5.22), so it cannot be patched in like the Dockerfile's
+# other npm-bundled pins. Exposure: npm/npx extracting a crafted tarball inside
+# the container; the runtime only runs `npx prisma migrate deploy`, which
+# resolves the locally installed CLI and extracts nothing. Remove these once
+# npm bundles tar >= 8.0.2.
+CVE-2026-140234
+CVE-2026-140235
+CVE-2026-140236
+CVE-2026-140238
+CVE-2026-140239
+CVE-2026-140240
+CVE-2026-140242
+CVE-2026-140244
+CVE-2026-140245
+CVE-2026-140246
+CVE-2026-140247
+CVE-2026-140249
+CVE-2026-140250
