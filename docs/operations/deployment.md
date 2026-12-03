@@ -136,8 +136,9 @@ It builds/pushes an immutable git-SHA tag, runs `terraform apply
 
 ### The migrate task: preflight and mode audit
 
-The migrate task runs `node scripts/rls-enforce-preflight.mjs; npx prisma migrate
-deploy; node scripts/audit-db-grants.mjs`, in that order.
+The migrate task runs `node scripts/rls-enforce-preflight.mjs; node node_modules/prisma/build/index.js migrate
+deploy; node scripts/audit-db-grants.mjs`, in that order. The image ships no npm or
+npx, so the Prisma CLI is run with `node` directly.
 
 **Preflight.** While migration `20261114000500_rls_bypass_enforce` (the one that
 makes the RLS bypass enforcing) is pending on a database that already holds
@@ -1308,9 +1309,9 @@ service is advanced. If it exits non-zero:
 4. Resolve the failed migration, via the migrate task (ECS Exec — see
    `infra/terraform/README.md`):
    - Statements were applied and the schema is now correct →
-     `npx prisma migrate resolve --applied <migration_name>`
+     `node node_modules/prisma/build/index.js migrate resolve --applied <migration_name>`
    - Nothing was applied, or you manually reverted the partial effects →
-     `npx prisma migrate resolve --rolled-back <migration_name>`, then fix the
+     `node node_modules/prisma/build/index.js migrate resolve --rolled-back <migration_name>`, then fix the
      migration SQL.
 5. Re-run `./scripts/deploy.sh`. The immutable git-SHA tag already exists in ECR,
    so the build/push is skipped (retry-safe), and already-applied migrations are
@@ -1546,7 +1547,7 @@ installed. A privilege granted to a worker out of band is therefore **not**
 removed by re-running the bootstrap.
 
 Detection runs automatically on **every deploy**: the migrate task's command is
-`node scripts/rls-enforce-preflight.mjs`, `npx prisma migrate deploy`, then
+`node scripts/rls-enforce-preflight.mjs`, `node node_modules/prisma/build/index.js migrate deploy`, then
 `node scripts/audit-db-grants.mjs` under `set -e` (`infra/terraform/ecs.tf`), so a migration that grants more than the manifest
 sanctions fails the migrate task — and `deploy.sh` aborts before any service is
 advanced. The audit needs a DDL-capable connection and RDS admits only the ECS

@@ -338,7 +338,7 @@ resource "aws_ecs_task_definition" "migrate" {
       # `set -e` via sh -c so a non-zero audit propagates as the task exit code.
       command = [
         "sh", "-c",
-        "set -e; node scripts/rls-enforce-preflight.mjs; npx prisma migrate deploy; node scripts/audit-db-grants.mjs"
+        "set -e; node scripts/rls-enforce-preflight.mjs; node node_modules/prisma/build/index.js migrate deploy; node scripts/audit-db-grants.mjs"
       ]
       logConfiguration = {
         logDriver = "awslogs"

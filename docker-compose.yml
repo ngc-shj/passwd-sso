@@ -176,7 +176,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    command: ["npx", "prisma", "migrate", "deploy"]
+    command: ["node", "node_modules/prisma/build/index.js", "migrate", "deploy"]
     restart: "no"
     logging: *default-logging
     networks:

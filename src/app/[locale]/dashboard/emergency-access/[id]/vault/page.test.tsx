@@ -29,10 +29,13 @@ const { mockFetchApi, mockUseVault, mockPush, cardProps } = vi.hoisted(() => ({
   cardProps: new Map<string, CardProps>(),
 }));
 
-vi.mock("next-intl", () => ({
-  useTranslations: () => (key: string, values?: Record<string, unknown>) =>
-    values ? `${key}(${JSON.stringify(values)})` : key,
-}));
+// A stable translator, as next-intl's is: the decrypt effect depends on `t`,
+// so a fresh function per render would rerun it on every state update.
+vi.mock("next-intl", () => {
+  const t = (key: string, values?: Record<string, unknown>) =>
+    values ? `${key}(${JSON.stringify(values)})` : key;
+  return { useTranslations: () => t };
+});
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "grant-1" }),
 }));

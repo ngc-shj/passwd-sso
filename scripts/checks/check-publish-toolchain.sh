@@ -13,10 +13,11 @@
 #     - The declared PUBLISH_NPM_VERSION must meet Trusted Publishing's floor
 #       (npm >= 11.5.1).
 #
-# Dockerfile / dependency-signatures.yml pin npm for their OWN roles (runtime
-# migration tooling; the signature verifier). They are intentionally NOT required
-# to equal the publish npm — each trust domain pins what it needs. This script
-# only asserts they ARE pinned (no floating `latest`), not that they match.
+# dependency-signatures.yml pins npm for its OWN role (the signature verifier).
+# It is intentionally NOT required to equal the publish npm — each trust domain
+# pins what it needs. This script only asserts it IS pinned (no floating
+# `latest`), not that it matches. The runtime image ships no npm at all (the
+# Dockerfile removes it and fails its build if one remains), so it has no pin.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel 2>/dev/null || (cd "$(dirname "$0")/../.." && pwd))"
@@ -25,7 +26,6 @@ cd "$(git rev-parse --show-toplevel 2>/dev/null || (cd "$(dirname "$0")/../.." &
 # guard against fixture files without mutating tracked ones.
 RELEASE_WF="${PUBLISH_TOOLCHAIN_RELEASE_WF:-.github/workflows/release.yml}"
 SIGS_WF="${PUBLISH_TOOLCHAIN_SIGS_WF:-.github/workflows/dependency-signatures.yml}"
-DOCKERFILE="${PUBLISH_TOOLCHAIN_DOCKERFILE:-Dockerfile}"
 
 fail() {
   echo "ERROR: $1"
@@ -89,7 +89,7 @@ if grep -vE '^\s*#' "$RELEASE_WF" | grep -E 'npm\s+install\s+-g\s+npm@' >/dev/nu
   fail "release.yml: 'npm install -g npm@...' present — the publish toolchain must use the npm bundled with the pinned Node distribution, not a registry fetch"
 fi
 
-# --- Verifier & Docker: each pinned for its own role (no cross-domain identity)-
+# --- Verifier: pinned for its own role (no cross-domain identity) -------------
 
 if [ -f "$SIGS_WF" ]; then
   sigs_npm=$(grep -oE 'npm@[0-9]+\.[0-9]+\.[0-9]+' "$SIGS_WF" | head -1 | cut -d@ -f2 || true)
@@ -97,9 +97,4 @@ if [ -f "$SIGS_WF" ]; then
   ver_ge "$sigs_npm" "11.5.1" || fail "$SIGS_WF: npm@$sigs_npm is too old to verify current attestation formats (>= 11.5.1)"
 fi
 
-if [ -f "$DOCKERFILE" ]; then
-  docker_npm=$(grep -oE 'NPM_VER=[0-9]+\.[0-9]+\.[0-9]+' "$DOCKERFILE" | head -1 | cut -d= -f2 || true)
-  [ -n "$docker_npm" ] || fail "$DOCKERFILE: npm must be version-pinned (NPM_VER=X.Y.Z), not floating"
-fi
-
-echo "OK (publish toolchain: Node $node_pin / npm $npm_pin bundled, no registry npm install; verifier & Docker npm pinned per role)"
+echo "OK (publish toolchain: Node $node_pin / npm $npm_pin bundled, no registry npm install; verifier npm pinned per role)"

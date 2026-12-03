@@ -34,7 +34,7 @@ function commandViolations(tf: TerraformConfig): string[] {
   const migrate = taskContainers(tf).find((c) => c.task === "migrate" && c.container.name === "migrate")?.container;
   const script = migrate?.command?.[2] ?? "";
   const preflight = script.indexOf("node scripts/rls-enforce-preflight.mjs");
-  const migration = script.indexOf("npx prisma migrate deploy");
+  const migration = script.indexOf("node node_modules/prisma/build/index.js migrate deploy");
   const audit = script.indexOf("node scripts/audit-db-grants.mjs");
   const out: string[] = [];
   if (!script.startsWith("set -e;")) out.push("command does not start with set -e");
@@ -62,7 +62,7 @@ function edited(from: string, to: string): TerraformConfig {
 
 describe("migrate task wiring", () => {
   const tf = new TerraformConfig(TERRAFORM_DIR);
-  const COMMAND = "set -e; node scripts/rls-enforce-preflight.mjs; npx prisma migrate deploy; node scripts/audit-db-grants.mjs";
+  const COMMAND = "set -e; node scripts/rls-enforce-preflight.mjs; node node_modules/prisma/build/index.js migrate deploy; node scripts/audit-db-grants.mjs";
   const MIGRATE_SECRET_ANCHOR = '{ name = "MIGRATION_DATABASE_URL", valueFrom = "${aws_secretsmanager_secret.app.arn}:MIGRATION_DATABASE_URL::" },';
   const SECRET_ANCHOR = '{ name = "VERIFIER_PEPPER_KEY", valueFrom = "${aws_secretsmanager_secret.app.arn}:VERIFIER_PEPPER_KEY::" },';
 
@@ -71,22 +71,22 @@ describe("migrate task wiring", () => {
   });
 
   it("catches the migration running before the preflight", () => {
-    const swapped = edited(COMMAND, "set -e; npx prisma migrate deploy; node scripts/rls-enforce-preflight.mjs; node scripts/audit-db-grants.mjs");
+    const swapped = edited(COMMAND, "set -e; node node_modules/prisma/build/index.js migrate deploy; node scripts/rls-enforce-preflight.mjs; node scripts/audit-db-grants.mjs");
     expect(commandViolations(swapped)).toEqual(["preflight runs after the migration"]);
   });
 
   it("catches the command losing set -e", () => {
-    const lax = edited(COMMAND, "node scripts/rls-enforce-preflight.mjs; npx prisma migrate deploy; node scripts/audit-db-grants.mjs");
+    const lax = edited(COMMAND, "node scripts/rls-enforce-preflight.mjs; node node_modules/prisma/build/index.js migrate deploy; node scripts/audit-db-grants.mjs");
     expect(commandViolations(lax)).toEqual(["command does not start with set -e"]);
   });
 
   it("catches the grant audit running before the migration", () => {
-    const early = edited(COMMAND, "set -e; node scripts/rls-enforce-preflight.mjs; node scripts/audit-db-grants.mjs; npx prisma migrate deploy");
+    const early = edited(COMMAND, "set -e; node scripts/rls-enforce-preflight.mjs; node scripts/audit-db-grants.mjs; node node_modules/prisma/build/index.js migrate deploy");
     expect(commandViolations(early)).toEqual(["audit runs before the migration"]);
   });
 
   it("catches the preflight removed", () => {
-    const removed = edited(COMMAND, "set -e; npx prisma migrate deploy; node scripts/audit-db-grants.mjs");
+    const removed = edited(COMMAND, "set -e; node node_modules/prisma/build/index.js migrate deploy; node scripts/audit-db-grants.mjs");
     expect(commandViolations(removed)).toEqual(["command does not run the preflight"]);
   });
 
