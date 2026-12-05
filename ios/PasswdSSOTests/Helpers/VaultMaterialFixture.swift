@@ -206,8 +206,10 @@ final class VaultMaterialFixture {
   let uploadTokenStore: UploadTokenStore
   private var lockedDirectories: [URL] = []
 
-  var vaultDirectory: URL { root.appending(path: "vault", directoryHint: .isDirectory) }
-  var cacheURL: URL { vaultDirectory.appending(path: "encryptedEntries.cache", directoryHint: .notDirectory) }
+  // The production derivations, so the fixture lays files out where the
+  // writers and the wipe look for them.
+  var vaultDirectory: URL { AppGroupContainer.vaultDirectory(in: root) }
+  var cacheURL: URL { AppGroupContainer.cacheFileURL(in: root) }
   var flagURL: URL {
     vaultDirectory.appending(path: AppGroupRollbackFlagWriter.fileName, directoryHint: .notDirectory)
   }
@@ -230,7 +232,7 @@ final class VaultMaterialFixture {
     teamDirectoryStore = FakeTeamDirectoryStore(log: log)
     uploadTokenStore = UploadTokenStore(service: Self.uploadService, keychain: keychain)
     try FileManager.default.createDirectory(
-      at: root.appending(path: "vault", directoryHint: .isDirectory), withIntermediateDirectories: true)
+      at: AppGroupContainer.vaultDirectory(in: root), withIntermediateDirectories: true)
   }
 
   func cleanUp() {
@@ -245,13 +247,14 @@ final class VaultMaterialFixture {
   /// wrapped only to log its step.
   func makeMaterial(
     removeFile: @escaping @Sendable (URL) throws -> Void = { try LocalVaultMaterial.removeIfPresent($0) },
-    cacheFileURL: (@Sendable () throws -> URL)? = nil
+    cacheFileURL: (@Sendable () throws -> URL)? = nil,
+    teamDirectoryStore: (any TeamDirectoryStoring)? = nil
   ) -> LocalVaultMaterial {
     let cacheURL = self.cacheURL
     return LocalVaultMaterial(
       bridgeKeyStore: bridgeKeyStore,
       wrappedKeyStore: OpLoggingWrappedKeyStore(base: wrappedKeyStore, log: log),
-      teamDirectoryStore: teamDirectoryStore,
+      teamDirectoryStore: teamDirectoryStore ?? self.teamDirectoryStore,
       uploadTokenStore: uploadTokenStore,
       cacheFileURL: cacheFileURL ?? { cacheURL },
       removeFile: removeFile

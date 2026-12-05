@@ -459,8 +459,7 @@ struct RootView: View {
     self.hostSyncService = syncService
 
     // Build the rollback-flag drain for this session.
-    let flagDirectory = (try? AppGroupContainer.url().appending(path: "vault", directoryHint: .isDirectory))
-      ?? URL(fileURLWithPath: "/dev/null")
+    let flagDirectory = (try? AppGroupContainer.vaultDirectoryURL()) ?? URL(fileURLWithPath: "/dev/null")
     let drain = RollbackFlagDrain(
       apiClient: apiClient,
       flagDirectory: flagDirectory,

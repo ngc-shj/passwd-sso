@@ -195,7 +195,7 @@ After `completeSignIn`:
 
 - `HostTokenStore.saveTokens(access:refresh:expiresAt:replacingRefresh:) -> Bool` compares and writes under a **static** process-wide lock. The unconditional `saveTokens` takes the same lock. Writes keep the existing refresh → expiry → access order.
 - `MobileAPIClient` loads the refresh token it presents, keeps that value, and passes it to `persist`.
-- **Lost swap** (the stored refresh token is changed or nil): nothing is written and `MobileAPIError.authenticationRequired` is thrown. That value is what the 3 s coordinator replay returns as well (Func-N6, Sec-N2).
+- **Lost swap** (the stored refresh token is changed or nil): nothing is written and `MobileAPIError.authenticationRequired` is thrown. Callers joined to the same in-flight refresh receive the same error; the coordinator caches and replays only successes, so the failure is never replayed (Func-N6, Sec-N2).
   - Within one family a lost swap cannot happen, because the process-wide single-flight already serializes refreshes.
   - A lost swap therefore means a sign-out or a new sign-in replaced the session, and the stale caller must not adopt it.
 

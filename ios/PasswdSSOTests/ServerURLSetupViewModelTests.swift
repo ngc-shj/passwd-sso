@@ -58,13 +58,14 @@ final class ServerURLSetupViewModelTests: XCTestCase {
 
   // MARK: - Server change ends the session and wipes the material (plan C8)
 
-  func testServerChange_wipesMaterialAndEndsContext() throws {
+  func testServerChange_wipesMaterialAndEndsContext() async throws {
     let (defaults, name) = makeIsolatedDefaults()
     defer { defaults.removePersistentDomain(forName: name) }
     let fixture = try VaultMaterialFixture()
     defer { fixture.cleanUp() }
     saveServerConfig(ServerConfig(baseURL: URL(string: "https://a.example")!), defaults: defaults)
     try fixture.seedAllButRollbackFlag()
+    try await seedRollbackFlag(in: fixture.vaultDirectory)
     let ended = HookCallCounter()
     let viewModel = ServerURLSetupViewModel(
       defaults: defaults,
@@ -125,12 +126,13 @@ final class ServerURLSetupViewModelTests: XCTestCase {
 
   /// Keychain material can outlive lost defaults, so an unreadable previous
   /// config counts as a change.
-  func testNoPreviousConfig_materialPresent_isWiped() throws {
+  func testNoPreviousConfig_materialPresent_isWiped() async throws {
     let (defaults, name) = makeIsolatedDefaults()
     defer { defaults.removePersistentDomain(forName: name) }
     let fixture = try VaultMaterialFixture()
     defer { fixture.cleanUp() }
     try fixture.seedAllButRollbackFlag()
+    try await seedRollbackFlag(in: fixture.vaultDirectory)
     let viewModel = ServerURLSetupViewModel(
       defaults: defaults,
       discardPreviousServerTokens: {},
