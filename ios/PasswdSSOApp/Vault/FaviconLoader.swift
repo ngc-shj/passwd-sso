@@ -141,8 +141,20 @@ public final class FaviconLoader {
   /// Removes the on-disk favicon cache whether or not a loader exists: before
   /// the first unlock of a launch `shared` is nil, but the previous session's
   /// files (which hosts it had entries for) are still there.
-  public nonisolated static func clearDiskCache() {
-    try? FileManager.default.removeItem(at: faviconCacheDirectory())
+  public nonisolated static func clearDiskCache(at directory: URL = faviconCacheDirectory()) {
+    try? FileManager.default.removeItem(at: directory)
+  }
+
+  /// The session-end clear: the live loader's memory and disk caches, or the
+  /// disk cache alone when no loader exists yet. The parameters are test seams.
+  public static func clearSessionCache(
+    loader: FaviconLoader? = shared, diskDirectory: URL = faviconCacheDirectory()
+  ) {
+    if let loader {
+      loader.clearCache()
+    } else {
+      clearDiskCache(at: diskDirectory)
+    }
   }
 
   // MARK: - Cache directory
@@ -150,16 +162,12 @@ public final class FaviconLoader {
   /// `<AppGroup>/vault/favicon-cache/` — under the vault directory so it is
   /// cleared together with other vault-local data on sign-out.
   public nonisolated static func faviconCacheDirectory() -> URL {
-    guard let containerURL = FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: AppGroupContainer.identifier
-    ) else {
+    guard let vaultDirectory = try? AppGroupContainer.vaultDirectoryURL() else {
       // Fallback for simulator/unit-test environments without the entitlement:
       // use a temp-dir subdirectory (cache data is non-critical).
       return FileManager.default.temporaryDirectory
         .appending(path: "passwd-sso-favicon-cache", directoryHint: .isDirectory)
     }
-    return containerURL
-      .appending(path: "vault", directoryHint: .isDirectory)
-      .appending(path: "favicon-cache", directoryHint: .isDirectory)
+    return vaultDirectory.appending(path: "favicon-cache", directoryHint: .isDirectory)
   }
 }

@@ -554,3 +554,11 @@ Date: 2026-12-05
 | 7 | `AppGroupContainer.cacheFileURL(in:)` points outside `vault/` | `testWipe_removesTheFlagTheWriterPutInTheSharedVaultDirectory` (plus every cell that seeds the cache) |
 | 8 | `TeamDirectoryStore.clear` does nothing | `testWipe_realTeamDirectoryStore_removesItsFile` |
 | 9 | `FaviconLoader.clearDiskCache` does nothing | `FaviconLoaderTests.testClearDiskCacheWithoutALoader_removesDiskDirectory`, `testClearCacheRemovesDiskDirectory` |
+
+## Red proofs for the Phase 3 round 2 tests
+
+| # | Mutation | Tests that turned red |
+|---|---|---|
+| 7 (re-run) | `AppGroupContainer.cacheFileURL(in:)` points outside `vault/` | `testVaultDirectoryIsTheCacheFilesParent` (plus every cell that seeds the cache) |
+| 10 | In `clearSessionCache`'s no-loader branch, skip the disk clear | `FaviconLoaderTests.testClearSessionCacheWithoutALoader_removesDiskDirectory` |
+| 11 | `makeSignInCoordinator` passes a hook that does not call `context.end()` | `SignInCoordinatorSourceScanTests.testRootViewConstructionIsInsideMakeSignInCoordinator` |

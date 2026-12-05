@@ -205,14 +205,18 @@ final class FaviconLoaderTests: XCTestCase {
   }
 
   /// A session can end before any loader exists (cold launch into sign-in or
-  /// server setup); the previous session's files must still go.
-  func testClearDiskCacheWithoutALoader_removesDiskDirectory() throws {
-    let dir = FaviconLoader.faviconCacheDirectory()
+  /// server setup); the previous session's files must still go. Runs on a temp
+  /// directory, not the shared App Group container.
+  @MainActor
+  func testClearSessionCacheWithoutALoader_removesDiskDirectory() throws {
     let fm = FileManager.default
+    let dir = fm.temporaryDirectory
+      .appending(path: "favicon-session-\(UUID().uuidString)", directoryHint: .isDirectory)
+    defer { try? fm.removeItem(at: dir) }
     try fm.createDirectory(at: dir, withIntermediateDirectories: true)
     try Data([0x01]).write(to: dir.appendingPathComponent("sentinel.bin"))
 
-    FaviconLoader.clearDiskCache()
+    FaviconLoader.clearSessionCache(loader: nil, diskDirectory: dir)
 
     XCTAssertFalse(fm.fileExists(atPath: dir.path))
   }

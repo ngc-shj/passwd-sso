@@ -68,7 +68,7 @@ import Shared
     tokenStore: HostTokenStore,
     uploadTokenStore: UploadTokenStore = UploadTokenStore(),
     cacheURL: URL,
-    faviconCacheClearing: @escaping () -> Void = { FaviconLoader.shared?.clearCache() },
+    faviconCacheClearing: @escaping () -> Void = { FaviconLoader.clearSessionCache() },
     passkeyRequirement: PasskeyRequirementStore = PasskeyRequirementStore(),
     localVaultMaterial: LocalVaultMaterial? = nil,
     onVaultContextEnded: @escaping @MainActor () -> Void

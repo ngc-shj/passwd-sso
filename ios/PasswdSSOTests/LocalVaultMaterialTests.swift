@@ -166,20 +166,15 @@ final class LocalVaultMaterialTests: XCTestCase {
 
   // MARK: - Production stores and paths
 
-  /// The flag the real AutoFill writer puts in `AppGroupContainer`'s vault
-  /// directory is the one the wipe removes via `AppGroupContainer`'s cache URL:
-  /// the writer/drain and the wipe derive the directory independently.
-  func testWipe_removesTheFlagTheWriterPutInTheSharedVaultDirectory() async throws {
-    let writerDirectory = AppGroupContainer.vaultDirectory(in: fixture.root)
-    try await seedRollbackFlag(in: writerDirectory)
-    let flag = writerDirectory.appending(path: AppGroupRollbackFlagWriter.fileName, directoryHint: .notDirectory)
-    XCTAssertTrue(FileManager.default.fileExists(atPath: flag.path), "precondition: flag written")
-    let root = fixture.root
-    let material = fixture.makeMaterial(cacheFileURL: { AppGroupContainer.cacheFileURL(in: root) })
-
-    try material.wipe()
-
-    XCTAssertFalse(FileManager.default.fileExists(atPath: flag.path))
+  /// The rollback-flag writer and drain use `vaultDirectoryURL()`; the wipe
+  /// finds the flag next to `cacheFileURL()`. They must name one directory.
+  func testVaultDirectoryIsTheCacheFilesParent() throws {
+    XCTAssertEqual(
+      AppGroupContainer.vaultDirectory(in: fixture.root),
+      AppGroupContainer.cacheFileURL(in: fixture.root).deletingLastPathComponent())
+    if let vault = try? AppGroupContainer.vaultDirectoryURL() {
+      XCTAssertEqual(vault, try AppGroupContainer.cacheFileURL().deletingLastPathComponent())
+    }
   }
 
   func testWipe_realTeamDirectoryStore_removesItsFile() throws {

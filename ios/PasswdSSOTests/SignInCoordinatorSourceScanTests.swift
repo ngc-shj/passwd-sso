@@ -39,7 +39,8 @@ final class SignInCoordinatorSourceScanTests: XCTestCase {
   }
 
   /// Positive control: the RootView site is the factory, not some other RootView
-  /// method.
+  /// method, and the factory passes the session-ending hook and the production
+  /// material.
   func testRootViewConstructionIsInsideMakeSignInCoordinator() throws {
     let source = try String(
       contentsOf: Self.appRoot.appending(path: "Views/RootView.swift", directoryHint: .notDirectory),
@@ -50,5 +51,8 @@ final class SignInCoordinatorSourceScanTests: XCTestCase {
     XCTAssertTrue(
       construction.lowerBound > factory.upperBound && construction.lowerBound < factoryEnd.lowerBound,
       "RootView's AuthCoordinator construction must be inside makeSignInCoordinator")
+    let body = source[factory.upperBound..<factoryEnd.lowerBound]
+    XCTAssertTrue(body.contains("onSessionStarting: { @MainActor in context.end() }"), "the factory must end the vault session")
+    XCTAssertTrue(body.contains("localVaultMaterial: .production()"), "the factory must wipe the production material")
   }
 }

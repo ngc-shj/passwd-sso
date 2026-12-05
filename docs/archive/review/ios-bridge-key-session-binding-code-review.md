@@ -121,3 +121,22 @@ None.
 ### Verification after the fixes
 - Full suite: 948 tests, 0 failures. That is 943 plus the five new tests.
 - One run before this failed only because the simulator refused to launch the app ("Application failed preflight checks"). The rerun after `simctl shutdown all` was green.
+
+# Review round 2
+Date: 2026-12-05
+
+## Changes from Previous Round
+Round-1 fixes (commit `7b223048c`) were re-reviewed. Security: no findings and no boundary widened (R43). Functionality: 2 new Minor findings. Testing: 4 new Minor findings. Every round-1 fix was confirmed correct.
+
+## Findings and resolution
+
+| ID | Severity | Problem | Resolution |
+|---|---|---|---|
+| Func-R2-F1 | Minor | `FaviconLoader.faviconCacheDirectory()` still builds `<container>/vault` by hand | Fixed: it now derives from `AppGroupContainer.vaultDirectoryURL()` and keeps the temp-dir fallback. |
+| Func-R2-F2 | Minor | `AutoLockService`'s default `faviconCacheClearing` lacked the no-loader disk fallback, so two policies existed | Fixed: `FaviconLoader.clearSessionCache()` is now the one session-end clear; the app hook and the `AutoLockService` default both call it. |
+| Test-R2-1 | Minor | Nothing pinned the no-loader branch of the hook | Fixed: the branch lives in `clearSessionCache(loader:diskDirectory:)`, and `testClearSessionCacheWithoutALoader_removesDiskDirectory` drives it with `loader: nil`. The app hook is a one-call wiring site, which per plan Considerations is checked by the compiler and review, not a test. Red proof 10: dropping the disk clear in the nil branch turns it red. |
+| Test-R2-2 | Minor | The new favicon test wrote into the real App Group container | Fixed: the test uses a per-test temp directory through the `diskDirectory:` / `clearDiskCache(at:)` seam, cleaned up by `defer`. The pre-existing `testClearCacheRemovesDiskDirectory` is unchanged. |
+| Test-R2-3 | Minor | The flag-path test was redundant with the fixture defaults, and its comment was stale | Fixed: replaced by `testVaultDirectoryIsTheCacheFilesParent`. It compares `vaultDirectory(in:)` with `cacheFileURL(in:).deletingLastPathComponent()`, and does the same for the production `vaultDirectoryURL()` / `cacheFileURL()` when the container resolves. Red proof 7 (re-run) turns it red. |
+| Test-R2-4 | Minor | The positive control did not pin that the factory passes `context.end()` | Fixed: the control now asserts that the factory body contains the `context.end()` hook and `.production()`. Red proof 11: blanking the hook turns it red. |
+
+Verification: full suite 948 tests, 0 failures.
