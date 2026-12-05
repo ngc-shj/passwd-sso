@@ -140,3 +140,44 @@ Round-1 fixes (commit `7b223048c`) were re-reviewed. Security: no findings and n
 | Test-R2-4 | Minor | The positive control did not pin that the factory passes `context.end()` | Fixed: the control now asserts that the factory body contains the `context.end()` hook and `.production()`. Red proof 11: blanking the hook turns it red. |
 
 Verification: full suite 948 tests, 0 failures.
+
+# Review round 3
+Date: 2026-12-05
+
+## Changes from Previous Round
+The round-2 fixes (commit `76965239b`) were re-reviewed.
+- **Functionality:** no findings. The favicon path is byte-identical in both the entitled case and the fallback case, and actor isolation is sound.
+- **Security:** no findings. The clear never leaves `favicon-cache/`, no production caller passes the test seams, and no boundary was widened.
+- **Testing:** 1 Minor finding and 1 Adjacent finding.
+
+## Findings and resolution
+
+| ID | Severity | Problem | Resolution |
+|---|---|---|---|
+| Test-R3-1 | Minor | The loader branch of `clearSessionCache` was untested, and `diskDirectory` was ignored there without saying so | Fixed. The `FaviconLoader` test init accepts an optional `urlCache` (production init unchanged). `testClearSessionCacheWithALoader_removesItsMemoryEntries` seeds an in-memory cache on a real loader and asserts the session clear empties it. The doc comment now says `diskDirectory` applies only when there is no loader. Red proof 13 turns this test red: the loader branch clears only the disk. |
+| Test-R3-ADJ-1 | Minor (pre-existing, changed file) | `testClearCacheRemovesMemoryEntries` never called `FaviconLoader`, so the test was vacuous | Fixed. It now injects the seeded cache into a real loader and calls `loader.clearCache()`. Red proof 12 turns both memory tests red: `clearCache` stops calling `removeAllCachedResponses()`. |
+
+**Accepted: the default argument `loader: FaviconLoader? = shared` is not driven by a test.**
+- **Anti-Deferral check:** acceptable risk.
+- **Worst case:** a future edit changes the default to `nil`. Session end then skips the in-memory favicon cache, which holds images for hosts of the ended session, until the process exits; the disk half is still cleared.
+- **Likelihood:** low. The default is one token, and the sign-out path reaches it twice (the hook and the `AutoLockService` default).
+- **Cost to fix:** high relative to the risk. Pinning it means configuring the process-wide `shared` singleton in a test, whose production init builds a disk `URLCache` in the App Group, so other `FaviconLoader` tests would depend on test order.
+- **Orchestrator sign-off:** the acceptable-risk exception is satisfied.
+
+## Tightening-only skip — Round 3
+Findings applied directly, with no round-4 review:
+- [Test-R3-1] [Minor] loader-branch test, test-init `urlCache` seam, doc comment — `ios/PasswdSSOApp/Vault/FaviconLoader.swift`, `ios/PasswdSSOTests/FaviconLoaderTests.swift`
+- [Test-R3-ADJ-1] [Minor] the vacuous memory test now drives the real loader — `ios/PasswdSSOTests/FaviconLoaderTests.swift`
+
+Justification:
+- Every finding is within the round-2 fix scope (`FaviconLoader`).
+- Production behaviour is unchanged: the diff adds an optional parameter to the test initializer and edits a doc comment.
+- No security-boundary predicate is touched.
+- Red proofs 12 and 13 show the new assertions can fail.
+
+Verification: full suite, 949 tests, 0 failures.
+
+## Termination
+- All three experts returned no findings on round 3 apart from the Test-R3 items applied above.
+- No Critical or Major finding was raised in any round.
+- Code review complete.

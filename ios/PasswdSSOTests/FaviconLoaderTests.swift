@@ -51,7 +51,7 @@ final class FaviconLoaderTests: XCTestCase {
   // MARK: - Helpers
 
   @MainActor
-  private func makeLoader() -> FaviconLoader {
+  private func makeLoader(urlCache: URLCache? = nil) -> FaviconLoader {
     let client = MobileAPIClient(
       serverURL: serverURL,
       signer: FakeSigner(),
@@ -65,7 +65,7 @@ final class FaviconLoaderTests: XCTestCase {
     )
     // Pass serverURL and the mock session so image(forHost:) can build the URL
     // without reading the App-Group stored server config (T12).
-    return FaviconLoader(apiClient: client, serverURL: serverURL, session: mockSession)
+    return FaviconLoader(apiClient: client, serverURL: serverURL, session: mockSession, urlCache: urlCache)
   }
 
   // The stub matches all requests (MockURLProtocol.canInit returns true), so this
@@ -164,22 +164,44 @@ final class FaviconLoaderTests: XCTestCase {
 
   // MARK: - clearCache
 
+  /// A pure in-memory URLCache with one favicon entry: removeAllCachedResponses
+  /// is reliable on it in the test environment (a disk URLCache may fail to open
+  /// its DB without entitlements).
+  private func seededMemoryCache() -> (URLCache, URLRequest) {
+    let cache = URLCache(memoryCapacity: 1024 * 1024, diskCapacity: 0, directory: nil)
+    let request = URLRequest(url: faviconURL())
+    let response = URLResponse(
+      url: request.url!, mimeType: "image/png", expectedContentLength: 4, textEncodingName: nil)
+    cache.storeCachedResponse(
+      CachedURLResponse(response: response, data: Data([0x89, 0x50, 0x4E, 0x47])), for: request)
+    return (cache, request)
+  }
+
   @MainActor
   func testClearCacheRemovesMemoryEntries() {
-    // Use a pure in-memory URLCache so removeAllCachedResponses is reliable in
-    // the test environment (disk URLCache may fail to open DB without entitlements).
-    let memoryOnlyCache = URLCache(memoryCapacity: 1024 * 1024, diskCapacity: 0, directory: nil)
-    let url = faviconURL()
-    let response = URLResponse(
-      url: url, mimeType: "image/png", expectedContentLength: 4, textEncodingName: nil)
-    let cached = CachedURLResponse(response: response, data: Data([0x89, 0x50, 0x4E, 0x47]))
-    memoryOnlyCache.storeCachedResponse(cached, for: URLRequest(url: url))
-    XCTAssertNotNil(memoryOnlyCache.cachedResponse(for: URLRequest(url: url)),
+    let (cache, request) = seededMemoryCache()
+    let loader = makeLoader(urlCache: cache)
+    XCTAssertNotNil(cache.cachedResponse(for: request),
                     "Precondition: cache must have the entry before clearing")
 
-    memoryOnlyCache.removeAllCachedResponses()
-    XCTAssertNil(memoryOnlyCache.cachedResponse(for: URLRequest(url: url)),
+    loader.clearCache()
+
+    XCTAssertNil(cache.cachedResponse(for: request),
                  "clearCache must remove cached entries from memory")
+  }
+
+  /// With a live loader, the session-end clear empties that loader's cache.
+  @MainActor
+  func testClearSessionCacheWithALoader_removesItsMemoryEntries() {
+    let (cache, request) = seededMemoryCache()
+    let loader = makeLoader(urlCache: cache)
+    XCTAssertNotNil(cache.cachedResponse(for: request), "Precondition: entry cached")
+
+    FaviconLoader.clearSessionCache(
+      loader: loader,
+      diskDirectory: FileManager.default.temporaryDirectory.appending(path: "unused-\(UUID().uuidString)"))
+
+    XCTAssertNil(cache.cachedResponse(for: request))
   }
 
   /// R39: clearCache() must physically remove the on-disk favicon-cache directory

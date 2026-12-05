@@ -562,3 +562,10 @@ Date: 2026-12-05
 | 7 (re-run) | `AppGroupContainer.cacheFileURL(in:)` points outside `vault/` | `testVaultDirectoryIsTheCacheFilesParent` (plus every cell that seeds the cache) |
 | 10 | In `clearSessionCache`'s no-loader branch, skip the disk clear | `FaviconLoaderTests.testClearSessionCacheWithoutALoader_removesDiskDirectory` |
 | 11 | `makeSignInCoordinator` passes a hook that does not call `context.end()` | `SignInCoordinatorSourceScanTests.testRootViewConstructionIsInsideMakeSignInCoordinator` |
+
+## Red proofs for the Phase 3 round 3 tests
+
+| # | Mutation | Tests that turned red |
+|---|---|---|
+| 12 | `clearCache` no longer calls `urlCache.removeAllCachedResponses()` | `FaviconLoaderTests.testClearCacheRemovesMemoryEntries`, `testClearSessionCacheWithALoader_removesItsMemoryEntries` |
+| 13 | `clearSessionCache`'s loader branch only clears the disk | `testClearSessionCacheWithALoader_removesItsMemoryEntries` |

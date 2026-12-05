@@ -57,11 +57,12 @@ public final class FaviconLoader {
     self.usesInjectedSession = false
   }
 
-  /// Test initializer. Inject a MockURLProtocol-backed session directly.
-  public init(apiClient: MobileAPIClient, serverURL: URL? = nil, session: URLSession) {
+  /// Test initializer. Inject a MockURLProtocol-backed session directly, and
+  /// optionally an in-memory cache.
+  public init(apiClient: MobileAPIClient, serverURL: URL? = nil, session: URLSession, urlCache: URLCache? = nil) {
     self.serverURL = serverURL
     self.apiClient = apiClient
-    self.urlCache = Self.makeFaviconCache()
+    self.urlCache = urlCache ?? Self.makeFaviconCache()
     self.cachedSession = session
     self.usesInjectedSession = true
   }
@@ -146,7 +147,9 @@ public final class FaviconLoader {
   }
 
   /// The session-end clear: the live loader's memory and disk caches, or the
-  /// disk cache alone when no loader exists yet. The parameters are test seams.
+  /// disk cache alone when no loader exists yet. The parameters are test seams;
+  /// `diskDirectory` applies only when there is no loader (a loader clears the
+  /// directory its own cache lives in).
   public static func clearSessionCache(
     loader: FaviconLoader? = shared, diskDirectory: URL = faviconCacheDirectory()
   ) {
