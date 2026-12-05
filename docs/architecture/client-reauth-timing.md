@@ -215,7 +215,7 @@ remains far lighter on unlock friction thanks to Face ID.
 | Cold launch, first run | Setup screen (server URL) |
 | Cold launch, returning user | **Face ID / passphrase unlock** (no separate "connect") |
 | Cold launch, token expired but offline | Face ID unlock against cached vault; sync retries online; presence not recorded until online |
-| Refresh fails: presence/absolute expired, or dead session | "Sign in again" (OAuth) |
+| Refresh fails: presence/absolute expired, or dead session | "Sign in again" (OAuth), then **passphrase** unlock — every sign-in wipes the previous on-device vault material; Face ID resumes after that unlock |
 | Idle timeout (15 min default) | Lock screen → Face ID / passphrase re-unlock (each re-unlock also re-proves presence) |
 | Backgrounding | Idle timer continues; re-unlock if timeout elapsed |
 | Idle logout (local `.logout` action or tenant `requireVaultTimeoutLogout`) | Sign-in screen (tokens cleared) |

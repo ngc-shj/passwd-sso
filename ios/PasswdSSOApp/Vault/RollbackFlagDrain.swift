@@ -29,7 +29,8 @@ public actor RollbackFlagDrain {
   /// Reads the rollback flag file (if present), verifies HMAC, posts to the server,
   /// and deletes the flag on success.
   public func drainPendingFlags(vaultKey: SymmetricKey) async {
-    let flagURL = flagDirectory.appending(path: "rollback-flag.json", directoryHint: .notDirectory)
+    let flagURL = flagDirectory.appending(
+      path: AppGroupRollbackFlagWriter.fileName, directoryHint: .notDirectory)
 
     guard let fileData = try? Data(contentsOf: flagURL) else { return }
 

@@ -7,14 +7,12 @@ struct PasswdSSOAppApp: App {
   // The OAuth sign-in callback (passwd-sso:// custom scheme) is captured
   // directly by ASWebAuthenticationSession inside AuthCoordinator, so the app
   // shell does not need to forward any incoming URLs.
-  @State private var activeSyncService: HostSyncService?
-  @State private var activeDrain: RollbackFlagDrain?
-  @State private var currentVaultKey: SymmetricKey?
-  @State private var currentUserId: String?
-  @State private var currentCacheKey: SymmetricKey?
-  @State private var activeTokenRefresher: AutofillTokenRefresher?
 
-  private let backgroundSyncContext = BackgroundSyncContext()
+  private let backgroundSyncContext: BackgroundSyncContext
+  /// The unlocked vault's in-memory session (keys, sync service, drain, token
+  /// refresher), shared with RootView so sign-in / sign-out / server change can
+  /// end it.
+  private let vaultSessionContext: VaultSessionContext
 
   @Environment(\.scenePhase) private var scenePhase
   @AppStorage("appTheme", store: .appGroup) private var theme: AppTheme = .system
@@ -24,9 +22,15 @@ struct PasswdSSOAppApp: App {
     // String(localized:) / Text("…") resolve to the chosen language from launch.
     AppSettingsStore().applyAppLanguage()
 
+    let context = BackgroundSyncContext()
+    backgroundSyncContext = context
+    vaultSessionContext = VaultSessionContext(
+      backgroundSyncContext: context,
+      faviconCacheClearing: { FaviconLoader.shared?.clearCache() }
+    )
+
     // BGTaskScheduler mandates registering the launch handler before the app
     // finishes launching; the sync state arrives later via onVaultReady.
-    let context = backgroundSyncContext
     BackgroundSyncTask.register(
       syncService: { context.currentSyncService() },
       vaultKey: { context.currentVaultKey() },
@@ -40,17 +44,13 @@ struct PasswdSSOAppApp: App {
       ZStack {
         RootView(
           onVaultReady: { syncService, drain, vaultKey, userId, tokenRefresher, cacheKey in
-            activeSyncService = syncService
-            activeDrain = drain
-            currentVaultKey = vaultKey
-            currentUserId = userId
-            currentCacheKey = cacheKey
-            activeTokenRefresher = tokenRefresher
-            backgroundSyncContext.update(
-              syncService: syncService, vaultKey: vaultKey, userId: userId, cacheKey: cacheKey
+            vaultSessionContext.set(
+              syncService: syncService, drain: drain, vaultKey: vaultKey, userId: userId,
+              tokenRefresher: tokenRefresher, cacheKey: cacheKey
             )
             BackgroundSyncTask.scheduleNext()
-          }
+          },
+          vaultSessionContext: vaultSessionContext
         )
 
         // App-Switcher snapshot blur: overlay when scene is .inactive (the transition
@@ -74,23 +74,25 @@ struct PasswdSSOAppApp: App {
           // while we were away — re-read it before the gate decides.
           PasskeyRequirementMonitor.shared.refresh()
           Task {
-            guard let vaultKey = currentVaultKey else { return }
-            let refresher = activeTokenRefresher
-            let drain = activeDrain
-            let syncService = activeSyncService
-            let userId = currentUserId
-            let cacheKey = currentCacheKey
+            // No session (never unlocked, or ended at sign-out / sign-in /
+            // server change) → nothing to refresh until the next unlock.
+            guard let session = vaultSessionContext.snapshot() else { return }
+            let vaultKey = session.vaultKey
+            let refresher = session.tokenRefresher
+            let drain = session.drain
+            let syncService = session.syncService
+            let userId = session.userId
+            let cacheKey = session.cacheKey
             await ForegroundRefresh.run(
               passkeyRequirement: PasskeyRequirementStore(),
               drain: {
                 // Rollback flags written by the AutoFill extension.
-                await drain?.drainPendingFlags(vaultKey: vaultKey)
+                await drain.drainPendingFlags(vaultKey: vaultKey)
               },
               remint: {
                 await refresher?.refresh()
               },
               sync: {
-                guard let syncService, let userId else { return }
                 let report = try await syncService.runSync(
                   vaultKey: vaultKey, userId: userId, cacheKey: cacheKey)
                 // Re-register QuickType identities for the freshly-synced set
@@ -116,7 +118,9 @@ struct PasswdSSOAppApp: App {
           // and at launch (crash recovery), which is the real privacy boundary.
           //
           // Refresh the pending BGTask request so the 15-min cache top-up window
-          // starts from the moment we actually went to background.
+          // starts from the moment we actually went to background. Only while a
+          // vault session exists (locked or not) — the BGTask has nothing to
+          // sync without one.
           if backgroundSyncContext.currentVaultKey() != nil {
             BackgroundSyncTask.scheduleNext()
           }

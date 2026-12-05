@@ -36,7 +36,8 @@ public enum AuthError: Error, Equatable {
 ///   1. Generate/reuse the Secure Enclave DPoP key.
 ///   2. Build PKCE state, challenge, and device_jkt (RFC 7638 JWK thumbprint).
 ///   3. Open ASWebAuthenticationSession → receive redirect with bridge code.
-///   4. POST /api/mobile/token with DPoP proof → store token pair.
+///   4. POST /api/mobile/token with DPoP proof → wipe the previous sign-in's
+///      vault material → store token pair.
 ///
 /// The actor serializes concurrent sign-in attempts; a second call while one is
 /// in-flight waits for the first to complete or fail.
@@ -51,6 +52,14 @@ public actor AuthCoordinator {
   /// software keys used in tests, so tests inject a software-key loader here.
   private let keyLoader: @Sendable (String) throws -> SecKey
   private let trustService: ServerTrustService
+  /// The previous sign-in's persisted vault material, wiped once this sign-in's
+  /// token exchange succeeds and before its tokens are saved.
+  private let localVaultMaterial: LocalVaultMaterial
+  private let passkeyRequirement: PasskeyRequirementStore
+  /// Ends the app shell's in-memory vault session. Awaited first in
+  /// `startSignIn`, so no context from the previous sign-in survives into the
+  /// new one (every screen that leads here has the vault locked).
+  private let onSessionStarting: @Sendable @MainActor () async -> Void
   /// Custom URL scheme the server redirects the ASWebAuthenticationSession to
   /// on successful sign-in (`passwd-sso://auth/callback?code&state`). Captured
   /// by scheme, so it works against any self-hosted server host — no Universal
@@ -66,7 +75,10 @@ public actor AuthCoordinator {
     tokenStore: HostTokenStore = HostTokenStore(),
     dpopKeyLabel: String = "com.passwd-sso.dpop.host",
     keyLoader: (@Sendable (String) throws -> SecKey)? = nil,
-    trustService: ServerTrustService = ServerTrustService()
+    trustService: ServerTrustService = ServerTrustService(),
+    localVaultMaterial: LocalVaultMaterial = .production(),
+    passkeyRequirement: PasskeyRequirementStore = PasskeyRequirementStore(),
+    onSessionStarting: @escaping @Sendable @MainActor () async -> Void
   ) {
     precondition(!dpopKeyLabel.isEmpty, "dpopKeyLabel must not be empty")
     self.serverConfig = serverConfig
@@ -74,6 +86,9 @@ public actor AuthCoordinator {
     self.dpopKeyLabel = dpopKeyLabel
     self.keyLoader = keyLoader ?? { label in try loadDPoPKey(label: label) }
     self.trustService = trustService
+    self.localVaultMaterial = localVaultMaterial
+    self.passkeyRequirement = passkeyRequirement
+    self.onSessionStarting = onSessionStarting
   }
 
   /// Load the persisted Secure Enclave DPoP key into `loadedKey` WITHOUT
@@ -98,6 +113,7 @@ public actor AuthCoordinator {
   public func startSignIn(
     presentationContext: ASWebAuthenticationPresentationContextProviding & Sendable
   ) async throws -> TokenPair {
+    await onSessionStarting()
     let urlSession: URLSession
     do {
       urlSession = try await trustService.validatedSession(
@@ -137,16 +153,6 @@ public actor AuthCoordinator {
       presentationContext: presentationContext
     )
 
-    let code: String
-    do {
-      code = try Self.parseCallback(url: callbackURL, expectedState: state)
-    } catch AuthError.passkeyRequired {
-      // Same refusal as a bearer call's 403 — record it so the app-level
-      // notice offers the passkey page.
-      PasskeyRequirementStore().markRequired()
-      throw AuthError.passkeyRequired
-    }
-
     let signer = SecureEnclaveDPoPSigner(key: privateKey)
     let apiClient = MobileAPIClient(
       serverURL: serverConfig.baseURL,
@@ -157,15 +163,49 @@ public actor AuthCoordinator {
       faviconSessionFactory: faviconSessionFactory()
     )
 
-    let tokenResponse: TokenExchangeResponse
-    do {
-      tokenResponse = try await apiClient.exchangeBridgeCode(
+    return try await completeSignIn(callbackURL: callbackURL, expectedState: state) { code in
+      try await apiClient.exchangeBridgeCode(
         code: code,
         codeVerifier: codeVerifier,
         deviceJkt: deviceJkt
       )
+    }
+  }
+
+  /// The post-callback tail of a sign-in: parse the callback, exchange the code,
+  /// wipe the previous sign-in's vault material, then save the new tokens.
+  ///
+  /// Every failure before the exchange succeeds (state mismatch, passkey
+  /// refusal, exchange error) leaves the material in place, so a relaunch still
+  /// offers offline Face ID unlock. After it succeeds, a failed wipe fails the
+  /// sign-in with no token written: the old tokens stay, and whatever the wipe
+  /// did remove stays removed (fail closed).
+  func completeSignIn(
+    callbackURL: URL,
+    expectedState: String,
+    exchange: @Sendable (String) async throws -> TokenExchangeResponse
+  ) async throws -> TokenPair {
+    let code: String
+    do {
+      code = try Self.parseCallback(url: callbackURL, expectedState: expectedState)
+    } catch AuthError.passkeyRequired {
+      // Same refusal as a bearer call's 403 — record it so the app-level
+      // notice offers the passkey page.
+      passkeyRequirement.markRequired()
+      throw AuthError.passkeyRequired
+    }
+
+    let tokenResponse: TokenExchangeResponse
+    do {
+      tokenResponse = try await exchange(code)
     } catch let apiError as MobileAPIError {
       throw AuthError.tokenExchangeFailed(apiError)
+    }
+
+    do {
+      try localVaultMaterial.wipe()
+    } catch {
+      throw AuthError.storeFailed
     }
 
     let expiresAt = Date().addingTimeInterval(TimeInterval(tokenResponse.expiresIn))

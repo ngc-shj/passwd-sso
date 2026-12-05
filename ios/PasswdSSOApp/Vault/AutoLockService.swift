@@ -47,15 +47,16 @@ import Shared
   private var timer: Foundation.Timer?
   private let reducer: LockStateReducer
   private let clock: Clock
-  private let bridgeKeyStore: BridgeKeyStore
-  private let wrappedKeyStore: WrappedKeyStore
-  private let teamDirectoryStore: TeamDirectoryStoring
   private let tokenStore: HostTokenStore
   private let uploadTokenStore: UploadTokenStore
-  private let cacheURL: URL
+  private let localVaultMaterial: LocalVaultMaterial
   private let faviconCacheClearing: () -> Void
   private let passkeyRequirement: PasskeyRequirementStore
+  /// Ends the app shell's in-memory vault session on sign-out (not on lock).
+  private let onVaultContextEnded: @MainActor () -> Void
 
+  /// `localVaultMaterial` nil = the material over the given stores and
+  /// `cacheURL`; the app passes `.production()`.
   public init(
     reducer: LockStateReducer = LockStateReducer(),
     clock: Clock = SystemClock(),
@@ -66,18 +67,25 @@ import Shared
     uploadTokenStore: UploadTokenStore = UploadTokenStore(),
     cacheURL: URL,
     faviconCacheClearing: @escaping () -> Void = { FaviconLoader.shared?.clearCache() },
-    passkeyRequirement: PasskeyRequirementStore = PasskeyRequirementStore()
+    passkeyRequirement: PasskeyRequirementStore = PasskeyRequirementStore(),
+    localVaultMaterial: LocalVaultMaterial? = nil,
+    onVaultContextEnded: @escaping @MainActor () -> Void
   ) {
     self.reducer = reducer
     self.clock = clock
-    self.bridgeKeyStore = bridgeKeyStore
-    self.wrappedKeyStore = wrappedKeyStore
-    self.teamDirectoryStore = teamDirectoryStore
     self.tokenStore = tokenStore
     self.uploadTokenStore = uploadTokenStore
-    self.cacheURL = cacheURL
+    self.localVaultMaterial = localVaultMaterial ?? LocalVaultMaterial(
+      bridgeKeyStore: bridgeKeyStore,
+      wrappedKeyStore: wrappedKeyStore,
+      teamDirectoryStore: teamDirectoryStore,
+      uploadTokenStore: uploadTokenStore,
+      cacheFileURL: { cacheURL },
+      removeFile: { try LocalVaultMaterial.removeIfPresent($0) }
+    )
     self.faviconCacheClearing = faviconCacheClearing
     self.passkeyRequirement = passkeyRequirement
+    self.onVaultContextEnded = onVaultContextEnded
   }
 
   /// Record user interaction — resets the idle timer. The next `tick()` reads
@@ -104,29 +112,27 @@ import Shared
     timer = nil
   }
 
-  /// Drop vault_key from memory (keeps bridge_key so biometric re-unlock is available);
-  /// keeps cache + wrapped blobs. The AutoFill upload token is cleared (plan C6):
-  /// a locked vault must not leave a spendable write token in the shared Keychain.
+  /// Lock the vault UI. Keeps bridge_key (biometric re-unlock), the cache, the
+  /// wrapped blobs, and the app shell's in-memory vault session — the locked
+  /// state's AutoFill cache top-up runs from that session. The AutoFill upload
+  /// token is cleared (plan C6): a locked vault must not leave a spendable write
+  /// token in the shared Keychain.
   public func lock() {
     stopTimer()
     try? uploadTokenStore.clear()
     state = .locked
   }
 
-  /// Full sign-out: lock + delete tokens + clear cache + clear wrapped blobs.
-  /// Ends in `.loggedOut` (not `.locked`) so the app routes to sign-in rather
-  /// than the passphrase re-unlock screen (which has no token to re-unlock with).
+  /// Full sign-out: wipe the persisted vault material, end the in-memory vault
+  /// session, lock, delete tokens. Ends in `.loggedOut` (not `.locked`) so the app
+  /// routes to sign-in rather than the passphrase re-unlock screen (which has no
+  /// token to re-unlock with). Best-effort throughout: it must always reach
+  /// `.loggedOut`, and the next sign-in wipes again, fail-closed.
   public func signOut(reason: LogoutReason = .manual) {
-    try? bridgeKeyStore.delete()
+    try? localVaultMaterial.wipe()
+    onVaultContextEnded()
     lock()
     try? tokenStore.deleteAll()
-    try? wrappedKeyStore.clearAll()
-    // Wipe the team-directory blob too (it lives outside WrappedKeyStore.clearAll).
-    try? teamDirectoryStore.clear()
-    let fm = FileManager.default
-    if fm.fileExists(atPath: cacheURL.path) {
-      try? fm.removeItem(at: cacheURL)
-    }
     faviconCacheClearing()
     // The refusal belonged to this account's session; the next sign-in (maybe
     // another account or server) learns its own state from the server.

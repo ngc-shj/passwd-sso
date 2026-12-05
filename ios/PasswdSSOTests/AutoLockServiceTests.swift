@@ -14,7 +14,8 @@ final class AutoLockServiceTests: XCTestCase {
     tmpDir: URL,
     keychain: MockKeychain,
     autoLockMinutes: Int = 5,
-    clock: Clock = SystemClock()
+    clock: Clock = SystemClock(),
+    onVaultContextEnded: @escaping @MainActor () -> Void = {}
   ) -> AutoLockService {
     let bks = BridgeKeyStore(
       accessGroup: "test",
@@ -31,10 +32,12 @@ final class AutoLockServiceTests: XCTestCase {
       clock: clock,
       bridgeKeyStore: bks,
       wrappedKeyStore: wks,
+      teamDirectoryStore: FakeTeamDirectoryStore(),
       tokenStore: tokenStore,
       uploadTokenStore: makeUploadTokenStore(keychain: keychain),
       cacheURL: cacheURL,
-      faviconCacheClearing: {}
+      faviconCacheClearing: {},
+      onVaultContextEnded: onVaultContextEnded
     )
     service.autoLockMinutes = autoLockMinutes
     return service
@@ -189,9 +192,11 @@ final class AutoLockServiceTests: XCTestCase {
     let service = AutoLockService(
       bridgeKeyStore: bks,
       wrappedKeyStore: wks,
+      teamDirectoryStore: FakeTeamDirectoryStore(),
       tokenStore: tokenStore,
       uploadTokenStore: uploadStore,
-      cacheURL: cacheURL
+      cacheURL: cacheURL,
+      onVaultContextEnded: {}
     )
     service.startTimer()
     service.signOut()
@@ -222,8 +227,11 @@ final class AutoLockServiceTests: XCTestCase {
         accessGroup: "test", service: "com.passwd-sso.test.bridge-key", keychain: keychain
       ),
       wrappedKeyStore: TempDirWrappedKeyStore(baseDir: tmpDir),
+      teamDirectoryStore: FakeTeamDirectoryStore(),
       tokenStore: HostTokenStore(service: "com.passwd-sso.test.tokens", keychain: keychain),
-      cacheURL: tmpDir.appending(path: "test.cache", directoryHint: .notDirectory)
+      uploadTokenStore: makeUploadTokenStore(keychain: keychain),
+      cacheURL: tmpDir.appending(path: "test.cache", directoryHint: .notDirectory),
+      onVaultContextEnded: {}
     )
 
     XCTAssertEqual(service.autoLockMinutes, 15)
@@ -380,7 +388,9 @@ final class AutoLockServiceTests: XCTestCase {
       wrappedKeyStore: wks,
       teamDirectoryStore: spy,
       tokenStore: tokenStore,
-      cacheURL: cacheURL
+      uploadTokenStore: makeUploadTokenStore(keychain: keychain),
+      cacheURL: cacheURL,
+      onVaultContextEnded: {}
     )
     service.startTimer()
     service.signOut()
@@ -434,9 +444,12 @@ final class AutoLockServiceTests: XCTestCase {
     let service = AutoLockService(
       bridgeKeyStore: bks,
       wrappedKeyStore: wks,
+      teamDirectoryStore: FakeTeamDirectoryStore(),
       tokenStore: tokenStore,
+      uploadTokenStore: makeUploadTokenStore(keychain: keychain),
       cacheURL: cacheURL,
-      faviconCacheClearing: { clearCallCount += 1 }
+      faviconCacheClearing: { clearCallCount += 1 },
+      onVaultContextEnded: {}
     )
     service.startTimer()
     service.signOut()
@@ -463,13 +476,109 @@ final class AutoLockServiceTests: XCTestCase {
     let service = AutoLockService(
       bridgeKeyStore: bks,
       wrappedKeyStore: wks,
+      teamDirectoryStore: FakeTeamDirectoryStore(),
       tokenStore: tokenStore,
+      uploadTokenStore: makeUploadTokenStore(keychain: keychain),
       cacheURL: cacheURL,
-      faviconCacheClearing: { clearCallCount += 1 }
+      faviconCacheClearing: { clearCallCount += 1 },
+      onVaultContextEnded: {}
     )
     service.startTimer()
     service.lock()
 
     XCTAssertEqual(clearCallCount, 0, "lock() must NOT call faviconCacheClearing")
+  }
+
+  // MARK: - Vault material wipe + session end (plan C3)
+
+  func testSignOut_wipeFails_stillLogsOutAndDeletesTokens() throws {
+    let fixture = try VaultMaterialFixture()
+    defer { fixture.cleanUp() }
+    try fixture.seedAllButRollbackFlag()
+    let tokenStore = HostTokenStore(service: "com.passwd-sso.test.tokens", keychain: fixture.keychain)
+    try tokenStore.saveTokens(access: "acc", refresh: "ref", expiresAt: Date().addingTimeInterval(3600))
+    let service = AutoLockService(
+      bridgeKeyStore: fixture.bridgeKeyStore,
+      wrappedKeyStore: fixture.wrappedKeyStore,
+      teamDirectoryStore: fixture.teamDirectoryStore,
+      tokenStore: tokenStore,
+      uploadTokenStore: fixture.uploadTokenStore,
+      cacheURL: fixture.cacheURL,
+      faviconCacheClearing: {},
+      localVaultMaterial: fixture.makeMaterial(cacheFileURL: { throw AppGroupContainerError.containerNotFound }),
+      onVaultContextEnded: {}
+    )
+    service.startTimer()
+
+    service.signOut()
+
+    XCTAssertEqual(service.state, .loggedOut(reason: .manual), "a failed wipe must not block sign-out")
+    XCTAssertNil(try tokenStore.loadAccess())
+    XCTAssertNil(try tokenStore.loadRefresh())
+    XCTAssertFalse(fixture.isPresent(.bridgeKey), "the steps that can run still run")
+  }
+
+  func testSignOut_endsVaultContext() {
+    let tmpDir = makeTmpDir()
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    let ended = HookCallCounter()
+    let service = makeService(tmpDir: tmpDir, keychain: MockKeychain(), onVaultContextEnded: { ended.record() })
+    service.startTimer()
+
+    service.signOut()
+
+    XCTAssertEqual(ended.count, 1)
+  }
+
+  func testIdleTimeoutLogout_endsVaultContext() {
+    let tmpDir = makeTmpDir()
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    let ended = HookCallCounter()
+    let clock = TestClock(start: Date(timeIntervalSinceReferenceDate: 1000))
+    let service = makeService(
+      tmpDir: tmpDir, keychain: MockKeychain(), autoLockMinutes: 15, clock: clock,
+      onVaultContextEnded: { ended.record() })
+    service.timeoutAction = .logout
+    service.startTimer()
+    service.stopTimer()
+    clock.advance(by: 15 * 60)
+
+    service.tick()
+
+    XCTAssertEqual(service.state, .loggedOut(reason: .idleTimeout))
+    XCTAssertEqual(ended.count, 1)
+  }
+
+  /// Lock keeps the in-memory session: the locked-state AutoFill cache top-up
+  /// runs from it (plan R5).
+  func testLock_doesNotEndVaultContext() {
+    let tmpDir = makeTmpDir()
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    let ended = HookCallCounter()
+    let service = makeService(tmpDir: tmpDir, keychain: MockKeychain(), onVaultContextEnded: { ended.record() })
+    service.startTimer()
+
+    service.lock()
+
+    XCTAssertEqual(ended.count, 0)
+  }
+
+  func testIdleLock_doesNotEndVaultContext() {
+    let tmpDir = makeTmpDir()
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    let ended = HookCallCounter()
+    let clock = TestClock(start: Date(timeIntervalSinceReferenceDate: 1000))
+    let service = makeService(
+      tmpDir: tmpDir, keychain: MockKeychain(), autoLockMinutes: 15, clock: clock,
+      onVaultContextEnded: { ended.record() })
+    service.timeoutAction = .lock
+    service.startTimer()
+    service.stopTimer()
+    clock.advance(by: 15 * 60)
+
+    service.tick()
+
+    XCTAssertEqual(service.state, .locked)
+    XCTAssertEqual(ended.count, 0)
   }
 }

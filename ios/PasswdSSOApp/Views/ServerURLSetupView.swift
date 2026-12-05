@@ -24,6 +24,9 @@ final class ServerURLSetupViewModel: @unchecked Sendable {
   private let defaults: UserDefaults
   private let trustService: ServerTrustService
   private let discardPreviousServerTokens: () throws -> Void
+  private let localVaultMaterial: LocalVaultMaterial
+  /// Ends the app shell's in-memory vault session before a server change.
+  private let onVaultContextEnded: @MainActor () -> Void
 
   init(
     defaults: UserDefaults = UserDefaults(suiteName: AppGroupContainer.identifier) ?? .standard,
@@ -32,11 +35,15 @@ final class ServerURLSetupViewModel: @unchecked Sendable {
     discardPreviousServerTokens: @escaping () throws -> Void = {
       try HostTokenStore().deleteAll()
       try UploadTokenStore().clear()
-    }
+    },
+    localVaultMaterial: LocalVaultMaterial = .production(),
+    onVaultContextEnded: @escaping @MainActor () -> Void
   ) {
     self.defaults = defaults
     self.trustService = trustService
     self.discardPreviousServerTokens = discardPreviousServerTokens
+    self.localVaultMaterial = localVaultMaterial
+    self.onVaultContextEnded = onVaultContextEnded
     // Pre-fill the last successfully-probed server URL so it isn't re-typed
     // on every launch.
     if let config = loadServerConfig(defaults: defaults) {
@@ -139,13 +146,18 @@ final class ServerURLSetupViewModel: @unchecked Sendable {
   }
 
   // internal (not private) so tests can drive the server-change token discard.
+  @MainActor
   func persist(_ config: ServerConfig) throws {
-    // Stored tokens were issued by whatever server was configured before. Session
-    // restore and the AutoFill upload send them to the configured server, so
-    // unless this re-verifies the very same URL they must be gone before the
-    // server is saved — including when no previous config is readable (lost
-    // defaults leave Keychain items behind). A failed delete aborts the save.
+    // Stored tokens and vault material were issued by whatever server was
+    // configured before. Session restore and the AutoFill upload send the tokens
+    // to the configured server, and AutoFill fills from the material, so unless
+    // this re-verifies the very same URL the in-memory session ends and both are
+    // gone before the server is saved — including when no previous config is
+    // readable (lost defaults leave Keychain items behind). A failed wipe or
+    // delete aborts the save, keeping the old server configured.
     if loadServerConfig(defaults: defaults)?.baseURL != config.baseURL {
+      onVaultContextEnded()
+      try localVaultMaterial.wipe()
       try discardPreviousServerTokens()
     }
     saveServerConfig(config, defaults: defaults)
@@ -163,10 +175,12 @@ struct ServerURLSetupView: View {
   /// for a pinned server whose TLS identity changed (launch-restore routing).
   init(
     reverifyURL: URL? = nil,
+    onVaultContextEnded: @escaping @MainActor () -> Void,
     onReady: @escaping (ServerConfig) -> Void,
     onEnterDemo: (() -> Void)? = nil
   ) {
-    _viewModel = State(wrappedValue: ServerURLSetupViewModel(reverifyURL: reverifyURL))
+    _viewModel = State(wrappedValue: ServerURLSetupViewModel(
+      reverifyURL: reverifyURL, onVaultContextEnded: onVaultContextEnded))
     self.onReady = onReady
     self.onEnterDemo = onEnterDemo
   }

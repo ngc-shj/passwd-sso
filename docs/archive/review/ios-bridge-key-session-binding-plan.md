@@ -365,3 +365,39 @@ After `completeSignIn`:
 | C6  | `VaultSessionContext.end` on sign-out / sign-in / server change | locked  |
 | C7  | CAS refresh persist; lost swap ⇒ `authenticationRequired`     | locked  |
 | C8  | Server URL change: end + wipe fail-closed before save         | locked  |
+
+## Implementation Checklist
+
+Production (Shared target):
+- `ios/Shared/AutoFill/RollbackFlagWriter.swift` — `AppGroupRollbackFlagWriter.fileName` public constant; writer uses it for the flag and its `.tmp`.
+- `ios/Shared/Storage/WrappedKeyStore.swift` — `AppGroupWrappedKeyStore.init(baseDirectory:)` (internal); path helpers resolve `vaultDirectory()`; `clearAll` attempts every file, rethrows the first error.
+- `ios/Shared/Storage/HostTokenStore.swift` — static process-wide `writeLock`; `saveTokens(access:refresh:expiresAt:replacingRefresh:) -> Bool` (CAS); unconditional `saveTokens` and `deleteAll` under the same lock; shared `writeTokens` keeps refresh → expiry → access.
+
+Production (PasswdSSOApp target):
+- new `ios/PasswdSSOApp/Vault/LocalVaultMaterial.swift` — C1: `init` (no defaults), `production()`, `removeIfPresent(_:)`, `wipe()` (bridge key → `clearAll` → team directory → upload token → cache → rollback flag; all attempted, first error rethrown).
+- new `ios/PasswdSSOApp/Vault/VaultSessionContext.swift` — C6: `@MainActor` holder; `set` / `snapshot` / `end` (nils, `BackgroundSyncContext.clear()`, injected favicon clear).
+- `ios/PasswdSSOApp/Auth/AuthCoordinator.swift` — C2: injected `localVaultMaterial` (default `.production()`), `passkeyRequirement`, required `onSessionStarting`; `startSignIn` awaits the hook first; new `completeSignIn(callbackURL:expectedState:exchange:)` = parse → exchange → wipe (failure → `storeFailed`) → save.
+- `ios/PasswdSSOApp/Auth/SessionRestorer.swift` — `live` passes `.production()` and an explicit no-op `onSessionStarting` with the recorded-exception comment.
+- `ios/PasswdSSOApp/Vault/AutoLockService.swift` — C3: `localVaultMaterial: LocalVaultMaterial? = nil` + required `onVaultContextEnded`; `signOut` = `try? wipe()` → hook → `lock()` → `deleteAll` → favicons → passkey clear → state; `lock()` does not call the hook; lock comment corrected.
+- `ios/PasswdSSOApp/Views/ServerURLSetupView.swift` — C8: view model takes `localVaultMaterial` (default `.production()`) and required `onVaultContextEnded`; `persist` is `@MainActor` and on a differing URL runs hook → wipe → discard → save; the view's init takes the hook with no default.
+- `ios/PasswdSSOApp/Views/RootView.swift` — `vaultSessionContext` property; `makeSignInCoordinator(config:)` replaces the five direct constructions; `endVaultSession` for the two `ServerURLSetupView` sites; `onSignedIn` clears `biometricErrorText`; `AutoLockService` gets `.production()` + `vaultSessionContext.end`; `.locked` comment corrected.
+- `ios/PasswdSSOApp/PasswdSSOAppApp.swift` — the six `@State` holders replaced by `VaultSessionContext` (built in `init` over the `BackgroundSyncContext`); `onVaultReady` calls `set`; `.active` reads `snapshot()`; background comment corrected.
+- `ios/PasswdSSOApp/Background/BackgroundSyncTask.swift` — `BackgroundSyncContext.clear()`; generic `attempt(passkeyRequirement:context:sync:)` returns `(false, false)` for a nil context and the runner uses it (no more unconditional reschedule); "15-min top-up" doc comment corrected.
+- `ios/PasswdSSOApp/Network/MobileAPIClient.swift` — C7: `rotateTokens(presenting:)`; `doRefreshAndPersist` loads the refresh token once, presents it, and `persist(_:replacingRefresh:)` throws `authenticationRequired` on a lost swap.
+- `ios/PasswdSSOApp/Vault/RollbackFlagDrain.swift` — uses `AppGroupRollbackFlagWriter.fileName`.
+
+Tests (`ios/PasswdSSOTests/`):
+- new `Helpers/VaultMaterialFixture.swift` — `OpLog`, `OpLoggingKeychain` (op log + per-service delete failures), `FakeTeamDirectoryStore`, `OpLoggingWrappedKeyStore`, `HookCallCounter`, `WipeStep`, `VaultMaterialFixture` (temp vault, production `AppGroupWrappedKeyStore(baseDirectory:)`, per-path failing `removeFile`, undeletable wrapped file), `seedRollbackFlag(in:)` (real writer), `makeIsolatedPasskeyDefaults()`.
+- new `LocalVaultMaterialTests.swift` — AC1 (per-item, order, per-step failure ×6, two failures, unresolvable cache URL, `removeIfPresent`, all-empty) + `AppGroupWrappedKeyStoreClearAllTests`.
+- new `AuthCoordinatorSignInWipeTests.swift` — AC2 (a)–(d), AC3 (state mismatch, passkey required, exchange failure), AC4/C5.
+- new `VaultSessionContextTests.swift` — AC6 (`set`/`snapshot`, `BackgroundSyncContext` update, `end`) + `BackgroundSyncNilContextTests`.
+- new `TokenCompareAndSetTests.swift` — AC7 store cells (match, changed, nil, two instances, write order) + client cells (new sign-in / sign-out mid-refresh).
+- `AutoLockServiceTests.swift` — fixture-only (fake team directory + upload token stores, `onVaultContextEnded: {}`, `makeService` hook parameter) + AC5 cells.
+- `ServerURLSetupViewModelTests.swift` — `@MainActor`, fixture material + `{}` hook in the two existing cells; AC8 cells.
+- `AuthCoordinatorTests.swift`, `PasskeyRequirementTests.swift` — fixture-only (required hooks; fake team directory / upload token stores in the sign-out lifecycle cell).
+
+Docs: `docs/architecture/ios-app.md` (Lock row corrected; Sign in and Server URL change rows; Sign out row; file map), `docs/architecture/client-reauth-timing.md` (re-sign-in now ends in a passphrase unlock).
+
+Shared utilities reused: `BridgeKeyStore.delete()`, `WrappedKeyStore.clearAll()`, `TeamDirectoryStoring.clear()`, `UploadTokenStore.clear()`, `AppGroupContainer.cacheFileURL()`, `TokenRefreshCoordinator` (unchanged single-flight; failures not cached), `KeychainAccessor` (test fakes), `BackgroundSyncRunner.attempt` (the nil-context overload delegates to it), existing test helpers `MockKeychain`, `FakeKeychain`, `TempDirWrappedKeyStore`, `MockURLProtocol`, `FakeSigner`, `StubPresentationContext`.
+
+Patterns followed: injected stores with production defaults (as `AutoLockService` / `ServerURLSetupViewModel` already did); best-effort `try?` only on the sign-out path; fail-closed `throw` on sign-in and server change; write order refresh → expiry → access; `@unchecked Sendable` + `NSLock` for test fakes; no real Keychain / App Group in new tests.
