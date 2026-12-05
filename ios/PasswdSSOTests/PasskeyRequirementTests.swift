@@ -424,6 +424,7 @@ final class PasskeyRequirementLifecycleTests: XCTestCase {
       cacheURL: tmpDir.appending(path: "test.cache", directoryHint: .notDirectory),
       faviconCacheClearing: {},
       passkeyRequirement: store,
+      lockGate: VaultLockGate(),
       onVaultContextEnded: {}
     )
     service.signOut()

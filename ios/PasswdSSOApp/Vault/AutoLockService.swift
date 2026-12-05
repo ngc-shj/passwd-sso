@@ -54,6 +54,8 @@ import Shared
   private let passkeyRequirement: PasskeyRequirementStore
   /// Ends the app shell's in-memory vault session on sign-out (not on lock).
   private let onVaultContextEnded: @MainActor () -> Void
+  /// The session's lock gate, closed first by `lock()` and `signOut`.
+  private let lockGate: VaultLockGate
 
   /// `localVaultMaterial` nil = the material over the given stores and
   /// `cacheURL`; the app passes `.production()`. When it is non-nil,
@@ -71,6 +73,7 @@ import Shared
     faviconCacheClearing: @escaping () -> Void = { FaviconLoader.clearSessionCache() },
     passkeyRequirement: PasskeyRequirementStore = PasskeyRequirementStore(),
     localVaultMaterial: LocalVaultMaterial? = nil,
+    lockGate: VaultLockGate,
     onVaultContextEnded: @escaping @MainActor () -> Void
   ) {
     self.reducer = reducer
@@ -88,6 +91,7 @@ import Shared
     self.faviconCacheClearing = faviconCacheClearing
     self.passkeyRequirement = passkeyRequirement
     self.onVaultContextEnded = onVaultContextEnded
+    self.lockGate = lockGate
   }
 
   /// Record user interaction — resets the idle timer. The next `tick()` reads
@@ -118,8 +122,11 @@ import Shared
   /// wrapped blobs, and the app shell's in-memory vault session — the locked
   /// state's AutoFill cache top-up runs from that session. The AutoFill upload
   /// token is cleared (plan C6): a locked vault must not leave a spendable write
-  /// token in the shared Keychain.
+  /// token in the shared Keychain. The gate closes first, so a mint or identity
+  /// registration still in flight refuses its write instead of landing after
+  /// this clear.
   public func lock() {
+    lockGate.markLocked()
     stopTimer()
     try? uploadTokenStore.clear()
     state = .locked
@@ -131,6 +138,9 @@ import Shared
   /// token to re-unlock with). Best-effort throughout: it must always reach
   /// `.loggedOut`, and the next sign-in wipes again, fail-closed.
   public func signOut(reason: LogoutReason = .manual) {
+    // Before the wipe: a mint in flight must not stage a token between the
+    // wipe and the `lock()` below.
+    lockGate.markLocked()
     try? localVaultMaterial.wipe()
     onVaultContextEnded()
     lock()

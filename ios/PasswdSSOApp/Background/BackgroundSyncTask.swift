@@ -14,14 +14,18 @@ public enum BackgroundSyncTask {
   /// Register on app launch. Must be called before the app finishes launching
   /// (PasswdSSOAppApp.init — once per process), which is long before a vault
   /// unlock exists, so all state is resolved lazily at task-launch time.
+  /// `lockGate` is the session's live gate (never a snapshot): the sync runs
+  /// while locked, the identity registration does not.
   public static func register(
     syncService: @Sendable @escaping () -> HostSyncService?,
     vaultKey: @Sendable @escaping () -> SymmetricKey?,
     userId: @Sendable @escaping () -> String?,
-    cacheKey: @Sendable @escaping () -> SymmetricKey? = { nil }
+    cacheKey: @Sendable @escaping () -> SymmetricKey? = { nil },
+    lockGate: VaultLockGate
   ) {
     let runner = BackgroundSyncRunner(
-      syncService: syncService, vaultKey: vaultKey, userId: userId, cacheKey: cacheKey)
+      syncService: syncService, vaultKey: vaultKey, userId: userId, cacheKey: cacheKey,
+      lockGate: lockGate)
     BGTaskScheduler.shared.register(
       forTaskWithIdentifier: identifier,
       using: nil,
@@ -109,17 +113,20 @@ final class BackgroundSyncRunner: @unchecked Sendable {
   private let vaultKey: @Sendable () -> SymmetricKey?
   private let userId: @Sendable () -> String?
   private let cacheKey: @Sendable () -> SymmetricKey?
+  private let lockGate: VaultLockGate
 
   init(
     syncService: @Sendable @escaping () -> HostSyncService?,
     vaultKey: @Sendable @escaping () -> SymmetricKey?,
     userId: @Sendable @escaping () -> String?,
-    cacheKey: @Sendable @escaping () -> SymmetricKey? = { nil }
+    cacheKey: @Sendable @escaping () -> SymmetricKey? = { nil },
+    lockGate: VaultLockGate
   ) {
     self.syncService = syncService
     self.vaultKey = vaultKey
     self.userId = userId
     self.cacheKey = cacheKey
+    self.lockGate = lockGate
   }
 
   func run(task bgTask: BGTask) {
@@ -129,8 +136,9 @@ final class BackgroundSyncRunner: @unchecked Sendable {
     let keyProvider = vaultKey
     let userIdProvider = userId
     let cacheKeyProvider = cacheKey
+    let gate = lockGate
     Task {
-      await runAsync(box: box, serviceProvider: serviceProvider, keyProvider: keyProvider, userIdProvider: userIdProvider, cacheKeyProvider: cacheKeyProvider)
+      await runAsync(box: box, serviceProvider: serviceProvider, keyProvider: keyProvider, userIdProvider: userIdProvider, cacheKeyProvider: cacheKeyProvider, lockGate: gate)
     }
   }
 
@@ -139,7 +147,8 @@ final class BackgroundSyncRunner: @unchecked Sendable {
     serviceProvider: @Sendable () -> HostSyncService?,
     keyProvider: @Sendable () -> SymmetricKey?,
     userIdProvider: @Sendable () -> String?,
-    cacheKeyProvider: @Sendable () -> SymmetricKey? = { nil }
+    cacheKeyProvider: @Sendable () -> SymmetricKey? = { nil },
+    lockGate: VaultLockGate
   ) async {
     let context: (service: HostSyncService, key: SymmetricKey, uid: String)?
     if let service = serviceProvider(), let key = keyProvider(), let uid = userIdProvider() {
@@ -151,20 +160,40 @@ final class BackgroundSyncRunner: @unchecked Sendable {
     let attempt = await Self.attempt(
       passkeyRequirement: PasskeyRequirementStore(), context: context
     ) { context in
-      let report = try await context.service.runSync(
-        vaultKey: context.key, userId: context.uid, cacheKey: cacheKey)
-      // Re-register QuickType identities so team entries appear after a background
-      // refresh (not only after returning to the foreground). Personal + team.
-      if let cacheData = report.cacheData {
-        await refreshCredentialIdentities(
-          from: cacheData, vaultKey: context.key, userId: context.uid,
-          cacheKey: cacheKey, wrappedKeyStore: AppGroupWrappedKeyStore())
-      }
+      try await Self.syncAndRegister(
+        sync: {
+          try await context.service.runSync(
+            vaultKey: context.key, userId: context.uid, cacheKey: cacheKey
+          ).cacheData
+        },
+        vaultKey: context.key, userId: context.uid, cacheKey: cacheKey,
+        wrappedKeyStore: AppGroupWrappedKeyStore(), lockGate: lockGate,
+        registrar: CredentialIdentityRegistrar())
     }
     box.task.setTaskCompleted(success: attempt.success)
     if attempt.reschedule {
       BackgroundSyncTask.scheduleNext()
     }
+  }
+
+  /// One background top-up: sync, then re-register QuickType identities so team
+  /// entries appear after a background refresh (not only after returning to the
+  /// foreground). Personal + team. The sync runs while locked — the AutoFill
+  /// cache stays fresh — but the registration is refused by `lockGate`.
+  static func syncAndRegister(
+    sync: () async throws -> CacheData?,
+    vaultKey: SymmetricKey,
+    userId: String,
+    cacheKey: SymmetricKey?,
+    wrappedKeyStore: WrappedKeyStore,
+    lockGate: VaultLockGate,
+    registrar: CredentialIdentityRegistrar
+  ) async throws {
+    guard let cacheData = try await sync() else { return }
+    await refreshCredentialIdentities(
+      from: cacheData, vaultKey: vaultKey, userId: userId,
+      cacheKey: cacheKey, wrappedKeyStore: wrappedKeyStore, lockGate: lockGate,
+      registrar: registrar)
   }
 
   /// Result of one background sync attempt: whether the BGTask succeeded and

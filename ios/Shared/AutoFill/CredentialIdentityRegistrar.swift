@@ -134,14 +134,23 @@ public func decryptTeamOverviews(
 ///
 /// When `cacheKey` + `wrappedKeyStore` are supplied, TEAM entries are registered
 /// too (QuickType for team credentials). Omitting them registers personal-only.
+///
+/// While `lockGate` is locked nothing is registered. The replace is an async XPC
+/// call, so a lock can land while it runs; the gate is checked again once it
+/// returns, and a lock seen then removes what it just registered.
 public func refreshCredentialIdentities(
   from cacheData: CacheData,
   vaultKey: SymmetricKey,
   userId: String,
   cacheKey: SymmetricKey? = nil,
   wrappedKeyStore: WrappedKeyStore? = nil,
+  lockGate: VaultLockGate,
   registrar: CredentialIdentityRegistrar = CredentialIdentityRegistrar()
 ) async {
+  guard lockGate.isUnlocked() else {
+    identityLog.info("refresh skipped: vault locked")
+    return
+  }
   var summaries = decryptPersonalOverviews(from: cacheData, vaultKey: vaultKey, userId: userId)
   if let cacheKey, let wrappedKeyStore {
     summaries += decryptTeamOverviews(
@@ -149,6 +158,10 @@ public func refreshCredentialIdentities(
   }
   let passkeys = buildPasskeyIdentitySpecs(from: cacheData, vaultKey: vaultKey, userId: userId)
   await registrar.replace(with: summaries, passkeys: passkeys)
+  if !lockGate.isUnlocked() {
+    identityLog.info("refresh compensated: vault locked during replace")
+    await registrar.clear()
+  }
 }
 
 // MARK: - Sendable identity spec

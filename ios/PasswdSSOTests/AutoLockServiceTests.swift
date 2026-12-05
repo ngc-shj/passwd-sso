@@ -15,6 +15,8 @@ final class AutoLockServiceTests: XCTestCase {
     keychain: MockKeychain,
     autoLockMinutes: Int = 5,
     clock: Clock = SystemClock(),
+    passkeyRequirement: PasskeyRequirementStore = PasskeyRequirementStore(),
+    lockGate: VaultLockGate = VaultLockGate(),
     onVaultContextEnded: @escaping @MainActor () -> Void = {}
   ) -> AutoLockService {
     let bks = BridgeKeyStore(
@@ -37,6 +39,8 @@ final class AutoLockServiceTests: XCTestCase {
       uploadTokenStore: makeUploadTokenStore(keychain: keychain),
       cacheURL: cacheURL,
       faviconCacheClearing: {},
+      passkeyRequirement: passkeyRequirement,
+      lockGate: lockGate,
       onVaultContextEnded: onVaultContextEnded
     )
     service.autoLockMinutes = autoLockMinutes
@@ -196,6 +200,7 @@ final class AutoLockServiceTests: XCTestCase {
       tokenStore: tokenStore,
       uploadTokenStore: uploadStore,
       cacheURL: cacheURL,
+      lockGate: VaultLockGate(),
       onVaultContextEnded: {}
     )
     service.startTimer()
@@ -231,6 +236,7 @@ final class AutoLockServiceTests: XCTestCase {
       tokenStore: HostTokenStore(service: "com.passwd-sso.test.tokens", keychain: keychain),
       uploadTokenStore: makeUploadTokenStore(keychain: keychain),
       cacheURL: tmpDir.appending(path: "test.cache", directoryHint: .notDirectory),
+      lockGate: VaultLockGate(),
       onVaultContextEnded: {}
     )
 
@@ -390,6 +396,7 @@ final class AutoLockServiceTests: XCTestCase {
       tokenStore: tokenStore,
       uploadTokenStore: makeUploadTokenStore(keychain: keychain),
       cacheURL: cacheURL,
+      lockGate: VaultLockGate(),
       onVaultContextEnded: {}
     )
     service.startTimer()
@@ -449,6 +456,7 @@ final class AutoLockServiceTests: XCTestCase {
       uploadTokenStore: makeUploadTokenStore(keychain: keychain),
       cacheURL: cacheURL,
       faviconCacheClearing: { clearCallCount += 1 },
+      lockGate: VaultLockGate(),
       onVaultContextEnded: {}
     )
     service.startTimer()
@@ -481,6 +489,7 @@ final class AutoLockServiceTests: XCTestCase {
       uploadTokenStore: makeUploadTokenStore(keychain: keychain),
       cacheURL: cacheURL,
       faviconCacheClearing: { clearCallCount += 1 },
+      lockGate: VaultLockGate(),
       onVaultContextEnded: {}
     )
     service.startTimer()
@@ -506,6 +515,7 @@ final class AutoLockServiceTests: XCTestCase {
       cacheURL: fixture.cacheURL,
       faviconCacheClearing: {},
       localVaultMaterial: fixture.makeMaterial(cacheFileURL: { throw AppGroupContainerError.containerNotFound }),
+      lockGate: VaultLockGate(),
       onVaultContextEnded: {}
     )
     service.startTimer()
@@ -580,5 +590,125 @@ final class AutoLockServiceTests: XCTestCase {
 
     XCTAssertEqual(service.state, .locked)
     XCTAssertEqual(ended.count, 0)
+  }
+
+  // MARK: - Lock gate (plan C1)
+
+  /// An opened gate over `makeService`, with the passkey refusal in an isolated
+  /// suite (sign-out clears it).
+  private func makeGatedService(
+    tmpDir: URL, clock: Clock = SystemClock(), timeoutAction: VaultTimeoutAction = .lock
+  ) -> (AutoLockService, VaultLockGate, cleanUp: () -> Void) {
+    let (defaults, suiteName) = makeIsolatedPasskeyDefaults()
+    let gate = VaultLockGate()
+    let service = makeService(
+      tmpDir: tmpDir, keychain: MockKeychain(), autoLockMinutes: 15, clock: clock,
+      passkeyRequirement: PasskeyRequirementStore(defaults: defaults), lockGate: gate)
+    service.timeoutAction = timeoutAction
+    gate.markUnlocked()
+    XCTAssertTrue(gate.isUnlocked())
+    return (service, gate, { defaults.removePersistentDomain(forName: suiteName) })
+  }
+
+  func testLock_closesTheGate() {
+    let tmpDir = makeTmpDir()
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    let (service, gate, cleanUp) = makeGatedService(tmpDir: tmpDir)
+    defer { cleanUp() }
+    service.startTimer()
+
+    service.lock()
+
+    XCTAssertFalse(gate.isUnlocked())
+  }
+
+  func testElapsedTick_lockAction_closesTheGate() {
+    let tmpDir = makeTmpDir()
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    let clock = TestClock(start: Date(timeIntervalSinceReferenceDate: 1000))
+    let (service, gate, cleanUp) = makeGatedService(tmpDir: tmpDir, clock: clock, timeoutAction: .lock)
+    defer { cleanUp() }
+    service.startTimer()
+    service.stopTimer()
+    clock.advance(by: 15 * 60)
+
+    service.tick()
+
+    XCTAssertEqual(service.state, .locked)
+    XCTAssertFalse(gate.isUnlocked())
+  }
+
+  func testElapsedTick_logoutAction_closesTheGate() {
+    let tmpDir = makeTmpDir()
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    let clock = TestClock(start: Date(timeIntervalSinceReferenceDate: 1000))
+    let (service, gate, cleanUp) = makeGatedService(tmpDir: tmpDir, clock: clock, timeoutAction: .logout)
+    defer { cleanUp() }
+    service.startTimer()
+    service.stopTimer()
+    clock.advance(by: 15 * 60)
+
+    service.tick()
+
+    XCTAssertEqual(service.state, .loggedOut(reason: .idleTimeout))
+    XCTAssertFalse(gate.isUnlocked())
+  }
+
+  /// The gate is already closed when the wipe runs, so a mint in flight cannot
+  /// stage a token between the wipe and sign-out's `lock()`.
+  func testSignOut_closesTheGateBeforeTheWipe() throws {
+    let fixture = try VaultMaterialFixture()
+    defer { fixture.cleanUp() }
+    try fixture.seedAllButRollbackFlag()
+    let (defaults, suiteName) = makeIsolatedPasskeyDefaults()
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let gate = VaultLockGate()
+    let gateDuringWipe = OpLog()
+    let service = AutoLockService(
+      bridgeKeyStore: fixture.bridgeKeyStore,
+      wrappedKeyStore: fixture.wrappedKeyStore,
+      teamDirectoryStore: fixture.teamDirectoryStore,
+      tokenStore: HostTokenStore(service: "com.passwd-sso.test.tokens", keychain: fixture.keychain),
+      uploadTokenStore: fixture.uploadTokenStore,
+      cacheURL: fixture.cacheURL,
+      faviconCacheClearing: {},
+      passkeyRequirement: PasskeyRequirementStore(defaults: defaults),
+      localVaultMaterial: fixture.makeMaterial(removeFile: { url in
+        gateDuringWipe.append(gate.isUnlocked() ? "open" : "closed")
+        try LocalVaultMaterial.removeIfPresent(url)
+      }),
+      lockGate: gate,
+      onVaultContextEnded: {}
+    )
+    service.startTimer()
+    gate.markUnlocked()
+    XCTAssertTrue(gate.isUnlocked())
+
+    service.signOut()
+
+    XCTAssertFalse(gateDuringWipe.entries.isEmpty, "the wipe must have removed files through the seam")
+    XCTAssertEqual(Set(gateDuringWipe.entries), ["closed"], "the gate must be closed before the wipe starts")
+    XCTAssertFalse(gate.isUnlocked())
+  }
+
+  func testStartTimer_recordActivity_andEarlyTick_leaveTheGateOpen() {
+    let tmpDir = makeTmpDir()
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    let clock = TestClock(start: Date(timeIntervalSinceReferenceDate: 1000))
+    let (service, gate, cleanUp) = makeGatedService(tmpDir: tmpDir, clock: clock)
+    defer { cleanUp() }
+
+    service.startTimer()
+    service.stopTimer()
+    XCTAssertTrue(gate.isUnlocked(), "startTimer")
+
+    clock.advance(by: 60)
+    service.recordActivity()
+    XCTAssertTrue(gate.isUnlocked(), "recordActivity")
+
+    clock.advance(by: 15 * 60 - 1)
+    service.tick()
+    XCTAssertEqual(service.state, .unlocked)
+    XCTAssertTrue(gate.isUnlocked(), "a tick before the interval")
   }
 }

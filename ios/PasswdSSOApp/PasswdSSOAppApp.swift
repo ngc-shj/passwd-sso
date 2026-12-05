@@ -24,10 +24,11 @@ struct PasswdSSOAppApp: App {
 
     let context = BackgroundSyncContext()
     backgroundSyncContext = context
-    vaultSessionContext = VaultSessionContext(
+    let sessionContext = VaultSessionContext(
       backgroundSyncContext: context,
       faviconCacheClearing: { FaviconLoader.clearSessionCache() }
     )
+    vaultSessionContext = sessionContext
 
     // BGTaskScheduler mandates registering the launch handler before the app
     // finishes launching; the sync state arrives later via onVaultReady.
@@ -35,7 +36,8 @@ struct PasswdSSOAppApp: App {
       syncService: { context.currentSyncService() },
       vaultKey: { context.currentVaultKey() },
       userId: { context.currentUserId() },
-      cacheKey: { context.currentCacheKey() }
+      cacheKey: { context.currentCacheKey() },
+      lockGate: sessionContext.lockGate
     )
   }
 
@@ -77,6 +79,9 @@ struct PasswdSSOAppApp: App {
             // No session (never unlocked, or ended at sign-out / sign-in /
             // server change) → nothing to refresh until the next unlock.
             guard let session = vaultSessionContext.snapshot() else { return }
+            // The live gate: a lock during this refresh refuses the re-mint's
+            // save and the identity registration.
+            let gate = vaultSessionContext.lockGate
             let vaultKey = session.vaultKey
             let refresher = session.tokenRefresher
             let drain = session.drain
@@ -100,7 +105,8 @@ struct PasswdSSOAppApp: App {
                 if let cacheData = report.cacheData {
                   await refreshCredentialIdentities(
                     from: cacheData, vaultKey: vaultKey, userId: userId,
-                    cacheKey: cacheKey, wrappedKeyStore: AppGroupWrappedKeyStore()
+                    cacheKey: cacheKey, wrappedKeyStore: AppGroupWrappedKeyStore(),
+                    lockGate: gate
                   )
                 }
               }

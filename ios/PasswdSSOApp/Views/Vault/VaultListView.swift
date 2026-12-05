@@ -26,6 +26,9 @@ struct VaultListView: View {
   /// expired / replay-revoked). Seeds the persistent offline banner; a later
   /// successful sync clears it, a later authenticationRequired sync re-arms it.
   let sessionExpiredAtUnlock: Bool
+  /// The session's lock gate, handed to the view-model so a post-write identity
+  /// registration is refused while locked.
+  let lockGate: VaultLockGate
 
   /// Live session-expired state driving the banner. Seeded ONCE from
   /// `sessionExpiredAtUnlock` via the `didSeedSession` one-shot below — NOT
@@ -203,6 +206,9 @@ struct VaultListView: View {
       // so an entered-already-expired vault would otherwise leave the VM's copy
       // stale until the next flip). Idempotent on pop-back re-appear.
       viewModel.isSessionExpired = sessionExpired
+      // Idempotent: one gate for the app's lifetime. Until this runs the
+      // view-model's gate is nil, which skips registration (fail-closed).
+      viewModel.lockGate = lockGate
       reload(cacheData)
       updateScreenRecordingState()
       // Configure the favicon loader BEFORE resolving showFavicons so the first
