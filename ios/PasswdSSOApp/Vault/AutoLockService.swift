@@ -56,7 +56,9 @@ import Shared
   private let onVaultContextEnded: @MainActor () -> Void
 
   /// `localVaultMaterial` nil = the material over the given stores and
-  /// `cacheURL`; the app passes `.production()`.
+  /// `cacheURL`; the app passes `.production()`. When it is non-nil,
+  /// `bridgeKeyStore`, `wrappedKeyStore`, `teamDirectoryStore` and `cacheURL` are
+  /// unused: sign-out wipes only what the material names.
   public init(
     reducer: LockStateReducer = LockStateReducer(),
     clock: Clock = SystemClock(),

@@ -135,7 +135,14 @@ public final class FaviconLoader {
   /// Removes all cached favicons from memory and disk.
   public func clearCache() {
     urlCache.removeAllCachedResponses()
-    try? FileManager.default.removeItem(at: Self.faviconCacheDirectory())
+    Self.clearDiskCache()
+  }
+
+  /// Removes the on-disk favicon cache whether or not a loader exists: before
+  /// the first unlock of a launch `shared` is nil, but the previous session's
+  /// files (which hosts it had entries for) are still there.
+  public nonisolated static func clearDiskCache() {
+    try? FileManager.default.removeItem(at: faviconCacheDirectory())
   }
 
   // MARK: - Cache directory

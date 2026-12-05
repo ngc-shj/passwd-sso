@@ -22,14 +22,29 @@ public protocol TeamDirectoryStoring: Sendable {
 }
 
 public struct TeamDirectoryStore: TeamDirectoryStoring, Sendable {
-  public init() {}
+  /// Root that holds the `vault/` directory. `nil` = the App Group container;
+  /// tests pass a temp directory to exercise this production type.
+  private let baseDirectory: URL?
+
+  public init() {
+    self.baseDirectory = nil
+  }
+
+  init(baseDirectory: URL) {
+    self.baseDirectory = baseDirectory
+  }
 
   public func save(_ entries: [TeamDirectoryEntry], cacheKey: SymmetricKey, userId: String) throws {
     let json = try JSONEncoder().encode(entries)
     let aad = try buildLocalWrapAAD(kind: "teamdir", userId: userId)
     let encrypted = try encryptAESGCMEncoded(plaintext: json, key: cacheKey, aad: aad)
     let data = try JSONEncoder().encode(encrypted)
-    try AppGroupContainer.ensureDirectoryExists()
+    if baseDirectory == nil {
+      try AppGroupContainer.ensureDirectoryExists()
+    } else {
+      try FileManager.default.createDirectory(
+        at: try vaultDirectory(), withIntermediateDirectories: true)
+    }
     let url = try directoryURL()
     let tmp = url.deletingLastPathComponent()
       .appending(path: url.lastPathComponent + ".tmp", directoryHint: .notDirectory)
@@ -57,8 +72,11 @@ public struct TeamDirectoryStore: TeamDirectoryStoring, Sendable {
   }
 
   private func directoryURL() throws -> URL {
-    try AppGroupContainer.url()
-      .appending(path: "vault", directoryHint: .isDirectory)
+    try vaultDirectory()
       .appending(path: "team-directory.json", directoryHint: .notDirectory)
+  }
+
+  private func vaultDirectory() throws -> URL {
+    AppGroupContainer.vaultDirectory(in: try baseDirectory ?? AppGroupContainer.url())
   }
 }

@@ -544,3 +544,13 @@ Date: 2026-12-05
 - Functionality: R39 Major (in-flight top-up after `end()`), R29 Minor (plan C7 reason).
 - Testing: R39 Minor (QuickType identities survive a re-sign-in), RT7 Minor (vacuous rollback-flag assertion in two AC8 cells).
 - Dispositions: deviation log, section "Phase 2 self-R-check dispositions".
+
+## Red proofs for the Phase 3 round 1 tests
+
+| # | Mutation | Tests that turned red |
+|---|---|---|
+| 5 | Add a third `AuthCoordinator(` construction in `AutoLockService.swift` | `SignInCoordinatorSourceScanTests.testAuthCoordinatorIsConstructedOnlyAtTheTwoRecordedSites` |
+| 6 | `BridgeKeyStore.delete` stops at the first failing item | `LocalVaultMaterialTests.testWipe_bridgeKeyDeleteFails_otherStepsRunAndErrorRethrown` |
+| 7 | `AppGroupContainer.cacheFileURL(in:)` points outside `vault/` | `testWipe_removesTheFlagTheWriterPutInTheSharedVaultDirectory` (plus every cell that seeds the cache) |
+| 8 | `TeamDirectoryStore.clear` does nothing | `testWipe_realTeamDirectoryStore_removesItsFile` |
+| 9 | `FaviconLoader.clearDiskCache` does nothing | `FaviconLoaderTests.testClearDiskCacheWithoutALoader_removesDiskDirectory`, `testClearCacheRemovesDiskDirectory` |

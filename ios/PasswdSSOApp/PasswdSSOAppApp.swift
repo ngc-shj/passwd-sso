@@ -26,7 +26,13 @@ struct PasswdSSOAppApp: App {
     backgroundSyncContext = context
     vaultSessionContext = VaultSessionContext(
       backgroundSyncContext: context,
-      faviconCacheClearing: { FaviconLoader.shared?.clearCache() }
+      faviconCacheClearing: {
+        if let loader = FaviconLoader.shared {
+          loader.clearCache()
+        } else {
+          FaviconLoader.clearDiskCache()
+        }
+      }
     )
 
     // BGTaskScheduler mandates registering the launch handler before the app

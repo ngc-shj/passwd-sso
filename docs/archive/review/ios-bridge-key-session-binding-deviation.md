@@ -34,3 +34,12 @@ The plan line now says that joined callers share the error and that the coordina
 
 ### Test-F2 Minor — the AC8 rollback-flag assertion was vacuous — Fixed
 `testServerChange_wipesMaterialAndEndsContext` and `testNoPreviousConfig_materialPresent_isWiped` now seed the rollback flag with the real writer before the wipe.
+
+## Phase 3 round 1 additions (not in the plan)
+
+| # | Where | Plan says | Implemented | Reason |
+|---|---|---|---|---|
+| D16 | `AppGroupContainer` | The flag path is `cacheFileURL().deletingLastPathComponent()` + file name | Unchanged for the wipe, but `vaultDirectoryURL()` / `vaultDirectory(in:)` / `cacheFileURL(in:)` added, and the writer, drain, wrapped-key store and team-directory store derive `vault/` through them | Test-F2: one derivation, so the wipe and the writers cannot drift apart. |
+| D17 | `TeamDirectoryStore` | Not in the Files list | Internal `init(baseDirectory:)`, mirroring `AppGroupWrappedKeyStore` | Test-F4: lets a wipe test reach the real `clear()`. |
+| D18 | `FaviconLoader`, `PasswdSSOAppApp` favicon hook | `end()` clears favicons via the injected hook | The hook also clears the disk cache when no loader exists (`FaviconLoader.clearDiskCache()`) | Func-F1: before the first unlock of a launch, `shared` is nil, and the plan's claim did not hold. |
+| D19 | `SignInCoordinatorSourceScanTests` | Forbidden pattern checked by review grep | Also an XCTest source gate | Test-F1: makes the single-factory rule a CI gate. |

@@ -203,4 +203,17 @@ final class FaviconLoaderTests: XCTestCase {
     XCTAssertFalse(fm.fileExists(atPath: dir.path),
                    "clearCache must remove the on-disk favicon-cache directory (R39)")
   }
+
+  /// A session can end before any loader exists (cold launch into sign-in or
+  /// server setup); the previous session's files must still go.
+  func testClearDiskCacheWithoutALoader_removesDiskDirectory() throws {
+    let dir = FaviconLoader.faviconCacheDirectory()
+    let fm = FileManager.default
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    try Data([0x01]).write(to: dir.appendingPathComponent("sentinel.bin"))
+
+    FaviconLoader.clearDiskCache()
+
+    XCTAssertFalse(fm.fileExists(atPath: dir.path))
+  }
 }

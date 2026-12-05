@@ -87,6 +87,10 @@ final class LocalVaultMaterialTests: XCTestCase {
       XCTAssertEqual(error as? BridgeKeyStore.Error, .keychainError(errSecInteractionNotAllowed))
     }
     assertOnlyRemaining(.bridgeKey)
+    // Within the bridge step, the other two items still go; the legacy one
+    // holds the full key material.
+    XCTAssertFalse(fixture.keychain.has(service: VaultMaterialFixture.bridgeMetaV2Service, account: "blob"))
+    XCTAssertFalse(fixture.keychain.has(service: VaultMaterialFixture.bridgeService, account: "blob"))
   }
 
   func testWipe_wrappedKeyFileUndeletable_otherStepsRunAndErrorRethrown() async throws {
@@ -158,6 +162,35 @@ final class LocalVaultMaterialTests: XCTestCase {
     }
     XCTAssertFalse(fixture.isPresent(.bridgeKey), "steps before the cache still run")
     XCTAssertFalse(fixture.isPresent(.uploadToken), "steps before the cache still run")
+  }
+
+  // MARK: - Production stores and paths
+
+  /// The flag the real AutoFill writer puts in `AppGroupContainer`'s vault
+  /// directory is the one the wipe removes via `AppGroupContainer`'s cache URL:
+  /// the writer/drain and the wipe derive the directory independently.
+  func testWipe_removesTheFlagTheWriterPutInTheSharedVaultDirectory() async throws {
+    let writerDirectory = AppGroupContainer.vaultDirectory(in: fixture.root)
+    try await seedRollbackFlag(in: writerDirectory)
+    let flag = writerDirectory.appending(path: AppGroupRollbackFlagWriter.fileName, directoryHint: .notDirectory)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: flag.path), "precondition: flag written")
+    let root = fixture.root
+    let material = fixture.makeMaterial(cacheFileURL: { AppGroupContainer.cacheFileURL(in: root) })
+
+    try material.wipe()
+
+    XCTAssertFalse(FileManager.default.fileExists(atPath: flag.path))
+  }
+
+  func testWipe_realTeamDirectoryStore_removesItsFile() throws {
+    let store = TeamDirectoryStore(baseDirectory: fixture.root)
+    try store.save([TeamDirectoryEntry(id: "t1", name: "Team")], cacheKey: SymmetricKey(size: .bits256), userId: "user-X")
+    let file = fixture.vaultDirectory.appending(path: "team-directory.json", directoryHint: .notDirectory)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "precondition: directory saved")
+
+    try fixture.makeMaterial(teamDirectoryStore: store).wipe()
+
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
   }
 
   // MARK: - removeIfPresent (the production per-path remover)

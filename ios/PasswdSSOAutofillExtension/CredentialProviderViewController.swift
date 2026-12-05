@@ -30,8 +30,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     let bridgeKeyStore = BridgeKeyStore()
     let wrappedKeyStore = AppGroupWrappedKeyStore()
     let cacheURL = (try? AppGroupContainer.cacheFileURL()) ?? URL(fileURLWithPath: "/dev/null")
-    let flagDir = (try? AppGroupContainer.url()
-      .appending(path: "vault", directoryHint: .isDirectory)) ?? URL(fileURLWithPath: "/dev/null")
+    let flagDir = (try? AppGroupContainer.vaultDirectoryURL()) ?? URL(fileURLWithPath: "/dev/null")
     let flagWriter = AppGroupRollbackFlagWriter(directory: flagDir)
     return CredentialResolver(
       bridgeKeyStore: bridgeKeyStore,

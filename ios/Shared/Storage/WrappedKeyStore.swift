@@ -235,8 +235,7 @@ public struct AppGroupWrappedKeyStore: WrappedKeyStore, Sendable {
   }
 
   private func vaultDirectory() throws -> URL {
-    try (baseDirectory ?? AppGroupContainer.url())
-      .appending(path: "vault", directoryHint: .isDirectory)
+    AppGroupContainer.vaultDirectory(in: try baseDirectory ?? AppGroupContainer.url())
   }
 
   private func atomicWrite(data: Data, to url: URL) throws {

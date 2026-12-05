@@ -1,0 +1,123 @@
+# Code Review: ios-bridge-key-session-binding
+Date: 2026-12-05
+Review round: 1
+
+## Changes from Previous Round
+Initial review. It builds on the Phase 2 self-R-check, whose dispositions are recorded in the deviation log.
+
+Seeds: Ollama was unavailable, so all three experts reviewed the full diff (`git diff origin/main...HEAD`). Local `main` was stale during Phase 2 and has since been fast-forwarded.
+
+## Functionality Findings
+
+### Func-F1 Minor — the favicon disk cache is not cleared when the session ends before any loader exists
+- **Where:** `ios/PasswdSSOApp/PasswdSSOAppApp.swift` (the `faviconCacheClearing` hook) and `VaultSessionContext.end()`.
+- **Problem:**
+  - `FaviconLoader.shared` stays nil until the first unlock of a launch.
+  - On a cold launch into sign-in, `needsReauth`, server-identity-changed, or setup, `end()` therefore leaves the previous session's `favicon-cache/` on disk. Those files show which hosts that session had entries for.
+  - The plan's member set says `end()` clears the favicon cache.
+
+### Func-F2 Minor — `AutoLockService.init` ignores its store arguments when `localVaultMaterial` is given
+- **Where:** `ios/PasswdSSOApp/Vault/AutoLockService.swift` (the init) and the `RootView` call site.
+- **Problem:** RootView passes both the stores and `.production()`. The stores and `cacheURL` are unused, and nothing in the code says so.
+
+## Security Findings
+No findings.
+
+Observations from the security expert, not raised as findings:
+- The server-change path does not clear QuickType identities. Today nothing leaves them registered on that path: they are cleared at launch and on lock, and the locked-state re-registration is SC7. The SC7 branch should cover the server-change entry as well as sign-in.
+- `RootView.hostSyncService` is a seventh in-memory holder. It holds no key, and it is overwritten before it is read.
+
+## Testing Findings
+
+### Test-F1 Minor — the single sign-in factory is not an automated gate
+`AuthCoordinator` has a default `.production()` material. A future construction site that passes `onSessionStarting: {}` would compile and pass every test while skipping `end()`.
+
+### Test-F2 Minor — the rollback-flag directory is derived in three places
+- The writer, the drain, and the wipe each derive the directory themselves.
+- The fixture builds its flag path from the wipe's own derivation, so path drift between them could not turn a test red.
+
+### Test-F3 Minor — the failed-bridge-key-delete cell does not check the other two bridge items
+When the v2 key delete fails, nothing pins that the v2 meta item and the legacy item are still removed. The legacy item holds the full key material.
+
+### Test-F4 Minor — no wipe test reaches the real `TeamDirectoryStore.clear`
+Every wipe test uses a fake team-directory store.
+
+## Adjacent Findings
+None.
+
+## Quality Warnings
+None.
+
+## Recurring Issue Check
+
+### Functionality expert
+- R1–R3: checked, no issue.
+- R17, R19, R22, R34, R38, R42, R48: checked, no issue.
+- R29 / R39 / R49: Func-F1.
+- R35: manual-test artifact present.
+- All other rules: N/A.
+
+### Security expert
+- R1–R3, R5, R6, R9, R10, R17, R19–R22, R25, R29–R31, R34–R39, R41–R43, R47–R52, R55: checked, no issue.
+- RS1 N/A; RS2 N/A; RS3 checked; RS4 checked; RS5 N/A; RS6 N/A.
+- All other rules: N/A.
+
+### Testing expert
+- R1, R3, R16, R17, R19–R21, R29, R31, R34–R39, R42, R49, R50, R52: checked, no issue.
+- R2 / R25 / R48: Test-F2.
+- RT1 checked (RT5 shape: Test-F4); RT2 checked; RT3 checked; RT4 N/A; RT6 checked; RT7: four red proofs executed (Test-F1 needs its own); RT8 checked; RT9 N/A; RT10 checked; RT11 checked.
+- All other rules: N/A.
+
+## Environment Verification Report
+
+| Path | Status | Evidence |
+|---|---|---|
+| AC1–AC8 (XCTest) | verified-local | `xcodebuild -project ios/PasswdSSO.xcodeproj -scheme PasswdSSOApp -configuration Debug test` on the iPhone 17 Pro simulator: 948 tests, 0 failures |
+| Red proofs 1–4 (Phase 2) and 5–9 (this round) | verified-local | Scratch copies of `ios/`; see the review log and Resolution Status |
+| AC9 repo gate | verified-local | pre-PR aggregate: 89/89 pass; `next build` and `vitest` per deviation D15 |
+| `ios-ci` | verified-CI pending | Runs on the PR |
+| Manual M0, (a)–(h), A1–A3 | blocked-deferred | Plan E2 (the biometric ACL and `ASWebAuthenticationSession` have no XCTest equivalent) and E3 (two accounts on one server). Script: `ios-bridge-key-session-binding-manual-test.md`. They need a physical device, which the plan's Testing strategy names. |
+
+## Resolution Status
+
+### Func-F1 Minor — favicon disk cache survives a session that ends before any loader exists — Fixed
+- **Action:** added `FaviconLoader.clearDiskCache()`, a nonisolated static method. `clearCache()` now calls it, and the app's `faviconCacheClearing` hook calls it whenever `shared` is nil.
+- **Modified files:** `ios/PasswdSSOApp/Vault/FaviconLoader.swift`, `ios/PasswdSSOApp/PasswdSSOAppApp.swift`.
+- **Test:** `FaviconLoaderTests.testClearDiskCacheWithoutALoader_removesDiskDirectory`.
+- **Red proof 9:** making `clearDiskCache` a no-op turns this test and `testClearCacheRemovesDiskDirectory` red.
+
+### Func-F2 Minor — `AutoLockService.init` ignores its store arguments when `localVaultMaterial` is given — Fixed
+- **Action:** the init's doc comment now says that `bridgeKeyStore`, `wrappedKeyStore`, `teamDirectoryStore` and `cacheURL` are unused when the material is non-nil.
+- **Why not the other fix:** dropping `.production()` at the RootView call site would build the material from RootView's `cacheURL`, which falls back to `/dev/null`. Plan C1 forbids that fallback.
+- **Modified file:** `ios/PasswdSSOApp/Vault/AutoLockService.swift`.
+
+### Test-F1 Minor — single sign-in factory not gated — Fixed
+- **Action:** new `SignInCoordinatorSourceScanTests`. It scans `ios/PasswdSSOApp/**/*.swift`, located through `#filePath` and read with a plain `try`.
+  - The `AuthCoordinator(` / `AuthCoordinator.init(` sites must be exactly `RootView.swift` and `SessionRestorer.swift`.
+  - Floor: more than 20 files scanned.
+  - Positive control: the RootView construction must sit inside `makeSignInCoordinator`.
+- **Red proof 5:** a third construction in `AutoLockService.swift` turns the scan red.
+
+### Test-F2 Minor — rollback-flag directory derived in three places — Fixed
+- **Action:** added `AppGroupContainer.vaultDirectoryURL()`, plus the internal `vaultDirectory(in:)` / `cacheFileURL(in:)` that it and `cacheFileURL()` share. Every derivation now goes through them:
+  - the extension's flag writer
+  - the host drain (`RootView`)
+  - `AppGroupWrappedKeyStore`
+  - `TeamDirectoryStore`
+  - `ensureDirectoryExists`
+  - the wipe (through `cacheFileURL()`)
+  - the fixture
+- **Test:** `testWipe_removesTheFlagTheWriterPutInTheSharedVaultDirectory`. The real writer writes into `vaultDirectory(in:)`, and the wipe resolves the flag path through `cacheFileURL(in:)`.
+- **Red proof 7:** moving the cache out of the vault directory turns this test red, along with every fixture-seeded cell.
+
+### Test-F3 Minor — failed bridge-key delete leaves the sibling items unchecked — Fixed
+- **Action:** `testWipe_bridgeKeyDeleteFails_otherStepsRunAndErrorRethrown` now asserts that the v2 meta item and the legacy item are gone.
+- **Red proof 6:** making `BridgeKeyStore.delete` stop at the first failure turns this test red.
+
+### Test-F4 Minor — real `TeamDirectoryStore.clear` never exercised — Fixed
+- **Action:** `TeamDirectoryStore` gained an internal `init(baseDirectory:)`, the same seam `AppGroupWrappedKeyStore` has. `testWipe_realTeamDirectoryStore_removesItsFile` saves through the real store and wipes it.
+- **Red proof 8:** making `clear()` a no-op turns this test red.
+
+### Verification after the fixes
+- Full suite: 948 tests, 0 failures. That is 943 plus the five new tests.
+- One run before this failed only because the simulator refused to launch the app ("Application failed preflight checks"). The rerun after `simctl shutdown all` was green.
