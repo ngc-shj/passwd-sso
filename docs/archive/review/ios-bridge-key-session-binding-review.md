@@ -520,3 +520,27 @@ Round 5 returned no Critical or Major findings, and every Minor finding is resol
   - findings: R29 (R1)
   - checked-OK: R1–R4, R12, R16, R17, R19, R31, R34, R35, R38, R39, R41, R42, R47, R49, R50, R52, R55, RT1–RT11
   - every other rule: N/A
+
+---
+
+# Phase 2 — verification
+Date: 2026-12-05
+
+## Build and full suite (AC9)
+- `xcodegen generate`, then the `ios-ci` command (`xcodebuild -project ios/PasswdSSO.xcodeproj -scheme PasswdSSOApp -configuration Debug test`) on an iPhone 17 Pro simulator, Xcode 26: **943 tests, 0 failures**. Swift 6 with `SWIFT_STRICT_CONCURRENCY: complete` reported no diagnostics on the changed files, including the spots flagged in advance (the `HostTokenStore` static lock, `VaultSessionContext` in `PasswdSSOAppApp.init`, the `RootView` closures, the `@MainActor` `persist`, the generic `attempt`, the `completeSignIn` exchange closure, the `VaultMaterialFixture` bindings).
+- Repo gate: see deviation D15.
+
+## Red proofs (scratch copies of `ios/`; real source untouched)
+
+| # | Mutation | Tests that turned red |
+|---|---|---|
+| 1 | Delete the `do { try localVaultMaterial.wipe() } catch { … }` block in `completeSignIn` | `AuthCoordinatorSignInWipeTests`: `testFirstUnlockAfterSignIn_isPassphraseOnly` (C5), `testCompleteSignIn_wipesBeforeSavingTokens`, `testCompleteSignIn_wipeFailsAtLastStep_storeFailedAndOldTokensKept` |
+| 2 | Insert `if firstError == nil { return }` right after the cache step of `LocalVaultMaterial.wipe` | `LocalVaultMaterialTests`: `testWipe_removesEveryItem`, `testWipe_deletesInContractOrder`, `testWipe_rollbackFlagRemoveFails_otherStepsRunAndErrorRethrown`; plus the two `AuthCoordinatorSignInWipeTests` wipe cells |
+| 3 | Remove `onVaultContextEnded()` from `signOut` | `AutoLockServiceTests`: `testSignOut_endsVaultContext`, `testIdleTimeoutLogout_endsVaultContext` |
+| 4 | Replace the compare-and-set guard in `HostTokenStore.saveTokens(…replacingRefresh:)` with `_ = try loadRefresh()` | `HostTokenStoreCompareAndSetTests`: changed, nil, two-instances cells; `MobileAPIClientRefreshSwapTests`: new-sign-in and sign-out during refresh |
+
+## Self-R-check (Step 2-5)
+- Security: No findings.
+- Functionality: R39 Major (in-flight top-up after `end()`), R29 Minor (plan C7 reason).
+- Testing: R39 Minor (QuickType identities survive a re-sign-in), RT7 Minor (vacuous rollback-flag assertion in two AC8 cells).
+- Dispositions: deviation log, section "Phase 2 self-R-check dispositions".
