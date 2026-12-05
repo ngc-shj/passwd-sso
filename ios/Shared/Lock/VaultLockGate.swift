@@ -6,7 +6,8 @@ import Foundation
 /// identity replace is an async XPC call and cannot run under the lock: it is
 /// checked before and re-checked after, and a lock seen then is compensated with
 /// `removeAll` — a replace straddling a lock stays registered until that
-/// compensation, or the launch clear if the process is suspended first.
+/// compensation runs (on resume, if the process was suspended in between), or
+/// until the launch clear if the process is terminated first.
 ///
 /// Starts locked. Only a completed unlock opens it (`VaultSessionContext.set`);
 /// `AutoLockService.lock()` / `signOut` and `VaultSessionContext.end()` close it.

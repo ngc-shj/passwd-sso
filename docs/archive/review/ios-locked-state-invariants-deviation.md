@@ -12,3 +12,5 @@
 | D8 | Call-site list | "`BackgroundSyncTask.register(` / `BackgroundSyncRunner(`: `PasswdSSOAppApp.init`" | `BackgroundSyncRunner(` is built inside `BackgroundSyncTask.register` (`BackgroundSyncTask.swift`); the App calls only `register` | Plan prose imprecision; both sites were migrated. |
 | D9 | Verification host (V1) | z1mn-island | Run on the developer Mac (Xcode, iPhone 17 Pro simulator) with the `ios-ci` command | The Mac has Xcode; same command, same project. |
 | D10 | Base | Stacked on `fix/ios-bridge-key-session-binding` at plan time | Merged that branch's final state (its Phase 3 fixes) before implementing | The plan uses its `VaultSessionContext`; the Phase 3 fixes touched `FaviconLoader` / `AutoLockService`. |
+| D11 | Manual tests | M1–M6 | M1–M7: M7 checks that the unlock path registers identities by itself | Phase 3 Test-F1: M3's background/foreground cycle hides a broken unlock-path registration. |
+| D12 | `VaultLockGateSourceScanTests` | Forbids extra `VaultLockGate(` / `.markUnlocked(` / defaulted gates | Also forbids a second `VaultSessionContext(` outside `PasswdSSOAppApp.swift` | Phase 3 Test-F2: each context owns a fresh gate. |

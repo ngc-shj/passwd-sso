@@ -140,3 +140,9 @@ Date: 2026-12-05
 - Security: R49 Minor. `VaultLockGate`'s doc comment and the ios-app.md QuickType paragraph claimed that identities never land while locked. For identities the guarantee is check-then-compensate, so a replace that straddles a lock stays registered until the compensation, or the launch clear. **Fixed:** both texts now state that residual (plan C3).
 - Testing: RT3/R2 Minor. The mint-response JSON was copied 4 more times, with an expiry already in the past. **Fixed:** the new tests share `mintResponseJSON()` (`PasswdSSOTests/Helpers/MintResponseFixture.swift`), which has a future expiry. The pre-existing `AutofillTokenRefresherTests` cell keeps its literal because it pins the parse of that exact date.
 - Re-run: 981 tests, 0 failures.
+
+## Phase 3 round 1 red proof
+
+| n | Mutation | Tests that turned red |
+|---|---|---|
+| 12 | Add a second `VaultSessionContext(` construction in `RootView.swift` | `VaultLockGateSourceScanTests.testForbiddenPatternsAbsent` |

@@ -20,6 +20,10 @@ final class VaultLockGateSourceScanTests: XCTestCase {
   private static let owner = "PasswdSSOApp/Vault/VaultSessionContext.swift"
   private static let declaration = "Shared/Lock/VaultLockGate.swift"
   private static let viewModel = "PasswdSSOApp/Views/Vault/VaultViewModel.swift"
+  /// Each `VaultSessionContext` owns a fresh gate, so a second context is a
+  /// second gate that the app's `AutoLockService` never closes.
+  private static let contextOwner = "PasswdSSOApp/PasswdSSOAppApp.swift"
+  private static let contextConstruction = #"VaultSessionContext\s*(\.init)?\("#
   /// The one allowed defaulted gate: the view-model's optional, nil until
   /// `VaultListView` assigns the session's gate.
   private static let viewModelGateLine = "  @ObservationIgnored var lockGate: VaultLockGate? = nil"
@@ -76,6 +80,9 @@ final class VaultLockGateSourceScanTests: XCTestCase {
         $0.path == Self.viewModel && $0.text == Self.viewModelGateLine
       }, [],
       "no defaulted VaultLockGate besides the view-model's nil-until-appear property")
+    XCTAssertEqual(
+      try violations(of: Self.contextConstruction, in: lines) { $0.path == Self.contextOwner }, [],
+      "the app builds one VaultSessionContext (one gate), in PasswdSSOAppApp")
   }
 
   /// Positive control: the scan sees the one construction, the one opening, and
@@ -89,5 +96,7 @@ final class VaultLockGateSourceScanTests: XCTestCase {
     XCTAssertTrue(
       lines.contains { $0.path == Self.viewModel && $0.text == Self.viewModelGateLine },
       "the exempted VaultViewModel line must exist verbatim")
+    let contexts = try violations(of: Self.contextConstruction, in: lines) { $0.path != Self.contextOwner }
+    XCTAssertEqual(contexts.count, 1, "PasswdSSOAppApp must construct the session context once: \(contexts)")
   }
 }
