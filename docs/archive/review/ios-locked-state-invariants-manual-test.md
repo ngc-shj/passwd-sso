@@ -10,6 +10,8 @@ XCTest covers the gate, the four identity writers and the token staging against 
 
 Every case below is `blocked-deferred` until it is run on a device.
 
+Device run 2026-12-06 (iPhone): M1 and M7 passed. The other cases are still pending.
+
 ## Pre-conditions
 
 1. A physical iPhone (iOS 17+), or a simulator for M4 only.
@@ -21,12 +23,12 @@ Every case below is `blocked-deferred` until it is run on a device.
 
 | # | Scenario | Steps | Expected | Actual | Pass/Fail |
 |---|----------|-------|----------|--------|-----------|
-| M1 | Manual lock | Unlock. Tap **Lock**. Background the app, then foreground it. Open Safari and tap a login field. Then start a passkey registration on a site. | No QuickType suggestion. The passkey registration falls through to iCloud Keychain, because no upload token is staged. | | |
+| M1 | Manual lock | Unlock. Tap **Lock**. Background the app, then foreground it. Open Safari and tap a login field. Then start a passkey registration on a site. | No QuickType suggestion. The passkey registration falls through to iCloud Keychain, because no upload token is staged. | As expected (device, 2026-12-06) | Pass |
 | M2 | Idle-timeout lock (smoke only) | Set auto-lock to 1 min. Unlock. Background the app for 2 min, then foreground it. Open Safari and tap a login field. | The vault locks on return, and afterwards there are no suggestions. A pass does not show that the race is closed (V3); the unit tests do. | | |
 | M3 | Unlocked behaviour unchanged | Unlock. Background, then foreground. Tap a login field in Safari. A few seconds after an unlock, create a passkey from Safari. | Suggestions appear. The passkey uploads; the unlock-time mint is no longer awaited, and a later remint save is harmless. | | |
 | M4 | BGTask while locked | Lock. In the debugger, run `e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"<task id>"]`. Then open AutoFill from the key icon in Safari. | After Face ID, the extension shows the newest entry. No QuickType suggestion appears. | | |
 | M5 | Lock during post-save sync | Create an entry and tap **Lock** immediately, while the post-save sync runs. | No suggestion afterwards. | | |
-| M7 | Unlock path registers by itself | Kill the app. Launch it and unlock, then switch straight to Safari without returning to passwd-sso. Tap a login field. | Suggestions appear. `.background` keeps identities and no foreground refresh ran, so only the unlock-path registration can have produced them. This catches a reorder of `onVaultReady` (which opens the gate) after the registration — it fails closed silently, and M3's background/foreground cycle would hide it. Pair with M1 (locked: none). | | |
+| M7 | Unlock path registers by itself | Kill the app. Launch it and unlock, then switch straight to Safari without returning to passwd-sso. Tap a login field. | Suggestions appear. `.background` keeps identities and no foreground refresh ran, so only the unlock-path registration can have produced them. This catches a reorder of `onVaultReady` (which opens the gate) after the registration — it fails closed silently, and M3's background/foreground cycle would hide it. Pair with M1 (locked: none). | As expected (device, 2026-12-06) | Pass |
 | M6 | Unlocked save registers | Unlocked, create or edit an entry. Tap a login field for it in Safari without a background/foreground cycle. | Its suggestion appears. This catches a dropped `VaultListView` `.onAppear` gate assignment, which fails closed silently. | | |
 
 ## Adversarial scenarios
