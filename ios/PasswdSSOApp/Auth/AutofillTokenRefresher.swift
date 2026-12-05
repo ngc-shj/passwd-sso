@@ -18,9 +18,12 @@ public struct AutofillTokenRefresher: Sendable {
   private let hostTokenStore: HostTokenStore
   /// Injectable for tests (production = the shared-group SE key).
   private let extensionJWKProvider: @Sendable () throws -> [String: String]
+  /// The session's lock gate: no mint while locked, and the save runs under it.
+  private let lockGate: VaultLockGate
 
   public init(
     apiClient: MobileAPIClient,
+    lockGate: VaultLockGate,
     uploadTokenStore: UploadTokenStore = UploadTokenStore(),
     hostTokenStore: HostTokenStore = HostTokenStore(),
     extensionJWKProvider: @escaping @Sendable () throws -> [String: String] = {
@@ -31,10 +34,18 @@ public struct AutofillTokenRefresher: Sendable {
     self.uploadTokenStore = uploadTokenStore
     self.hostTokenStore = hostTokenStore
     self.extensionJWKProvider = extensionJWKProvider
+    self.lockGate = lockGate
   }
 
-  /// Mint + stage. Never throws — see type comment.
+  /// Mint + stage. Never throws — see type comment. While the vault is locked
+  /// nothing is minted, and a lock that lands during the mint drops the token
+  /// unstaged: the save runs under the gate's lock, so it cannot land after
+  /// `AutoLockService.lock()`'s clear.
   public func refresh() async {
+    guard lockGate.isUnlocked() else {
+      Self.log.info("autofill-token refresh skipped: vault locked")
+      return
+    }
     do {
       let jwk = try extensionJWKProvider()
       let response = try await apiClient.mintAutofillToken(extensionJWK: jwk)
@@ -45,7 +56,13 @@ public struct AutofillTokenRefresher: Sendable {
       // Stage the host's freshest DPoP nonce next to the token so the
       // extension's first proof doesn't force a 401-retry (S5; non-secret).
       let nonce = try? hostTokenStore.loadNonce()
-      try uploadTokenStore.save(token: response.token, expiresAt: expiresAt, dpopNonce: nonce)
+      let store = uploadTokenStore
+      let staged: Void? = try lockGate.performIfUnlocked {
+        try store.save(token: response.token, expiresAt: expiresAt, dpopNonce: nonce)
+      }
+      if staged == nil {
+        Self.log.info("autofill-token refresh dropped: vault locked during mint")
+      }
     } catch {
       // Diagnostic only: emit a FIXED, non-secret label per known failure mode so
       // the "refresh failed" symptom can be triaged from Console.app —

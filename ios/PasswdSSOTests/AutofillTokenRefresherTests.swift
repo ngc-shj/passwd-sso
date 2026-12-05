@@ -22,14 +22,23 @@ final class AutofillTokenRefresherTests: XCTestCase {
   private var hostTokenStore: HostTokenStore!
   private var uploadTokenStore: UploadTokenStore!
   private var session: URLSession!
+  /// Unlocked in setUp; the lock-gate cases close it.
+  private var lockGate: VaultLockGate!
 
   override func setUp() {
     super.setUp()
+    lockGate = VaultLockGate()
+    lockGate.markUnlocked()
     keychain = FakeKeychain()
     hostTokenStore = HostTokenStore(service: "com.test.refresher-host", keychain: keychain)
     uploadTokenStore = UploadTokenStore(service: "com.test.refresher-upload", keychain: keychain)
     session = makeSession()
     MockURLProtocol.requestHandler = nil
+  }
+
+  override func tearDown() {
+    MockURLProtocol.requestHandler = nil
+    super.tearDown()
   }
 
   private func makeRefresher() -> AutofillTokenRefresher {
@@ -43,6 +52,7 @@ final class AutofillTokenRefresherTests: XCTestCase {
     let jwk = extensionJWK
     return AutofillTokenRefresher(
       apiClient: apiClient,
+      lockGate: lockGate,
       uploadTokenStore: uploadTokenStore,
       hostTokenStore: hostTokenStore,
       extensionJWKProvider: { jwk }
@@ -108,6 +118,42 @@ final class AutofillTokenRefresherTests: XCTestCase {
     await makeRefresher().refresh()
 
     XCTAssertNil(try uploadTokenStore.load())
+  }
+
+  // MARK: - Lock gate (plan C2)
+
+  func testRefresh_gateLocked_sendsNoRequestAndStagesNothing() async throws {
+    seedHostAccessToken()
+    lockGate.markLocked()
+    let requests = HookCallCounter()
+    MockURLProtocol.requestHandler = { request in
+      requests.record()
+      let json = #"{"token":"up_tok_1","expiresAt":"2026-06-13T01:23:45.678Z","scope":["passwords:write"],"cnfJkt":"jkt1"}"#
+      return (Data(json.utf8), httpResponse(status: 201, url: request.url!))
+    }
+
+    await makeRefresher().refresh()
+
+    XCTAssertEqual(requests.count, 0, "no mint request while locked")
+    XCTAssertNil(try uploadTokenStore.load())
+  }
+
+  /// The lock lands while the mint is in flight: the minted token is dropped.
+  func testRefresh_lockDuringMint_stagesNothing() async throws {
+    seedHostAccessToken()
+    let requests = HookCallCounter()
+    let gate = lockGate!
+    MockURLProtocol.requestHandler = { request in
+      requests.record()
+      gate.markLocked()
+      let json = #"{"token":"up_tok_1","expiresAt":"2026-06-13T01:23:45.678Z","scope":["passwords:write"],"cnfJkt":"jkt1"}"#
+      return (Data(json.utf8), httpResponse(status: 201, url: request.url!))
+    }
+
+    await makeRefresher().refresh()
+
+    XCTAssertEqual(requests.count, 1, "the mint was sent while unlocked")
+    XCTAssertNil(try uploadTokenStore.load(), "a token minted across a lock must not be staged")
   }
 
   func testParseISO8601AcceptsFractionalAndWholeSeconds() {

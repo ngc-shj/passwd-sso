@@ -109,3 +109,28 @@ Round 3 is the third completed round; no Critical or Major is open in any catego
 
 #### Testing expert
 - R1 OK. R3 OK (T3-3 adjacent). R9 OK. R10 OK. R17 OK. R19 T3-1. R25 OK. R29 OK. R34 OK. R35 T3-3. R36 OK. R38 OK. R39 OK. R41 OK. R42 OK. R47 T3-2. R48 OK. R49 OK. R50 T3-2. RT1–RT6 OK. RT7 T3-2. RT8 OK. RT10 OK. RT11 T3-1.
+
+---
+
+# Phase 2 — verification
+Date: 2026-12-05
+
+## Full suite (AC2)
+- `xcodegen generate`, then the `ios-ci` command on the iPhone 17 Pro simulator: **981 tests, 0 failures**.
+- No Swift warnings in the changed files (Swift 6, strict concurrency complete).
+
+## Red proofs (AC1; scratch copies only, the real source untouched)
+
+| n | Mutation | Tests that turned red |
+|---|---|---|
+| 1 | Save unconditionally after the mint (no `performIfUnlocked`) | `AutofillTokenRefresherTests.testRefresh_lockDuringMint_stagesNothing`; `LockedStateWritersTests` foreground lock-during-mint |
+| 2 | Remove the pre-mint `isUnlocked()` guard | `AutofillTokenRefresherTests` gate-locked; `LockedStateWritersTests` foreground after `autoLock.lock()` |
+| 3 | Remove the post-replace compensation | `CredentialIdentityRegistrarTests.testRefreshCredentialIdentities_lockDuringReplace_compensatesWithRemoveAll` |
+| 4 | Remove the identity pre-check | `CredentialIdentityRegistrarTests` gate-locked; `LockedStateWritersTests` foreground ×2 and background ×2; `VaultViewModelTests` gate-locked |
+| 5 | Remove `markLocked()` from `lock()` | `AutoLockServiceTests.testLock_closesTheGate`, elapsed-tick lock; `LockedStateWritersTests` foreground- and background-after-lock |
+| 6 | `syncAndRegister` passes a fresh unlocked gate | `LockedStateWritersTests` background locked / after `autoLock.lock()`; the source scan |
+| 7 | `set` does not call `markUnlocked()` | `VaultSessionContextTests` ×5; `LockedStateWritersTests` ×3; the source-scan positive control |
+| 8 | `set` does not start the mint | `VaultSessionContextTests.testSet_startsTheMint_andStagesAToken`, `testSetAfterLock_stagesATokenAgain` |
+| 9 | `signOut`: `markLocked()` after `wipe()` | `AutoLockServiceTests.testSignOut_closesTheGateBeforeTheWipe` |
+| 10 | `performIfUnlocked` reads the flag, unlocks, then runs `body` | `VaultLockGateTests.testMarkLocked_waitsForABodyInProgress` |
+| 11 | `VaultLockGate()` added to an unexempted app file | `VaultLockGateSourceScanTests.testForbiddenPatternsAbsent` |

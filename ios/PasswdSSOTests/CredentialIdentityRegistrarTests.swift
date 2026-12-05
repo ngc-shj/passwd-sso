@@ -21,6 +21,12 @@ final class CredentialIdentityRegistrarTests: XCTestCase {
     )
   }
 
+  private func unlockedGate() -> VaultLockGate {
+    let gate = VaultLockGate()
+    gate.markUnlocked()
+    return gate
+  }
+
   // MARK: - Pure mapper (8 cases)
 
   func testSpecs_hostOnlyProducesOneSpecWithCorrectFields() {
@@ -336,7 +342,7 @@ final class CredentialIdentityRegistrarTests: XCTestCase {
     let registrar = CredentialIdentityRegistrar(store: store)
 
     await refreshCredentialIdentities(
-      from: cache, vaultKey: vaultKey, userId: userId, registrar: registrar
+      from: cache, vaultKey: vaultKey, userId: userId, lockGate: unlockedGate(), registrar: registrar
     )
 
     let passwords = await store.replacedPasswordSpecs
@@ -556,7 +562,7 @@ final class CredentialIdentityRegistrarTests: XCTestCase {
 
     await refreshCredentialIdentities(
       from: cache, vaultKey: vaultKey, userId: userId,
-      cacheKey: cacheKey, wrappedKeyStore: wks, registrar: registrar
+      cacheKey: cacheKey, wrappedKeyStore: wks, lockGate: unlockedGate(), registrar: registrar
     )
 
     let passwords = await store.replacedPasswordSpecs
@@ -586,7 +592,7 @@ final class CredentialIdentityRegistrarTests: XCTestCase {
 
     // No cacheKey/wrappedKeyStore → personal-only.
     await refreshCredentialIdentities(
-      from: cache, vaultKey: vaultKey, userId: userId, registrar: registrar
+      from: cache, vaultKey: vaultKey, userId: userId, lockGate: unlockedGate(), registrar: registrar
     )
 
     let passwords = await store.replacedPasswordSpecs
@@ -595,6 +601,45 @@ final class CredentialIdentityRegistrarTests: XCTestCase {
       "Without cacheKey, only personal entries must be registered")
     XCTAssertFalse(hosts.contains("some-team"),
       "Team entries must not appear without cacheKey")
+  }
+
+  // MARK: - refreshCredentialIdentities lock gate (plan C3)
+
+  func testRefreshCredentialIdentities_gateLocked_writesNothing() async {
+    let store = OrderedIdentityStore()
+    let gate = VaultLockGate()
+
+    await refreshCredentialIdentities(
+      from: makeEmptyIdentityCache(userId: "u"), vaultKey: SymmetricKey(size: .bits256), userId: "u",
+      lockGate: gate, registrar: CredentialIdentityRegistrar(store: store))
+
+    XCTAssertEqual(store.ops, [])
+  }
+
+  /// The lock lands while the replace is in flight: the registered set is removed
+  /// once the replace returns.
+  func testRefreshCredentialIdentities_lockDuringReplace_compensatesWithRemoveAll() async {
+    let gate = VaultLockGate()
+    gate.markUnlocked()
+    let store = OrderedIdentityStore(onReplace: { gate.markLocked() })
+
+    await refreshCredentialIdentities(
+      from: makeEmptyIdentityCache(userId: "u"), vaultKey: SymmetricKey(size: .bits256), userId: "u",
+      lockGate: gate, registrar: CredentialIdentityRegistrar(store: store))
+
+    XCTAssertEqual(store.ops, [.replace, .removeAll])
+  }
+
+  func testRefreshCredentialIdentities_unlockedThroughout_replacesOnly() async {
+    let gate = VaultLockGate()
+    gate.markUnlocked()
+    let store = OrderedIdentityStore()
+
+    await refreshCredentialIdentities(
+      from: makeEmptyIdentityCache(userId: "u"), vaultKey: SymmetricKey(size: .bits256), userId: "u",
+      lockGate: gate, registrar: CredentialIdentityRegistrar(store: store))
+
+    XCTAssertEqual(store.ops, [.replace])
   }
 }
 

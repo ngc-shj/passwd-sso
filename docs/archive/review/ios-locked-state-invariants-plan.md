@@ -191,3 +191,53 @@ Unit tests per C4 carry the weight. Manual tests run on a device (all blocked-de
 | C2  | Upload-token save under the gate's lock; no mint while locked; unlock mint inside `set` | locked  |
 | C3  | Identity pre-check + post-write compensation at all four writers  | locked  |
 | C4  | Tests incl. composed foreground/BGTask/VaultViewModel + 11 red proofs | locked  |
+
+## Implementation Checklist
+
+Re-derived in Phase 2 (step 2-1) with the greps C2/C3 and the call-site section name.
+
+### Member sets
+
+- Upload-token writers (`grep -rn '\.save(token:' ios --include='*.swift' | grep -v Tests`): `ios/PasswdSSOApp/Auth/AutofillTokenRefresher.swift` `refresh()` only — matches C2.
+- Identity writers (`grep -rn 'refreshCredentialIdentities(\|registrar.replace\|\.add(passkeys:' ios --include='*.swift' | grep -v Tests`):
+  - `ios/PasswdSSOApp/Views/RootView.swift` unlock path (`handleVaultUnlocked`)
+  - `ios/PasswdSSOApp/PasswdSSOAppApp.swift` `.active` foreground refresh
+  - `ios/PasswdSSOApp/Background/BackgroundSyncTask.swift` `runAsync`
+  - `ios/PasswdSSOApp/Views/Vault/VaultViewModel.swift` `refreshAfterConfirmedWrite`
+  - `ios/Shared/AutoFill/CredentialIdentityRegistrar.swift` — the definition itself (`registrar.replace` inside `refreshCredentialIdentities`; `store.add` inside `CredentialIdentityRegistrar.add`)
+  - `ios/PasswdSSOAutofillExtension/CredentialProviderViewController.swift` `add(passkeys:)` — out of class (SC2)
+  - Matches C3.
+
+### Production files to modify
+
+- `ios/Shared/Lock/VaultLockGate.swift` (new) — C1 gate.
+- `ios/PasswdSSOApp/Vault/VaultSessionContext.swift` — owns `lockGate`; `set` opens it and returns the mint `Task`; `end` closes it.
+- `ios/PasswdSSOApp/Vault/AutoLockService.swift` — required `lockGate:`; `markLocked()` first in `lock()` and `signOut`.
+- `ios/PasswdSSOApp/Auth/AutofillTokenRefresher.swift` — required `lockGate:`; pre-mint guard; save inside `performIfUnlocked`.
+- `ios/Shared/AutoFill/CredentialIdentityRegistrar.swift` — `refreshCredentialIdentities` takes required `lockGate:`; pre-check, replace, post-check `clear()`.
+- `ios/PasswdSSOApp/Background/BackgroundSyncTask.swift` — `register` / `BackgroundSyncRunner.init` take the gate; `syncAndRegister` static seam.
+- `ios/PasswdSSOApp/PasswdSSOAppApp.swift` — pass `vaultSessionContext.lockGate` to `register` and to the foreground refresh.
+- `ios/PasswdSSOApp/Views/RootView.swift` — `AutoLockService(lockGate:)`, `AutofillTokenRefresher(lockGate:)`, drop the direct `refresh()` (the mint moves into `set`), `refreshCredentialIdentities(lockGate:)`, `VaultListView(lockGate:)`.
+- `ios/PasswdSSOApp/Views/Vault/VaultViewModel.swift` — `@ObservationIgnored` stored `lockGate` / `registrar` / `wrappedKeyStore`; gate in `refreshAfterConfirmedWrite`.
+- `ios/PasswdSSOApp/Views/Vault/VaultListView.swift` — required `lockGate`, assigned in `.onAppear`.
+- `docs/architecture/ios-app.md` — AC4.
+
+### Call sites (`grep -rn '<Type>(' ios --include='*.swift'`)
+
+- `AutoLockService(`: RootView.swift:496; AutoLockServiceTests.swift (7 constructors: makeService + 6 direct); PasskeyRequirementTests.swift:417.
+- `AutofillTokenRefresher(`: RootView.swift:557; AutofillTokenRefresherTests.swift:44; VaultSessionContextTests.swift:37.
+- `VaultSessionContext.set(`: PasswdSSOAppApp.swift:47 (`onVaultReady`); VaultSessionContextTests.swift `setSession`.
+- `refreshCredentialIdentities(`: RootView.swift:565, PasswdSSOAppApp.swift:101, VaultViewModel.swift:357, BackgroundSyncTask.swift:159; CredentialIdentityRegistrarTests.swift:338/557/588.
+- `BackgroundSyncTask.register(`: PasswdSSOAppApp.swift:34. `BackgroundSyncRunner(`: BackgroundSyncTask.swift:23 (inside `register`, not in the App).
+- `VaultListView(`: RootView.swift:127.
+
+### Shared utilities reused
+
+- Tests: `MockURLProtocol` / `makeSession` / `httpResponse` (MobileAPIClientTests), `FakeSigner`, `FakeKeychain`, `MockKeychain`, `TempDirWrappedKeyStore`, `MockWrappedKeyStore`, `FakeTeamDirectoryStore`, `HookCallCounter`, `VaultMaterialFixture` (`makeMaterial(removeFile:)`), `makeIsolatedPasskeyDefaults`, `VaultViewModelTests.makeClientAndSyncService`, `makeCacheData`.
+- Production: `CredentialIdentityRegistrar.clear()` for the compensation; `BackgroundSyncRunner.attempt` unchanged around the new seam.
+
+### Patterns followed
+
+- `NSLock` + `@unchecked Sendable` (as `BackgroundSyncContext`, `LockStateReducer`).
+- Source scan in the shape of `DemoModeStateTests` / `SignInCoordinatorSourceScanTests`: `#filePath`, non-swallowing `try`, file-count floor, positive control.
+- Event-driven lock flips (mint request handler, fake `replace`), bounded waits only.

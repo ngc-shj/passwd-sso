@@ -248,6 +248,79 @@ final class VaultViewModelTests: XCTestCase {
     XCTAssertEqual(titles, ["Fresh"], "the list is rebuilt from the refresh sync's cache")
   }
 
+  // MARK: - refreshAfterConfirmedWrite lock gate (plan C3)
+
+  private enum GateSetup {
+    case none, locked, unlocked
+  }
+
+  /// Runs `refreshAfterConfirmedWrite` against a sync that returns one entry
+  /// titled "Fresh" (non-nil `cacheData`, so the method reaches registration),
+  /// and returns the reloaded titles plus the identity writes.
+  private func runRefreshAfterConfirmedWrite(
+    gate setup: GateSetup
+  ) async throws -> (titles: [String], ops: [OrderedIdentityStore.Op]) {
+    let (defaults, suiteName) = makeIsolatedPasskeyDefaults()
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let overviewAAD = try buildPersonalEntryAAD(userId: userId, entryId: entryId, vaultType: VaultType.overview)
+    let blobAAD = try buildPersonalEntryAAD(userId: userId, entryId: entryId, vaultType: VaultType.blob)
+    let serverEntry = EncryptedEntry(
+      id: entryId,
+      encryptedOverview: try encryptAESGCMEncoded(
+        plaintext: Data(#"{"title":"Fresh"}"#.utf8), key: vaultKey, aad: overviewAAD),
+      encryptedBlob: try encryptAESGCMEncoded(
+        plaintext: Data(#"{"title":"Fresh","password":"p"}"#.utf8), key: vaultKey, aad: blobAAD))
+    let listData = try JSONEncoder().encode([serverEntry])
+    MockURLProtocol.requestHandler = { request in
+      if (request.url?.path ?? "").hasSuffix("/api/passwords") {
+        return (listData, httpResponse(status: 200, url: request.url!))
+      }
+      return (Data("[]".utf8), httpResponse(status: 200, url: request.url!))
+    }
+    let (_, syncService) = makeClientAndSyncService(
+      passkeyRequirement: PasskeyRequirementStore(defaults: defaults))
+    let store = OrderedIdentityStore()
+    let vm = await VaultViewModel.makeEphemeral()
+    await MainActor.run {
+      switch setup {
+      case .none:
+        vm.lockGate = nil
+      case .locked:
+        vm.lockGate = VaultLockGate()
+      case .unlocked:
+        let gate = VaultLockGate()
+        gate.markUnlocked()
+        vm.lockGate = gate
+      }
+      vm.registrar = CredentialIdentityRegistrar(store: store)
+      vm.wrappedKeyStore = MockWrappedKeyStore()
+    }
+
+    await vm.refreshAfterConfirmedWrite(
+      vaultKey: vaultKey, userId: userId, cacheKey: nil, hostSyncService: syncService)
+
+    let titles = await MainActor.run { vm.allSummaries.map(\.title) }
+    return (titles, store.ops)
+  }
+
+  func testRefreshAfterConfirmedWrite_noGate_reloadsButRegistersNothing() async throws {
+    let (titles, ops) = try await runRefreshAfterConfirmedWrite(gate: .none)
+    XCTAssertEqual(titles, ["Fresh"], "positive control: the sync returned a cache and the list reloaded")
+    XCTAssertEqual(ops, [], "no gate (demo / before appear) fails closed")
+  }
+
+  func testRefreshAfterConfirmedWrite_gateLocked_reloadsButRegistersNothing() async throws {
+    let (titles, ops) = try await runRefreshAfterConfirmedWrite(gate: .locked)
+    XCTAssertEqual(titles, ["Fresh"], "positive control: the sync returned a cache and the list reloaded")
+    XCTAssertEqual(ops, [])
+  }
+
+  func testRefreshAfterConfirmedWrite_gateUnlocked_registers() async throws {
+    let (titles, ops) = try await runRefreshAfterConfirmedWrite(gate: .unlocked)
+    XCTAssertEqual(titles, ["Fresh"])
+    XCTAssertEqual(ops, [.replace])
+  }
+
   // MARK: - saveEntry legacy aadVersion-0 upgrade
 
   func testSaveEntry_legacyAadVersion0_upgradesTo1() async throws {
@@ -950,13 +1023,16 @@ final class VaultViewModelTests: XCTestCase {
 
   // MARK: - Helpers
 
-  private func makeClientAndSyncService() -> (MobileAPIClient, HostSyncService) {
+  private func makeClientAndSyncService(
+    passkeyRequirement: PasskeyRequirementStore = PasskeyRequirementStore()
+  ) -> (MobileAPIClient, HostSyncService) {
     let apiClient = MobileAPIClient(
       serverURL: serverURL,
       signer: FakeSigner(),
       jwk: knownJWK,
       tokenStore: tokenStore,
-      urlSession: session
+      urlSession: session,
+      passkeyRequirement: passkeyRequirement
     )
 
     let bks = makeBridgeKeyStore()
