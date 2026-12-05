@@ -8,8 +8,6 @@ import XCTest
 /// The app shell's in-memory vault session (plan C6).
 @MainActor
 final class VaultSessionContextTests: XCTestCase {
-  private static let mintJSON =
-    #"{"token":"up_tok_1","expiresAt":"2026-06-13T01:23:45.678Z","scope":["passwords:write"],"cnfJkt":"jkt1"}"#
 
   /// The stores one session runs over: fake keychains, and the passkey refusal
   /// in an isolated suite (a 2xx clears it) — never the real App Group.
@@ -78,7 +76,7 @@ final class VaultSessionContextTests: XCTestCase {
   private func installMint(stores: Stores) throws {
     try stores.hostTokenStore.saveTokens(
       access: "host_acc", refresh: "host_ref", expiresAt: Date().addingTimeInterval(3600))
-    let json = Self.mintJSON
+    let json = mintResponseJSON()
     MockURLProtocol.requestHandler = { request in
       (Data(json.utf8), httpResponse(status: 201, url: request.url!))
     }

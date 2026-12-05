@@ -11,8 +11,6 @@ import XCTest
 /// upload token nor an identity set may land; the sync itself still runs (R2).
 @MainActor
 final class LockedStateWritersTests: XCTestCase {
-  private static let mintJSON =
-    #"{"token":"up_tok_1","expiresAt":"2026-06-13T01:23:45.678Z","scope":["passwords:write"],"cnfJkt":"jkt1"}"#
 
   /// Everything one composed case runs over; nothing touches the real Keychain or
   /// App Group.
@@ -101,7 +99,7 @@ final class LockedStateWritersTests: XCTestCase {
   /// the handler — the event a mid-flight lock is driven by.
   private func installMint(onMint: @escaping @Sendable () -> Void = {}) -> HookCallCounter {
     let requests = HookCallCounter()
-    let json = Self.mintJSON
+    let json = mintResponseJSON()
     MockURLProtocol.requestHandler = { request in
       requests.record()
       onMint()

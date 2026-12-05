@@ -128,7 +128,7 @@ final class AutofillTokenRefresherTests: XCTestCase {
     let requests = HookCallCounter()
     MockURLProtocol.requestHandler = { request in
       requests.record()
-      let json = #"{"token":"up_tok_1","expiresAt":"2026-06-13T01:23:45.678Z","scope":["passwords:write"],"cnfJkt":"jkt1"}"#
+      let json = mintResponseJSON()
       return (Data(json.utf8), httpResponse(status: 201, url: request.url!))
     }
 
@@ -146,7 +146,7 @@ final class AutofillTokenRefresherTests: XCTestCase {
     MockURLProtocol.requestHandler = { request in
       requests.record()
       gate.markLocked()
-      let json = #"{"token":"up_tok_1","expiresAt":"2026-06-13T01:23:45.678Z","scope":["passwords:write"],"cnfJkt":"jkt1"}"#
+      let json = mintResponseJSON()
       return (Data(json.utf8), httpResponse(status: 201, url: request.url!))
     }
 

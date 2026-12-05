@@ -196,7 +196,9 @@ While the vault is locked the host app registers no identities. Every host
 writer (unlock, foreground refresh, BGTask, post-save sync) passes the
 session's `VaultLockGate`: `refreshCredentialIdentities` skips the replace when
 the gate is closed, and re-checks it after the replace returns — a lock that
-landed meanwhile is followed by `removeAll`. The cache top-up itself keeps
+landed meanwhile is followed by `removeAll`. A replace that straddles a lock
+therefore stays registered until that compensation lands, or until the launch
+clear if the process is suspended in between. The cache top-up itself keeps
 syncing while locked. The one exception is the AutoFill extension, which adds
 the identity of a passkey the user just created even while the host is locked
 (it runs inside a Face ID-unlocked ceremony and cannot see the host's lock

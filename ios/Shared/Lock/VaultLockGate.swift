@@ -1,9 +1,12 @@
 import Foundation
 
-/// The vault UI's lock state as the host app's background writers see it: the
-/// AutoFill upload-token staging and the QuickType identity registration ask it
-/// at their write point, so neither lands while the vault is locked, whatever
-/// order the lock and an in-flight writer interleave.
+/// The vault UI's lock state as the host app's background writers see it, asked
+/// at each write point. The AutoFill upload-token save runs under the gate's
+/// lock, so it never lands after a lock, whatever the interleaving. A QuickType
+/// identity replace is an async XPC call and cannot run under the lock: it is
+/// checked before and re-checked after, and a lock seen then is compensated with
+/// `removeAll` — a replace straddling a lock stays registered until that
+/// compensation, or the launch clear if the process is suspended first.
 ///
 /// Starts locked. Only a completed unlock opens it (`VaultSessionContext.set`);
 /// `AutoLockService.lock()` / `signOut` and `VaultSessionContext.end()` close it.
