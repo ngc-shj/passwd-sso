@@ -10,6 +10,8 @@ Keychain ACL, `ASWebAuthenticationSession`, the AutoFill extension against a
 real host, and a second account on one server. Every case below is
 `blocked-deferred` until it is run on a physical device.
 
+Device run 2026-12-06 (iPhone, build of `fix/ios-locked-state-invariants`, which contains this branch): (a) and (b) passed. The other cases are still pending.
+
 ## Pre-conditions
 
 1. A physical iPhone (iOS 17+) with Face ID enrolled. The simulator cannot
@@ -50,8 +52,8 @@ vault), sign out on the device, and install the fix build.
 
 | # | Scenario | Steps | Expected | Actual | Pass/Fail |
 |---|----------|-------|----------|--------|-----------|
-| a | Lock keeps biometric re-unlock and AutoFill (R5) | Signed in as X, unlocked. Lock from the vault screen. Unlock with Face ID. Lock again and leave the app backgrounded for longer than the cache top-up interval (≥ 20 min), then AutoFill a login in Safari. | Face ID unlocks without a passphrase. AutoFill lists and fills X's entry while the app is locked. | | |
-| b | Re-sign-in, same account | On the lock screen tap **Sign in again**, sign in as X. | The vault screen shows the passphrase form only (no Face ID button, no stale biometric error banner). After the passphrase unlock, lock and unlock again: Face ID works. | | |
+| a | Lock keeps biometric re-unlock and AutoFill (R5) | Signed in as X, unlocked. Lock from the vault screen. Unlock with Face ID. Lock again and leave the app backgrounded for longer than the cache top-up interval (≥ 20 min), then AutoFill a login in Safari. | Face ID unlocks without a passphrase. AutoFill lists and fills X's entry while the app is locked. | As expected (device, 2026-12-06) | Pass |
+| b | Re-sign-in, same account | On the lock screen tap **Sign in again**, sign in as X. | The vault screen shows the passphrase form only (no Face ID button, no stale biometric error banner). After the passphrase unlock, lock and unlock again: Face ID works. | As expected (device, 2026-12-06) | Pass |
 | c | Re-sign-in, different account | Lock. **Sign in again** as Y. | Passphrase form only. X's passphrase fails; Y's passphrase opens **Y's** entries. No X entry is visible in the list, search, or AutoFill (QuickType: see A1). | | |
 | d | Failed sign-in keeps material (R2) | Signed in as X with Face ID set up. Lock. **Sign in again**, then (1) cancel the web sheet; repeat with (2) airplane mode on so the exchange fails. After each, force-quit and relaunch the app. | The sign-in shows its error and stays on the sign-in screen. After relaunch, Face ID unlocks X's cached vault (offline within the 1 h / 24 h freshness window). Accepted trade-off: AutoFill top-up and favicons are paused until the next unlock. | | |
 | e | AutoFill right after a re-sign-in | Do (b) up to the sign-in, but before entering the passphrase open Safari and invoke AutoFill. | AutoFill shows its "unlock in the app" state and fills nothing. After the passphrase unlock in the app, AutoFill works. | | |
