@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.0](https://github.com/ngc-shj/passwd-sso/compare/passwd-sso-v0.5.2...passwd-sso-v0.6.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **security:** the image no longer contains npm or npx. Operators who run `npx prisma ...` through ECS Exec or `docker compose run` must use `node node_modules/prisma/build/index.js ...` instead (the deployment and AWS setup docs are updated).
+
+### Bug Fixes
+
+* **security:** patch cross-spawn/minimatch advisories, ship no npm in the runtime image ([#1096](https://github.com/ngc-shj/passwd-sso/issues/1096)) ([7be267f](https://github.com/ngc-shj/passwd-sso/commit/7be267f57bcf570e14909de09e130711ac61a547))
+
 ## [0.5.2](https://github.com/ngc-shj/passwd-sso/compare/passwd-sso-v0.5.1...passwd-sso-v0.5.2) (2026-11-26)
 
 
