@@ -111,7 +111,16 @@ extension SessionRestorer {
           && ((try? tokenStore.loadRefresh()) ?? nil) != nil
       },
       makeSession: { config in
-        let coordinator = AuthCoordinator(serverConfig: config, tokenStore: tokenStore)
+        // Recorded exception to the single sign-in factory
+        // (RootView.makeSignInCoordinator): this coordinator only loads the
+        // persisted signer and never calls startSignIn, so it starts no session
+        // (no-op hook) and never wipes (its material is unused).
+        let coordinator = AuthCoordinator(
+          serverConfig: config,
+          tokenStore: tokenStore,
+          localVaultMaterial: .production(),
+          onSessionStarting: {}
+        )
         guard await coordinator.loadPersistedSigner() else { return nil }
         guard let signer = try? await coordinator.currentSigner(),
           let jwk = try? await coordinator.currentJWK()

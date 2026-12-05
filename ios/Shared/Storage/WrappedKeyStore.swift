@@ -109,8 +109,17 @@ public protocol WrappedKeyStore: Sendable {
 /// Persists wrapped keys as JSON files in the App Group container.
 /// All writes are atomic: `.tmp` → fsync → rename.
 public struct AppGroupWrappedKeyStore: WrappedKeyStore, Sendable {
+  /// Root that holds the `vault/` directory. `nil` = the App Group container;
+  /// tests pass a temp directory to exercise this production type.
+  private let baseDirectory: URL?
 
-  public init() {}
+  public init() {
+    self.baseDirectory = nil
+  }
+
+  init(baseDirectory: URL) {
+    self.baseDirectory = baseDirectory
+  }
 
   // MARK: - Vault key
 
@@ -184,46 +193,57 @@ public struct AppGroupWrappedKeyStore: WrappedKeyStore, Sendable {
 
   // MARK: - Clear
 
+  /// Attempts every file before rethrowing the first error, so one undeletable
+  /// file does not leave the others behind.
   public func clearAll() throws {
     let fm = FileManager.default
+    var firstError: Error?
     for path in [
       try vaultKeyURL().path, try teamKeysURL().path, try ecdhPrivateKeyURL().path,
       try authHashURL().path,
     ] {
-      if fm.fileExists(atPath: path) {
+      guard fm.fileExists(atPath: path) else { continue }
+      do {
         try fm.removeItem(atPath: path)
+      } catch {
+        if firstError == nil { firstError = error }
       }
     }
+    if let firstError { throw firstError }
   }
 
   // MARK: - Private helpers
 
   private func vaultKeyURL() throws -> URL {
-    try AppGroupContainer.url()
-      .appending(path: "vault", directoryHint: .isDirectory)
+    try vaultDirectory()
       .appending(path: "wrapped-vault-key.json", directoryHint: .notDirectory)
   }
 
   private func teamKeysURL() throws -> URL {
-    try AppGroupContainer.url()
-      .appending(path: "vault", directoryHint: .isDirectory)
+    try vaultDirectory()
       .appending(path: "wrapped-team-keys.json", directoryHint: .notDirectory)
   }
 
   private func ecdhPrivateKeyURL() throws -> URL {
-    try AppGroupContainer.url()
-      .appending(path: "vault", directoryHint: .isDirectory)
+    try vaultDirectory()
       .appending(path: "wrapped-ecdh-private-key.json", directoryHint: .notDirectory)
   }
 
   private func authHashURL() throws -> URL {
-    try AppGroupContainer.url()
-      .appending(path: "vault", directoryHint: .isDirectory)
+    try vaultDirectory()
       .appending(path: "wrapped-auth-hash.json", directoryHint: .notDirectory)
   }
 
+  private func vaultDirectory() throws -> URL {
+    AppGroupContainer.vaultDirectory(in: try baseDirectory ?? AppGroupContainer.url())
+  }
+
   private func atomicWrite(data: Data, to url: URL) throws {
-    try AppGroupContainer.ensureDirectoryExists()
+    if baseDirectory == nil {
+      try AppGroupContainer.ensureDirectoryExists()
+    } else {
+      try FileManager.default.createDirectory(at: vaultDirectory(), withIntermediateDirectories: true)
+    }
     let tmpURL = url.deletingLastPathComponent()
       .appending(path: url.lastPathComponent + ".tmp", directoryHint: .notDirectory)
     try data.write(to: tmpURL, options: .atomic)

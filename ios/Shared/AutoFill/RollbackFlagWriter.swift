@@ -52,6 +52,10 @@ public protocol RollbackFlagWriter: Sendable {
 // MARK: - App Group implementation
 
 public struct AppGroupRollbackFlagWriter: RollbackFlagWriter, Sendable {
+  /// The flag's file name inside `directory`. The host-app drain reads it and
+  /// the sign-in / sign-out wipe deletes it, so all three share this constant.
+  public static let fileName = "rollback-flag.json"
+
   private let directory: URL
 
   public init(directory: URL) {
@@ -59,9 +63,9 @@ public struct AppGroupRollbackFlagWriter: RollbackFlagWriter, Sendable {
   }
 
   public func writeFlag(payload: RollbackFlagPayload, vaultKey: SymmetricKey) async throws {
-    let flagURL = directory.appending(path: "rollback-flag.json", directoryHint: .notDirectory)
+    let flagURL = directory.appending(path: Self.fileName, directoryHint: .notDirectory)
     let tmpURL = directory.appending(
-      path: "rollback-flag.json.tmp",
+      path: Self.fileName + ".tmp",
       directoryHint: .notDirectory
     )
 

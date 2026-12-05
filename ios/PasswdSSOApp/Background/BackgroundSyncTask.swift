@@ -3,7 +3,9 @@ import CryptoKit
 import Foundation
 import Shared
 
-/// BGTaskScheduler glue for the best-effort 15-min cache top-up.
+/// BGTaskScheduler glue for the best-effort 15-min cache top-up. It runs only
+/// while a vault session context exists (from a passphrase/Face ID unlock until
+/// sign-out, a new sign-in, or a server change) — lock keeps that context.
 /// NOT unit-tested (Apple does not expose _simulateLaunchForTaskWithIdentifier to XCTest).
 /// Manual exercise: see docs/archive/review/ios-autofill-mvp-manual-test.md §"BGTaskScheduler".
 public enum BackgroundSyncTask {
@@ -61,6 +63,17 @@ public final class BackgroundSyncContext: @unchecked Sendable {
     self.vaultKey = vaultKey
     self.userId = userId
     self.cacheKey = cacheKey
+  }
+
+  /// Forget the session's sync state — the next BGTask finds no context and
+  /// neither syncs nor reschedules.
+  public func clear() {
+    lock.lock()
+    defer { lock.unlock() }
+    syncService = nil
+    vaultKey = nil
+    userId = nil
+    cacheKey = nil
   }
 
   public func currentCacheKey() -> SymmetricKey? {
@@ -128,19 +141,23 @@ final class BackgroundSyncRunner: @unchecked Sendable {
     userIdProvider: @Sendable () -> String?,
     cacheKeyProvider: @Sendable () -> SymmetricKey? = { nil }
   ) async {
-    guard let service = serviceProvider(), let key = keyProvider(), let uid = userIdProvider() else {
-      box.task.setTaskCompleted(success: false)
-      BackgroundSyncTask.scheduleNext()
-      return
+    let context: (service: HostSyncService, key: SymmetricKey, uid: String)?
+    if let service = serviceProvider(), let key = keyProvider(), let uid = userIdProvider() {
+      context = (service, key, uid)
+    } else {
+      context = nil
     }
     let cacheKey = cacheKeyProvider()
-    let attempt = await Self.attempt(passkeyRequirement: PasskeyRequirementStore()) {
-      let report = try await service.runSync(vaultKey: key, userId: uid, cacheKey: cacheKey)
+    let attempt = await Self.attempt(
+      passkeyRequirement: PasskeyRequirementStore(), context: context
+    ) { context in
+      let report = try await context.service.runSync(
+        vaultKey: context.key, userId: context.uid, cacheKey: cacheKey)
       // Re-register QuickType identities so team entries appear after a background
       // refresh (not only after returning to the foreground). Personal + team.
       if let cacheData = report.cacheData {
         await refreshCredentialIdentities(
-          from: cacheData, vaultKey: key, userId: uid,
+          from: cacheData, vaultKey: context.key, userId: context.uid,
           cacheKey: cacheKey, wrappedKeyStore: AppGroupWrappedKeyStore())
       }
     }
@@ -155,6 +172,19 @@ final class BackgroundSyncRunner: @unchecked Sendable {
   struct Attempt: Equatable {
     let success: Bool
     let reschedule: Bool
+  }
+
+  /// One background sync for the session's sync context. No context (no vault
+  /// unlocked since launch, or the session ended at sign-out / sign-in / server
+  /// change) neither syncs nor reschedules: only a passphrase unlock creates a
+  /// context again, and `onVaultReady` schedules the next task itself.
+  static func attempt<Context>(
+    passkeyRequirement: PasskeyRequirementStore,
+    context: Context?,
+    sync: (Context) async throws -> Void
+  ) async -> Attempt {
+    guard let context else { return Attempt(success: false, reschedule: false) }
+    return await attempt(passkeyRequirement: passkeyRequirement) { try await sync(context) }
   }
 
   /// One background sync, separated from BGTask so the retry decision is

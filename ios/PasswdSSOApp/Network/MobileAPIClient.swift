@@ -290,11 +290,16 @@ public actor MobileAPIClient: VaultUnlockDataSource {
   /// The refresh route expects `Authorization: DPoP <refresh_token>` and a DPoP proof
   /// with `ath` = SHA-256(refresh_token), as specified in the server route contract.
   public func refreshToken() async throws -> TokenExchangeResponse {
-    guard let refreshToken = try tokenStore.loadRefresh() else {
+    guard let stored = try tokenStore.loadRefresh() else {
       // No refresh token = auth-dead; surface the right taxonomy even to direct callers.
       throw MobileAPIError.authenticationRequired
     }
+    return try await rotateTokens(presenting: stored)
+  }
 
+  /// The refresh request itself, presenting the given refresh token. Split out so
+  /// the rotation's persist can compare-and-set against the exact value sent.
+  private func rotateTokens(presenting refreshToken: String) async throws -> TokenExchangeResponse {
     let refreshURL = serverURL.appending(
       path: APIPath.mobileTokenRefresh,
       directoryHint: .notDirectory
@@ -760,21 +765,30 @@ public actor MobileAPIClient: VaultUnlockDataSource {
   /// Proactive refresh skew: refresh the access token when it is within this many seconds of expiry.
   private let refreshSkewSeconds: TimeInterval = 60
 
-  /// Atomically persist a rotated token pair; uses now() for expiresAt.
-  private func persist(_ r: TokenExchangeResponse) throws {
-    try tokenStore.saveTokens(
+  /// Atomically persist a rotated token pair; uses now() for expiresAt. Written
+  /// only while the stored refresh token is still the one presented: within one
+  /// token family the process-wide single-flight serializes refreshes, so a lost
+  /// swap means a sign-out or a new sign-in replaced the session, and this stale
+  /// rotation must not overwrite (or resurrect) it.
+  private func persist(_ r: TokenExchangeResponse, replacingRefresh presented: String) throws {
+    let swapped = try tokenStore.saveTokens(
       access: r.accessToken,
       refresh: r.refreshToken,
-      expiresAt: now().addingTimeInterval(TimeInterval(r.expiresIn))
+      expiresAt: now().addingTimeInterval(TimeInterval(r.expiresIn)),
+      replacingRefresh: presented
     )
+    guard swapped else { throw MobileAPIError.authenticationRequired }
   }
 
-  /// Calls refreshToken(), persists the result, and returns the new access token.
-  /// Any refresh endpoint error is translated to .authenticationRequired.
+  /// Rotates the stored refresh token, persists the result, and returns the new
+  /// access token. Any refresh endpoint error is translated to .authenticationRequired.
   private func doRefreshAndPersist() async throws -> String {
     do {
-      let r = try await refreshToken()
-      try persist(r)
+      guard let presented = try tokenStore.loadRefresh() else {
+        throw MobileAPIError.authenticationRequired
+      }
+      let r = try await rotateTokens(presenting: presented)
+      try persist(r, replacingRefresh: presented)
       return r.accessToken
     } catch let e as MobileAPIError {
       if case .networkError = e { throw e }

@@ -27,7 +27,7 @@ final class AuthCoordinatorTests: XCTestCase {
 
   func testCurrentSigner_noKeyLoaded_throws() async {
     let config = ServerConfig(baseURL: URL(string: "https://test.passwd-sso.example")!)
-    let coordinator = AuthCoordinator(serverConfig: config)
+    let coordinator = AuthCoordinator(serverConfig: config, onSessionStarting: {})
 
     do {
       _ = try await coordinator.currentSigner()
@@ -41,7 +41,7 @@ final class AuthCoordinatorTests: XCTestCase {
 
   func testCurrentJWK_noKeyLoaded_throws() async {
     let config = ServerConfig(baseURL: URL(string: "https://test.passwd-sso.example")!)
-    let coordinator = AuthCoordinator(serverConfig: config)
+    let coordinator = AuthCoordinator(serverConfig: config, onSessionStarting: {})
 
     do {
       _ = try await coordinator.currentJWK()
@@ -90,7 +90,8 @@ final class AuthCoordinatorTests: XCTestCase {
     let raw = try makeSoftwareP256Key(label: "com.test.persist.\(UUID().uuidString)")
     let wrapped = SendableSecKey(raw)
     let config = ServerConfig(baseURL: URL(string: "https://test.passwd-sso.example")!)
-    let coordinator = AuthCoordinator(serverConfig: config, keyLoader: { _ in wrapped.key })
+    let coordinator = AuthCoordinator(
+      serverConfig: config, keyLoader: { _ in wrapped.key }, onSessionStarting: {})
 
     let loaded = await coordinator.loadPersistedSigner()
     XCTAssertTrue(loaded, "loadPersistedSigner must return true when the loader yields a key")
@@ -107,7 +108,8 @@ final class AuthCoordinatorTests: XCTestCase {
     let config = ServerConfig(baseURL: URL(string: "https://test.passwd-sso.example")!)
     let coordinator = AuthCoordinator(
       serverConfig: config,
-      keyLoader: { _ in throw SecureEnclaveKeyError.keyNotFound }
+      keyLoader: { _ in throw SecureEnclaveKeyError.keyNotFound },
+      onSessionStarting: {}
     )
 
     let loaded = await coordinator.loadPersistedSigner()
@@ -136,7 +138,7 @@ final class AuthCoordinatorTests: XCTestCase {
     let trust = ServerTrustService(keychain: FakeKeychain()) { _, _, _ in
       throw ServerTrustError.pinMismatch
     }
-    let coordinator = AuthCoordinator(serverConfig: config, trustService: trust)
+    let coordinator = AuthCoordinator(serverConfig: config, trustService: trust, onSessionStarting: {})
     do {
       _ = try await coordinator.startSignIn(presentationContext: StubPresentationContext())
       XCTFail("Expected startSignIn to throw on a pin mismatch")
@@ -152,7 +154,7 @@ final class AuthCoordinatorTests: XCTestCase {
     let trust = ServerTrustService(keychain: FakeKeychain()) { _, _, _ in
       throw URLError(.notConnectedToInternet)
     }
-    let coordinator = AuthCoordinator(serverConfig: config, trustService: trust)
+    let coordinator = AuthCoordinator(serverConfig: config, trustService: trust, onSessionStarting: {})
     do {
       _ = try await coordinator.startSignIn(presentationContext: StubPresentationContext())
       XCTFail("Expected startSignIn to throw when the server is unreachable")

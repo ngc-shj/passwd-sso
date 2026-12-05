@@ -17,6 +17,11 @@ public final class HostTokenStore: Sendable {
   private let service: String
   private let keychain: KeychainAccessor
 
+  /// Process-wide, not per instance: every store over the same Keychain items
+  /// must serialize, or a compare-and-set could interleave with another
+  /// instance's write or delete.
+  private static let writeLock = NSLock()
+
   /// Stable identifier for this token store's Keychain item. Used as the
   /// process-global refresh single-flight key so every `MobileAPIClient` backed
   /// by the same Keychain item shares one refresh at a time.
@@ -41,6 +46,27 @@ public final class HostTokenStore: Sendable {
   // MARK: - Token lifecycle
 
   public func saveTokens(access: String, refresh: String, expiresAt: Date) throws {
+    try Self.writeLock.withLock {
+      try writeTokens(access: access, refresh: refresh, expiresAt: expiresAt)
+    }
+  }
+
+  /// Compare-and-set for a refresh rotation: writes the pair only while the
+  /// stored refresh token is still `expectedRefresh` (the one the caller
+  /// presented). Returns false and writes nothing when it changed or is gone —
+  /// a sign-out or a new sign-in replaced the session, and the rotated pair of
+  /// the old one must not be adopted.
+  public func saveTokens(
+    access: String, refresh: String, expiresAt: Date, replacingRefresh expectedRefresh: String
+  ) throws -> Bool {
+    try Self.writeLock.withLock {
+      guard try loadRefresh() == expectedRefresh else { return false }
+      try writeTokens(access: access, refresh: refresh, expiresAt: expiresAt)
+      return true
+    }
+  }
+
+  private func writeTokens(access: String, refresh: String, expiresAt: Date) throws {
     let expiryString = ISO8601DateFormatter().string(from: expiresAt)
     // Write order: refresh FIRST, expiry SECOND, access LAST.
     // A partial write (crash mid-sequence) must never leave a new access token paired
@@ -78,10 +104,14 @@ public final class HostTokenStore: Sendable {
   // MARK: - Delete
 
   public func deleteAll() throws {
-    for account in [Account.accessToken, .refreshToken, .dpopNonce, .accessTokenExpiry] {
-      let status = keychain.delete(query: baseQuery(account: account))
-      guard status == errSecSuccess || status == errSecItemNotFound else {
-        throw Error.keychainError(status)
+    // Under the write lock so a compare-and-set cannot pass its compare, lose
+    // the race to this delete, and then write the old session back.
+    try Self.writeLock.withLock {
+      for account in [Account.accessToken, .refreshToken, .dpopNonce, .accessTokenExpiry] {
+        let status = keychain.delete(query: baseQuery(account: account))
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+          throw Error.keychainError(status)
+        }
       }
     }
   }

@@ -208,8 +208,10 @@ server-side counter.
 
 | Action | Effect |
 | --- | --- |
-| Lock (manual/auto) | Drops the in-memory vault key only; bridge key kept → Face ID re-unlock available |
-| Sign out | Wipes bridge key, tokens, wrapped keys, entry cache, tenant policy → full re-sign-in + passphrase required |
+| Lock (manual/auto) | Leaves the vault UI and clears the AutoFill upload token. The bridge key is kept → Face ID re-unlock available. The app shell's in-memory vault session (vault key, cache key, sync service) is also kept, so the foreground refresh and the BGTask keep topping up the AutoFill cache while locked |
+| Sign out | Wipes the persisted vault material (`LocalVaultMaterial`: bridge key, wrapped keys, team directory, upload token, entry cache, rollback flag), ends the in-memory vault session (`VaultSessionContext`), deletes tokens and tenant policy → full re-sign-in + passphrase required |
+| Sign in (any path, incl. "Sign in again") | Ends the in-memory vault session before the trust probe; after the token exchange succeeds, wipes the persisted vault material before saving the new tokens (a wipe failure fails the sign-in, old tokens kept). A sign-in that fails before the exchange keeps the material. The first unlock afterwards needs the passphrase |
+| Server URL change | Ends the in-memory vault session, wipes the persisted vault material, discards the previous server's tokens, then saves the new server (a wipe or discard failure keeps the old server). Re-verifying the same URL changes nothing |
 | Biometric re-enrollment | `biometryCurrentSet` ACL invalidates the bridge key → passphrase fallback |
 
 Tenant policy: `/api/vault/unlock/data` returns `vaultAutoLockMinutes`
@@ -259,6 +261,6 @@ client-side only (`docs/security/policy-enforcement.md`).
 | Storage | `ios/Shared/Storage/{HostTokenStore,BridgeKeyStore,WrappedKeyStore,EntryCacheFile,AppGroupContainer,PasskeySignCountStore}.swift` |
 | Crypto | `ios/Shared/Crypto/{KDF,AAD,PasskeyAssertion}.swift` |
 | AutoFill | `ios/PasswdSSOAutofillExtension/CredentialProviderViewController.swift`, `ios/Shared/AutoFill/{CredentialResolver,CredentialIdentityRegistrar,RollbackFlagWriter}.swift` |
-| Host app | `ios/PasswdSSOApp/Vault/{VaultUnlocker,AutoLockService,HostSyncService}.swift` |
+| Host app | `ios/PasswdSSOApp/Vault/{VaultUnlocker,AutoLockService,HostSyncService,LocalVaultMaterial,VaultSessionContext}.swift` |
 
 Design history (plans/reviews): `docs/archive/review/ios-*.md`.

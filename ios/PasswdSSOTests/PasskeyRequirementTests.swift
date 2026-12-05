@@ -418,10 +418,13 @@ final class PasskeyRequirementLifecycleTests: XCTestCase {
       bridgeKeyStore: BridgeKeyStore(
         accessGroup: "test", service: "com.passwd-sso.test.passkey-signout.bridge-key", keychain: keychain),
       wrappedKeyStore: TempDirWrappedKeyStore(baseDir: tmpDir),
+      teamDirectoryStore: FakeTeamDirectoryStore(),
       tokenStore: HostTokenStore(service: "com.passwd-sso.test.passkey-signout.tokens", keychain: keychain),
+      uploadTokenStore: UploadTokenStore(service: "com.passwd-sso.test.passkey-signout.upload-token", keychain: keychain),
       cacheURL: tmpDir.appending(path: "test.cache", directoryHint: .notDirectory),
       faviconCacheClearing: {},
-      passkeyRequirement: store
+      passkeyRequirement: store,
+      onVaultContextEnded: {}
     )
     service.signOut()
     XCTAssertFalse(store.isRequired)

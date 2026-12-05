@@ -45,6 +45,9 @@ struct RootView: View {
   /// Called when vault is unlocked so the app shell can wire foreground sync +
   /// drain + AutoFill upload-token re-mint.
   let onVaultReady: (HostSyncService, RollbackFlagDrain, SymmetricKey, String, AutofillTokenRefresher?, SymmetricKey) -> Void
+  /// The app shell's in-memory vault session. Ended when the session's identity
+  /// can change (sign-in start, sign-out, server change), never on lock.
+  let vaultSessionContext: VaultSessionContext
 
   @State private var appState: AppState = .launching
 
@@ -85,10 +88,9 @@ struct RootView: View {
 
       case .setup:
         ServerURLSetupView(
+          onVaultContextEnded: endVaultSession,
           onReady: { config in
-            let tokenStore = HostTokenStore()
-            let coordinator = AuthCoordinator(serverConfig: config, tokenStore: tokenStore)
-            appState = .signIn(serverConfig: config, coordinator: coordinator)
+            appState = .signIn(serverConfig: config, coordinator: makeSignInCoordinator(config: config))
           },
           onEnterDemo: {
             if let demo = try? DemoVaultFactory.makeDemoVault() {
@@ -103,10 +105,9 @@ struct RootView: View {
         // a silent sign-in retry against the mismatched identity.
         ServerURLSetupView(
           reverifyURL: config.baseURL,
+          onVaultContextEnded: endVaultSession,
           onReady: { config in
-            let tokenStore = HostTokenStore()
-            let coordinator = AuthCoordinator(serverConfig: config, tokenStore: tokenStore)
-            appState = .signIn(serverConfig: config, coordinator: coordinator)
+            appState = .signIn(serverConfig: config, coordinator: makeSignInCoordinator(config: config))
           },
           onEnterDemo: {
             if let demo = try? DemoVaultFactory.makeDemoVault() {
@@ -137,8 +138,10 @@ struct RootView: View {
         .onChange(of: autoLockService.state) { _, newState in
           switch newState {
           case .locked:
-            // Lock drops the vault key + bridge key, but keeps the server config
-            // and token: re-unlock needs only the passphrase, not a full sign-in.
+            // Lock leaves the vault UI but keeps the bridge key (Face ID
+            // re-unlock), the in-memory vault session (the AutoFill cache top-up
+            // runs from it), the server config and the token: re-unlock needs
+            // only the passphrase or Face ID, not a full sign-in.
             appState = .vaultLocked(serverConfig: serverConfig, apiClient: apiClient)
             // Clear QuickType identities — no inline hints for a locked vault.
             Task { await CredentialIdentityRegistrar().clear() }
@@ -152,7 +155,7 @@ struct RootView: View {
             case .idleTimeout:
               appState = .signIn(
                 serverConfig: serverConfig,
-                coordinator: AuthCoordinator(serverConfig: serverConfig)
+                coordinator: makeSignInCoordinator(config: serverConfig)
               )
             }
             // Single chokepoint for clearing the tenant policy + QuickType
@@ -178,7 +181,7 @@ struct RootView: View {
             // already known. A fresh coordinator reuses the persisted SE key.
             appState = .signIn(
               serverConfig: serverConfig,
-              coordinator: AuthCoordinator(serverConfig: serverConfig)
+              coordinator: makeSignInCoordinator(config: serverConfig)
             )
           }
           .buttonStyle(.bordered)
@@ -226,7 +229,7 @@ struct RootView: View {
       case .needsSignIn(let config):
         appState = .signIn(
           serverConfig: config,
-          coordinator: AuthCoordinator(serverConfig: config)
+          coordinator: makeSignInCoordinator(config: config)
         )
       case .serverIdentityChanged(let config):
         appState = .serverIdentityChanged(serverConfig: config)
@@ -252,6 +255,25 @@ struct RootView: View {
 
   // MARK: - Sign-in view factory
 
+  /// The only place a sign-in coordinator is built (SessionRestorer.live's
+  /// signer-only coordinator is the recorded exception): every sign-in ends the
+  /// in-memory vault session first and wipes the previous material.
+  private func makeSignInCoordinator(config: ServerConfig) -> AuthCoordinator {
+    let context = vaultSessionContext
+    return AuthCoordinator(
+      serverConfig: config,
+      localVaultMaterial: .production(),
+      onSessionStarting: { @MainActor in context.end() }
+    )
+  }
+
+  /// Hook for the screens that can change the session's identity without a
+  /// coordinator (server change).
+  private var endVaultSession: @MainActor () -> Void {
+    let context = vaultSessionContext
+    return { context.end() }
+  }
+
   @ViewBuilder
   private func makeSignInView(config: ServerConfig, coordinator: AuthCoordinator) -> some View {
     SignInView(
@@ -266,6 +288,9 @@ struct RootView: View {
             appState = .signIn(serverConfig: config, coordinator: coordinator)
             return
           }
+          // The sign-in wiped the material a lingering "session expired" banner
+          // referred to; the next screen offers the passphrase only.
+          biometricErrorText = nil
           appState = .signedIn(serverConfig: config, apiClient: apiClient)
         }
       },
@@ -434,8 +459,7 @@ struct RootView: View {
     self.hostSyncService = syncService
 
     // Build the rollback-flag drain for this session.
-    let flagDirectory = (try? AppGroupContainer.url().appending(path: "vault", directoryHint: .isDirectory))
-      ?? URL(fileURLWithPath: "/dev/null")
+    let flagDirectory = (try? AppGroupContainer.vaultDirectoryURL()) ?? URL(fileURLWithPath: "/dev/null")
     let drain = RollbackFlagDrain(
       apiClient: apiClient,
       flagDirectory: flagDirectory,
@@ -468,11 +492,14 @@ struct RootView: View {
     }
 
     let tokenStore = HostTokenStore()
+    let sessionContext = vaultSessionContext
     let autoLockService = AutoLockService(
       bridgeKeyStore: bridgeKeyStore,
       wrappedKeyStore: wrappedKeyStore,
       tokenStore: tokenStore,
-      cacheURL: cacheURL
+      cacheURL: cacheURL,
+      localVaultMaterial: .production(),
+      onVaultContextEnded: { sessionContext.end() }
     )
 
     // Read the persisted cache AT MOST ONCE, and ONLY when the unlock recovered a
