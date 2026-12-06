@@ -192,6 +192,19 @@ userHandle, recordIdentifier = entry id). Identities are non-secret metadata;
 they are cleared on lock/sign-out/app-launch but intentionally **not** on
 backgrounding — clearing mid-ceremony broke the passkey assertion path.
 
+While the vault is locked the host app registers no identities. Every host
+writer (unlock, foreground refresh, BGTask, post-save sync) passes the
+session's `VaultLockGate`: `refreshCredentialIdentities` skips the replace when
+the gate is closed, and re-checks it after the replace returns — a lock that
+landed meanwhile is followed by `removeAll`. A replace that straddles a lock
+therefore stays registered until that compensation lands — on resume if the
+process was suspended in between — or until the launch clear if the process is
+terminated first. The cache top-up itself keeps
+syncing while locked. The one exception is the AutoFill extension, which adds
+the identity of a passkey the user just created even while the host is locked
+(it runs inside a Face ID-unlocked ceremony and cannot see the host's lock
+state); the next host unlock, sign-out or launch replaces or clears the set.
+
 ### Passkey assertion provider
 
 Passkey entries store the P-256 private key as a JWK inside the encrypted
@@ -208,7 +221,7 @@ server-side counter.
 
 | Action | Effect |
 | --- | --- |
-| Lock (manual/auto) | Leaves the vault UI and clears the AutoFill upload token. The bridge key is kept → Face ID re-unlock available. The app shell's in-memory vault session (vault key, cache key, sync service) is also kept, so the foreground refresh and the BGTask keep topping up the AutoFill cache while locked |
+| Lock (manual/auto) | Closes the session's `VaultLockGate`, then leaves the vault UI and clears the AutoFill upload token. The bridge key is kept → Face ID re-unlock available. The app shell's in-memory vault session (vault key, cache key, sync service) is also kept, so the foreground refresh and the BGTask keep topping up the AutoFill cache while locked. While locked the host app refuses the upload-token re-mint (no mint request; a mint in flight is dropped unstaged, the save runs under the gate's lock) and QuickType identity registration (see QuickType); the AutoFill extension's add-after-passkey-registration is the one exception. Unlock reopens the gate and mints the token |
 | Sign out | Wipes the persisted vault material (`LocalVaultMaterial`: bridge key, wrapped keys, team directory, upload token, entry cache, rollback flag), ends the in-memory vault session (`VaultSessionContext`), deletes tokens and tenant policy → full re-sign-in + passphrase required |
 | Sign in (any path, incl. "Sign in again") | Ends the in-memory vault session before the trust probe; after the token exchange succeeds, wipes the persisted vault material before saving the new tokens (a wipe failure fails the sign-in, old tokens kept). A sign-in that fails before the exchange keeps the material. The first unlock afterwards needs the passphrase |
 | Server URL change | Ends the in-memory vault session, wipes the persisted vault material, discards the previous server's tokens, then saves the new server (a wipe or discard failure keeps the old server). Re-verifying the same URL changes nothing |

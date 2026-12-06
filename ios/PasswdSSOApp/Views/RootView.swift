@@ -133,7 +133,8 @@ struct RootView: View {
           apiClient: apiClient,
           hostSyncService: hostSyncService ?? makeFallbackSyncService(apiClient: apiClient),
           cacheKey: cacheKey,
-          sessionExpiredAtUnlock: sessionExpired
+          sessionExpiredAtUnlock: sessionExpired,
+          lockGate: vaultSessionContext.lockGate
         )
         .onChange(of: autoLockService.state) { _, newState in
           switch newState {
@@ -499,6 +500,7 @@ struct RootView: View {
       tokenStore: tokenStore,
       cacheURL: cacheURL,
       localVaultMaterial: .production(),
+      lockGate: sessionContext.lockGate,
       onVaultContextEnded: { sessionContext.end() }
     )
 
@@ -552,10 +554,11 @@ struct RootView: View {
     // reach the server on a later create/edit). Falls back to the unlock's value.
     let effectiveKeyVersion = syncedKeyVersion(from: syncReport) ?? unlockResult.keyVersion
 
-    // Mint + stage the AutoFill upload token (plan C6 — passkey registration).
-    // Best-effort: a mint failure must not affect the unlock flow.
-    let tokenRefresher = AutofillTokenRefresher(apiClient: apiClient)
-    await tokenRefresher.refresh()
+    // The AutoFill upload token (plan C6 — passkey registration) is minted by
+    // `VaultSessionContext.set`, which `onVaultReady` runs: it opens the lock gate
+    // first, then starts the mint. Best-effort and not awaited: a mint failure
+    // must not affect the unlock flow.
+    let tokenRefresher = AutofillTokenRefresher(apiClient: apiClient, lockGate: sessionContext.lockGate)
 
     onVaultReady(syncService, drain, vaultKey, unlockResult.userId, tokenRefresher, unlockResult.cacheKey)
 
@@ -564,7 +567,8 @@ struct RootView: View {
     // the persisted team keys; readDirect's bridge_key is empty).
     await refreshCredentialIdentities(
       from: cacheData, vaultKey: vaultKey, userId: unlockResult.userId,
-      cacheKey: unlockResult.cacheKey, wrappedKeyStore: AppGroupWrappedKeyStore())
+      cacheKey: unlockResult.cacheKey, wrappedKeyStore: AppGroupWrappedKeyStore(),
+      lockGate: sessionContext.lockGate)
 
     applyPersistedTimeout(to: autoLockService)
     autoLockService.startTimer()

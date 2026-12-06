@@ -50,6 +50,14 @@ public enum VaultScope: Hashable, Sendable {
   /// Injected so tests use a clean per-test suite, not the shared App Group.
   private let settings: AppSettingsStore
 
+  /// The session's lock gate, set by `VaultListView` on appear. nil (demo mode,
+  /// `makeEphemeral`, or before appear) skips the post-write identity
+  /// registration — fail-closed.
+  @ObservationIgnored var lockGate: VaultLockGate? = nil
+  /// The post-write identity registration's collaborators; tests inject fakes.
+  @ObservationIgnored var registrar = CredentialIdentityRegistrar()
+  @ObservationIgnored var wrappedKeyStore: any WrappedKeyStore = AppGroupWrappedKeyStore()
+
   /// Selected sort key + direction, read from `settings` at init and written
   /// back on every change. The sort control lives on the category screens'
   /// bottom bar; all screens reflect the same choice through `filteredSummaries`.
@@ -354,9 +362,11 @@ extension VaultViewModel {
       cacheKey: cacheKey, teamDirectory: teamDirectory)
     // Keep QuickType identities in step with the mutation — without this the
     // new/edited entry is missing from AutoFill until the next foreground sync.
+    guard let lockGate else { return }
     await refreshCredentialIdentities(
       from: freshCache, vaultKey: vaultKey, userId: userId,
-      cacheKey: cacheKey, wrappedKeyStore: AppGroupWrappedKeyStore())
+      cacheKey: cacheKey, wrappedKeyStore: wrappedKeyStore, lockGate: lockGate,
+      registrar: registrar)
   }
 
   /// Save an edited personal entry: decrypt existing blobs using stored aadVersion,
