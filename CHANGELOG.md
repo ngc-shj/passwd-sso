@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.1](https://github.com/ngc-shj/passwd-sso/compare/passwd-sso-v0.6.0...passwd-sso-v0.6.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **deps:** raise the cross-spawn and minimatch override floors above new advisories ([#1100](https://github.com/ngc-shj/passwd-sso/issues/1100)) ([8e40630](https://github.com/ngc-shj/passwd-sso/commit/8e40630d9a240c317248c05f5b03be9a25c16df2))
+* **ios:** bind on-device vault material to the sign-in that produced it ([#1098](https://github.com/ngc-shj/passwd-sso/issues/1098)) ([7f2caea](https://github.com/ngc-shj/passwd-sso/commit/7f2caea26529c3ec03550c08974a05727a89fa91))
+* **ios:** keep the locked vault from staging an upload token or registering QuickType identities ([#1099](https://github.com/ngc-shj/passwd-sso/issues/1099)) ([98495d0](https://github.com/ngc-shj/passwd-sso/commit/98495d05d79ea28367f829c645680b5e5f39269d))
+
 ## [0.6.0](https://github.com/ngc-shj/passwd-sso/compare/passwd-sso-v0.5.2...passwd-sso-v0.6.0) (2026-12-04)
 
 
