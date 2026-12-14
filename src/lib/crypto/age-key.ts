@@ -22,8 +22,8 @@ export interface ParsedAgeSecretKey {
 }
 
 // age reads an identity file by skipping blank lines and lines starting with "#", so the
-// file age-keygen writes pastes as one key. Returns that line, or null unless exactly one
-// line remains.
+// file age-keygen writes pastes as one key. Lines are trimmed first, so an indented paste
+// also works. Returns that line, or null unless exactly one line remains.
 function identityLine(text: string): string | null {
   const lines = text
     .split(/\r?\n/)

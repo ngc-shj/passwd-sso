@@ -35,6 +35,10 @@ describe("parseAgeSecretKey", () => {
     expect(await parseAgeSecretKey(file)).toEqual({ publicKey: PUBLIC });
   });
 
+  it("treats an indented # line as a comment", async () => {
+    expect(await parseAgeSecretKey(`\t# public key: ${PUBLIC}\n${SECRET}`)).toEqual({ publicKey: PUBLIC });
+  });
+
   it("returns null for two identity lines", async () => {
     expect(await parseAgeSecretKey(`${SECRET}\n${SECRET}`)).toBeNull();
   });
@@ -137,6 +141,10 @@ describe("isAgeSecretKeyText", () => {
 
   it("is true for an age-keygen file with comment and blank lines", () => {
     expect(isAgeSecretKeyText(`# created: now\n# public key: ${PUBLIC}\n\n${PQ_SECRET}\n`)).toBe(true);
+  });
+
+  it("is true when the comment lines are indented", () => {
+    expect(isAgeSecretKeyText(`  # created: now\n  ${SECRET}\n`)).toBe(true);
   });
 
   it("is false when a non-comment line follows the key", () => {

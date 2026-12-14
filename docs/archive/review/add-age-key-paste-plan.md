@@ -223,7 +223,7 @@ Enforced by the same scanner in `age-key.guard.test.ts` (the real-file test), no
 1a. Paste a post-quantum age key (`age-keygen` default) → accepted as `age`, no public key shown.
 2. Paste a single-line age key with a CRLF line ending → accepted.
 3. Paste a truncated age key → warning; save still allowed; the key fields stay as they were; not loaded by the CLI.
-4. Paste a full `age-keygen` output file → warning; saved raw; not loaded by the CLI.
+4. Paste a full `age-keygen` output file → accepted as `age` (classic: `age1…` derived; post-quantum: no public key, the `# public key:` comment is not read); stored as pasted; not loaded by the CLI. A file with two keys → warning (D18).
 5. Paste an OpenSSH key after an age key → OpenSSH path runs and replaces the key fields.
 6. Edit an existing age entry → form loads, `initialData.privateKey` re-parsed via the age path.
 7. Run the CLI agent with an age entry and an OpenSSH entry → only OpenSSH loaded; age entry skipped silently.

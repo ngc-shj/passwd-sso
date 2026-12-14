@@ -1,7 +1,7 @@
 # Code Review: add-age-key-paste
 
 Date: 2026-12-14
-Review rounds: 9 (round 6 replaced the key-ownership model with main's rule; full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 9 are recorded at the end.
+Review rounds: 10 (round 6 replaced the key-ownership model with main's rule; full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 10 are recorded at the end.
 
 ## Changes from Previous Round
 
@@ -526,4 +526,17 @@ Reviews of the Round 8 delta (cd85e1b7f). Functionality and security found no is
 
 Prove-red: `M[A-H]`→`M[CH]`, `{2}`→`{1,2}`, `MI[GH]`→`MI[A-Z]`, `AgE[AB]`→`AgE[A-Z]`, `M[A-H]`→`M[A-Z]`, `CAQ[AE]`→`CAQ[A-Z]`, `-{4}`→`-{2}` and an optional `(BEGIN|END)` each turn their new test red; the form was restored and checked with `diff`.
 
-Test-only changes; no behaviour changed, so the loop ends here.
+Test-only changes; no behaviour changed.
+
+## Round 10
+
+Manual testing on gx10 found that pasting the whole file `age-keygen -o` writes (`# created:` and `# public key:` comments, then the key) only showed the format warning. 601b46a4e made the age path skip blank and `#` lines and parse the one line left (D18); the comment is never read. All three reviews ran on that commit.
+
+- Security: no findings. The widened predicate (R43) was checked consequence by consequence: comment lines reach no overview field (the age branch returns `comment: ""` and derives `publicKey` from the secret), the pasted text lands only in `privateKey`, the CLI content guard and the `keyType === "age"` export exclusion still hold (and now also catch whole-file pastes, which used to keep a stale `keyType`), and no PEM, OpenSSH or PuTTY text can be routed to the age path. 10 MB inputs split in at most 0.3 s, linear, in the user's own tab.
+- **F10-1 Minor**: plan user scenario 4 still said a full file shows the warning. Rewritten.
+- **F10-2 Minor (functionality note, test F1 adjacent)**: D18 said the rule is age's own and the stored text "stays a usable identity file", but lines are trimmed before the `#` check, which is more lenient than age (age rejects spaces or a BOM before `#`), and a file with two keys is refused although age accepts it. D18 and the code comment now say so.
+- **T-R10-1 Minor**: moving the `#` check before the trim survived. Two tests now pin an indented comment line (`isAgeSecretKeyText` and `parseAgeSecretKey`); the mutation turns both red. The other surviving mutations (`\r?\n` → `\n`, `startsWith` → `includes` for `#`, `lines[0]` → last line, dropping the null guard) are equivalent.
+
+Prove-red: dropping the `#` filter, dropping the blank-line filter, `=== 1` → `>= 1` (orchestrator) and checking `#` before the trim each turn their tests red; the file was restored and checked with `diff`.
+
+The fixes are tests and prose only, inside the Round 10 change, and touch no boundary, so the loop ends here (tightening-only skip).
