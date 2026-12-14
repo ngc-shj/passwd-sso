@@ -24,7 +24,7 @@
   "networkError": "Network error",
   "parseError": "Could not parse SSH key",
   "privateKeyFormatWarning": "Could not parse this key. Only OpenSSH format (\"BEGIN OPENSSH PRIVATE KEY\") is supported for auto-detection. You can still save this entry.",
-  "privateKeyFormatWarningWithAge": "Could not parse this key. Auto-detection supports OpenSSH keys (\"BEGIN OPENSSH PRIVATE KEY\") and single-line age secret keys (\"AGE-SECRET-KEY-1...\" or \"AGE-SECRET-KEY-PQ-1...\"). You can still save this entry.",
+  "privateKeyFormatWarningWithAge": "Could not parse this key. Auto-detection supports OpenSSH keys (\"BEGIN OPENSSH PRIVATE KEY\") and age secret keys (\"AGE-SECRET-KEY-1...\" or \"AGE-SECRET-KEY-PQ-1...\"), alone or as the file age-keygen writes. You can still save this entry.",
   "autoDetected": "Auto-detected from private key",
   "show": "Show",
   "hide": "Hide",

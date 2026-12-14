@@ -350,18 +350,36 @@ describe("SshKeyForm", () => {
       expect(screen.getByTestId("fingerprint")).toHaveTextContent("SHA256:fp");
     });
 
-    it("shows the warning for a multi-line age-keygen file without routing it to the age parser", async () => {
-      mockParseSshPrivateKey.mockResolvedValue(null);
+    it("parses a whole age-keygen file and stores it as pasted", async () => {
       render(<SshKeyForm mode="create" variant="dialog" />);
       const file = `# created: 2026-01-01T00:00:00Z\n# public key: ${AGE_PUBLIC}\n${AGE_SECRET}\n`;
       await paste(file);
 
-      await waitFor(() => expect(screen.getByTestId("warning")).toHaveTextContent(/^privateKeyFormatWarningWithAge$/));
-      expect(mockParseSshPrivateKey).toHaveBeenCalledTimes(1);
-      expect(screen.getByTestId("public-key")).toBeEmptyDOMElement();
+      await waitFor(() => expect(screen.getByTestId("public-key")).toHaveTextContent(AGE_PUBLIC));
+      expect(screen.getByTestId("key-type")).toHaveTextContent("age");
+      expect(screen.queryByTestId("warning")).toBeNull();
+      expect(mockParseSshPrivateKey).not.toHaveBeenCalled();
       mockSubmitEntry.mockResolvedValue(undefined);
       const { fullBlob } = await submit();
       expect(fullBlob.privateKey).toBe(file);
+    });
+
+    it("does not take a post-quantum key's public key from the file's comment", async () => {
+      render(<SshKeyForm mode="create" variant="dialog" />);
+      await paste(`# public key: ${AGE_PUBLIC}\n${AGE_PQ_SECRET}\n`);
+
+      await waitFor(() => expect(screen.getByTestId("key-type")).toHaveTextContent("age"));
+      expect(screen.getByTestId("public-key")).toBeEmptyDOMElement();
+      expect(screen.queryByTestId("warning")).toBeNull();
+    });
+
+    it("shows the warning for a file holding two age keys", async () => {
+      mockParseSshPrivateKey.mockResolvedValue(null);
+      render(<SshKeyForm mode="create" variant="dialog" />);
+      await paste(`${AGE_SECRET}\n${AGE_PQ_SECRET}\n`);
+
+      await waitFor(() => expect(screen.getByTestId("warning")).toHaveTextContent(/^privateKeyFormatWarningWithAge$/));
+      expect(screen.getByTestId("public-key")).toBeEmptyDOMElement();
     });
 
     it("stores a post-quantum age key as keyType age with no public key", async () => {

@@ -21,13 +21,21 @@ export interface ParsedAgeSecretKey {
   publicKey: string | null;
 }
 
-/** Routing predicate: single-line text with an age identity prefix (case-sensitive). */
+// age reads an identity file by skipping blank lines and lines starting with "#", so the
+// file age-keygen writes pastes as one key. Returns that line, or null unless exactly one
+// line remains.
+function identityLine(text: string): string | null {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !line.startsWith("#"));
+  return lines.length === 1 ? lines[0] : null;
+}
+
+/** Routing predicate: one age identity line (case-sensitive prefix), ignoring "#" comment and blank lines. */
 export function isAgeSecretKeyText(text: string): boolean {
-  const trimmed = text.trim();
-  return (
-    AGE_SECRET_KEY_VARIANTS.some((v) => trimmed.startsWith(v.prefix)) &&
-    !/[\r\n]/.test(trimmed)
-  );
+  const line = identityLine(text);
+  return line !== null && AGE_SECRET_KEY_VARIANTS.some((v) => line.startsWith(v.prefix));
 }
 
 /**
@@ -40,7 +48,8 @@ export function containsAgeSecretKeyText(text: string): boolean {
 
 export async function parseAgeSecretKey(text: string): Promise<ParsedAgeSecretKey | null> {
   try {
-    const trimmed = text.trim();
+    const trimmed = identityLine(text);
+    if (trimmed === null) return null;
     const variant = AGE_SECRET_KEY_VARIANTS.find((v) => trimmed.startsWith(v.prefix));
     if (!variant) return null;
     const expectedLength = variant.prefix.length + SECRET_DATA_CHARS;

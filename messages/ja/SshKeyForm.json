@@ -24,7 +24,7 @@
   "networkError": "ネットワークエラー",
   "parseError": "SSH鍵を解析できませんでした",
   "privateKeyFormatWarning": "この鍵を解析できませんでした。自動検出はOpenSSH形式（\"BEGIN OPENSSH PRIVATE KEY\"）のみ対応しています。このまま保存は可能です。",
-  "privateKeyFormatWarningWithAge": "この鍵を解析できませんでした。自動検出に対応しているのは、OpenSSH形式（\"BEGIN OPENSSH PRIVATE KEY\"）と、1行のageシークレットキー（\"AGE-SECRET-KEY-1...\" または \"AGE-SECRET-KEY-PQ-1...\"）です。このまま保存は可能です。",
+  "privateKeyFormatWarningWithAge": "この鍵を解析できませんでした。自動検出に対応しているのは、OpenSSH形式（\"BEGIN OPENSSH PRIVATE KEY\"）と、ageシークレットキー（\"AGE-SECRET-KEY-1...\" または \"AGE-SECRET-KEY-PQ-1...\"、age-keygenが出力したファイルのままでも可）です。このまま保存は可能です。",
   "autoDetected": "秘密鍵から自動検出",
   "show": "表示",
   "hide": "非表示",

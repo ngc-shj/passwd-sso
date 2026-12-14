@@ -30,6 +30,15 @@ describe("parseAgeSecretKey", () => {
     expect(await parseAgeSecretKey(`  ${SECRET}\r\n`)).toEqual({ publicKey: PUBLIC });
   });
 
+  it("accepts the identity file age-keygen writes, comment lines and all", async () => {
+    const file = `# created: 2026-01-01T00:00:00Z\r\n# public key: ${PUBLIC}\r\n\r\n${SECRET}\r\n`;
+    expect(await parseAgeSecretKey(file)).toEqual({ publicKey: PUBLIC });
+  });
+
+  it("returns null for two identity lines", async () => {
+    expect(await parseAgeSecretKey(`${SECRET}\n${SECRET}`)).toBeNull();
+  });
+
   it("accepts a post-quantum key without deriving a public key", async () => {
     expect(await parseAgeSecretKey(PQ_SECRET)).toEqual({ publicKey: null });
   });
@@ -126,12 +135,16 @@ describe("isAgeSecretKeyText", () => {
     expect(isAgeSecretKeyText(SECRET.toLowerCase())).toBe(false);
   });
 
-  it("is false for a multi-line age-keygen file", () => {
-    expect(isAgeSecretKeyText(`# created: now\n# public key: ${PUBLIC}\n${SECRET}\n`)).toBe(false);
+  it("is true for an age-keygen file with comment and blank lines", () => {
+    expect(isAgeSecretKeyText(`# created: now\n# public key: ${PUBLIC}\n\n${PQ_SECRET}\n`)).toBe(true);
   });
 
-  it("is false when a newline follows the prefix line content", () => {
+  it("is false when a non-comment line follows the key", () => {
     expect(isAgeSecretKeyText(`${SECRET}\nextra`)).toBe(false);
+  });
+
+  it("is false for a comment line alone", () => {
+    expect(isAgeSecretKeyText(`# ${SECRET}`)).toBe(false);
   });
 
   it("is false for an OpenSSH key", () => {
