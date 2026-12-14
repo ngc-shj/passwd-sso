@@ -505,3 +505,15 @@ All three reviews ran on the simplified form (861b10efb). Functionality found no
 - **T-R7-7…9 Minor**: test header, describe split ("key paste and key fields", nested "public key holding a secret") and one test name corrected.
 
 Prove-red: each of T1–T6 and the four check mutations (no `/i`, no DER marker, no Ed25519 marker, no dash anchor) turns exactly its new test red; the form was restored and checked with `diff`.
+
+## Round 8
+
+Reviews of the Round 7 delta (bd53af0bc). Functionality found no false positive on 120+ generated public keys.
+
+- **S-R8-1 Low**: `-{4,}` backtracked quadratically on long runs of dashes (200k dashes: 32 s on every render). Now `-{4}`, which still finds `-----BEGIN` and `---- BEGIN` (200k dashes: 2 ms).
+- **S-R8-2 / F-R8-1 Minor**: EC private key bodies (SEC1 and PKCS#8, short and one-byte lengths) passed, and the docs claimed more than the check caught. The DER branch now covers every length encoding of a SEQUENCE that opens with a version INTEGER; the separate Ed25519 marker became redundant and was removed, and `{1,2}` became `{2}` (the one-character branch could not match a real key). A script over 216 generated private keys caught every body; their public keys and 20,000 random base64 bodies were never refused. Plan C2 and D17 now call the check best-effort and name what it covers; encrypted PKCS#8 is out of scope.
+- **T-R8-1…3 Minor**: surviving mutations killed: fixtures for all four length residues before `IBA` plus a near miss, EC SEC1/PKCS#8 fixtures and EC SPKI non-matches, and a comment with a single dash before "end" (kills `-{4}` → `-`). T-R8-4 indentation fixed.
+
+Prove-red: `[AQgw]`→`[Qw]`, `[AQgw]`→`.`, `-{4}`→`-`, dropping the one-byte or short-form alternative each turn their new tests red; the form was restored and checked with `diff`.
+
+Scope stop: the check now covers the unencrypted formats `ssh-keygen` and `openssl` produce. Further formats would be denylist growth without a matching risk (the user has to mis-paste, and the data stays E2E-encrypted), so no further markers are planned.

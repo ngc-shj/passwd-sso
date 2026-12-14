@@ -693,8 +693,14 @@ describe("SshKeyForm", () => {
         ["a PuTTY key file header", "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none"],
         ["a key body missing its BEGIN line", "QUFBQQ==\n-----END OPENSSH PRIVATE KEY-----"],
         ["lower-case armor", "-----begin rsa private key-----\nQUFBQQ=="],
+        // The character before "IBA" carries the low bits of the DER length: all four occur.
         ["a PKCS#1 RSA key body without armor", "MIIEowIBAAKCAQEAxyz"],
         ["a PKCS#8 key body without armor", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"],
+        ["a PKCS#8 key body of another length", "MIIEvAIBADANBgkqhkiG9w0BAQEFAASC"],
+        ["a PKCS#8 key body of a third length", "MIIEvgIBADANBgkqhkiG9w0BAQEFAASC"],
+        ["an EC (SEC1, P-256) key body without armor", "MHcCAQEEIAxyz"],
+        ["an EC (PKCS#8, P-256) key body without armor", "MIGHAgEAMBMGByqGSM49AgEG"],
+        ["an EC (SEC1, P-521) key body without armor", "MIHcAgEBBEIBxyz"],
         ["an Ed25519 PKCS#8 key body without armor", "MC4CAQAwBQYDK2VwBCIEIA"],
         ["a PGP private key block", "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOYBF..."],
         ["an SSH2 (RFC 4716 style) private key", "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\nP2/56wAAA..."],
@@ -730,7 +736,8 @@ describe("SshKeyForm", () => {
       it.each([
         ["in lower case", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA backup of my private key"],
         ["in upper case", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA BACKUP OF MY PRIVATE KEY"],
-      ["after the word send", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA do not send my private key"],
+        ["after the word send", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA do not send my private key"],
+        ["after a single dash", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA front-end private key"],
       ])("does not flag an ssh public key whose comment mentions a private key %s", (_case, value) => {
         render(<SshKeyForm mode="create" variant="dialog" />);
         fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value } });
@@ -742,6 +749,9 @@ describe("SshKeyForm", () => {
         ["an age recipient", AGE_PUBLIC],
         ["an SPKI public key in PEM", "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxyz\n-----END PUBLIC KEY-----"],
         ["an Ed25519 SPKI body", "MCowBQYDK2VwAyEAxyz"],
+        ["an EC (P-256) SPKI body", "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE"],
+        ["an EC (P-521) SPKI body", "MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQ"],
+        ["a near miss of the DER marker", "MIIEvRIBAxyz"],
         ["an SSH2 public key", "---- BEGIN SSH2 PUBLIC KEY ----\nAAAAC3NzaC1lZDI1NTE5AAAA\n---- END SSH2 PUBLIC KEY ----"],
       ])("shows no public key warning for %s", (_case, value) => {
         render(<SshKeyForm mode="create" variant="dialog" />);
