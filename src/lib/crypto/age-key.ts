@@ -1,24 +1,37 @@
 import { bech32 } from "@scure/base";
 import { x25519 } from "@noble/curves/ed25519.js";
+import { ml_kem768_x25519 } from "@noble/post-quantum/hybrid.js";
 
 // Both age identity forms are bech32 (BIP-173) over a 32-byte secret, upper-cased.
-// The classic form is an X25519 scalar. The post-quantum form (age-keygen's default;
-// checked against age v1.4.0) is the seed of an ML-KEM-768 + X25519 hybrid; its recipient is not
-// derived here, so it carries no public key.
+// The classic form is an X25519 scalar; its recipient is the X25519 public key. The
+// post-quantum form (age-keygen's default) is the seed of the ML-KEM-768 + X25519 hybrid
+// KEM; its recipient is that KEM's public key (matches `age-keygen -y`, age v1.4.0).
 const AGE_SECRET_KEY_VARIANTS = [
-  { prefix: "AGE-SECRET-KEY-1", hrp: "age-secret-key-", derivesPublicKey: true },
-  { prefix: "AGE-SECRET-KEY-PQ-1", hrp: "age-secret-key-pq-", derivesPublicKey: false },
+  {
+    prefix: "AGE-SECRET-KEY-1",
+    hrp: "age-secret-key-",
+    recipientHrp: "age",
+    recipientBytes: (secret: Uint8Array) => x25519.getPublicKey(secret),
+  },
+  {
+    prefix: "AGE-SECRET-KEY-PQ-1",
+    hrp: "age-secret-key-pq-",
+    recipientHrp: "age1pq",
+    recipientBytes: (secret: Uint8Array) => ml_kem768_x25519.keygen(secret).publicKey,
+  },
 ] as const;
 // The prefix both identity forms share.
 const AGE_SECRET_KEY_MARKER = "AGE-SECRET-KEY-";
-const AGE_PUBLIC_KEY_HRP = "age";
 const SECRET_BYTES = 32;
+// bech32's default 90-character limit fits the classic recipient only; the post-quantum
+// one encodes a 1216-byte key.
+const RECIPIENT_MAX_CHARS = 2000;
 // 32 bytes = 52 five-bit words; bech32 appends a 6-word checksum.
 const SECRET_DATA_CHARS = 52 + 6;
 
 export interface ParsedAgeSecretKey {
-  /** The `age1…` recipient for a classic key; null for a post-quantum key. */
-  publicKey: string | null;
+  /** The recipient: `age1…` for a classic key, `age1pq1…` for a post-quantum key. */
+  publicKey: string;
 }
 
 // age reads an identity file by skipping blank lines and lines starting with "#", so the
@@ -61,9 +74,9 @@ export async function parseAgeSecretKey(text: string): Promise<ParsedAgeSecretKe
     const secret = bech32.fromWords(decoded.words);
     if (secret.length !== SECRET_BYTES) return null;
 
-    if (!variant.derivesPublicKey) return { publicKey: null };
+    const recipient = variant.recipientBytes(secret);
     return {
-      publicKey: bech32.encode(AGE_PUBLIC_KEY_HRP, bech32.toWords(x25519.getPublicKey(secret))),
+      publicKey: bech32.encode(variant.recipientHrp, bech32.toWords(recipient), RECIPIENT_MAX_CHARS),
     };
   } catch {
     return null;

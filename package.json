@@ -75,6 +75,7 @@
     "@aws-sdk/client-s3": "3.1180.0",
     "@hookform/resolvers": "^7.0.10",
     "@noble/curves": "2.4.0",
+    "@noble/post-quantum": "0.7.1",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@scure/base": "2.5.1",

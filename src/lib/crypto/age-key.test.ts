@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { bech32 } from "@scure/base";
 import { parseAgeSecretKey, isAgeSecretKeyText, containsAgeSecretKeyText } from "./age-key";
+import { AGE_PQ_RECIPIENT } from "@/__tests__/fixtures/age-pq-recipient";
 
 // Throwaway test keys, never used for real data.
 // Classic: age-keygen -pq=false ; public key via: age-keygen -y <identity-file>
 const SECRET = "AGE-SECRET-KEY-1H2WWZVVYC944R7AZ4KPFM7578KJL4J7CHMFHWP6PQ9F3RY3XMNLQ9TPHYF";
 const PUBLIC = "age1nvmpye8eh393mae5ccfc4ks2yt0ghvress0sf9eg36h4g3urq57q8a6psq";
-// Post-quantum: age-keygen (v1.4.0 default)
+// Post-quantum: age-keygen (v1.4.0 default); its recipient is AGE_PQ_RECIPIENT
 const PQ_SECRET = "AGE-SECRET-KEY-PQ-1JPALGTKJXKNP0FWKYMAV4CVJLD9GWJYTNYKLJG6ZYWL6E6LWDXPSFARVWA";
 
 function encode(hrp: string, bytes: Uint8Array): string {
@@ -43,8 +44,13 @@ describe("parseAgeSecretKey", () => {
     expect(await parseAgeSecretKey(`${SECRET}\n${SECRET}`)).toBeNull();
   });
 
-  it("accepts a post-quantum key without deriving a public key", async () => {
-    expect(await parseAgeSecretKey(PQ_SECRET)).toEqual({ publicKey: null });
+  it("derives the same post-quantum recipient as age-keygen -y", async () => {
+    expect(await parseAgeSecretKey(PQ_SECRET)).toEqual({ publicKey: AGE_PQ_RECIPIENT });
+  });
+
+  it("derives the post-quantum recipient from a whole identity file, not its comment", async () => {
+    const file = `# created: 2026-01-01T00:00:00Z\n# public key: ${PUBLIC}\n${PQ_SECRET}\n`;
+    expect(await parseAgeSecretKey(file)).toEqual({ publicKey: AGE_PQ_RECIPIENT });
   });
 
   it("returns null when the checksum is wrong", async () => {

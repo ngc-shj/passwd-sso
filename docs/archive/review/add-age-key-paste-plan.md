@@ -12,7 +12,7 @@ Branch: `feature/add-age-key-paste`
 
 ## Objective
 
-Let a user paste an age secret key into the personal SSH-key entry form: the classic X25519 form (`AGE-SECRET-KEY-1…`, `age-keygen -pq=false`) or the post-quantum form (`AGE-SECRET-KEY-PQ-1…`, the `age-keygen` default as of age v1.4.0). The form detects the format and stores the entry as an `SSH_KEY` entry with `keyType: "age"`. For a classic key it derives and stores the age public recipient (`age1…`); for a post-quantum key it derives no public key (decision recorded in Phase 3: the hybrid ML-KEM-768 + X25519 recipient is not derived; see D11); a recipient the user types for that key is stored. The entry can be saved and viewed. Nothing decrypts with it, and the CLI SSH agent never loads it.
+Let a user paste an age secret key into the personal SSH-key entry form: the classic X25519 form (`AGE-SECRET-KEY-1…`, `age-keygen -pq=false`) or the post-quantum form (`AGE-SECRET-KEY-PQ-1…`, the `age-keygen` default as of age v1.4.0). The form detects the format and stores the entry as an `SSH_KEY` entry with `keyType: "age"`. It derives and stores the age public recipient: `age1…` for a classic key, `age1pq1…` (the ML-KEM-768 + X25519 hybrid public key) for a post-quantum key (D19; Phase 3 first stored none, D11). The entry can be saved and viewed. Nothing decrypts with it, and the CLI SSH agent never loads it.
 
 Decision recorded (user, this review): the compatible JSON export no longer carries SSH key material. Its `privateKey` and `passphrase` are `null` (the passphrase is the same class of secret and sits on the same line). The `passwd-sso` profile carries both. The pre-existing `e.password` read is replaced: compatible writes `null`, `passwd-sso` writes `e.privateKey`. Because compatible output never carries the secret, no containment check is needed on the export side.
 
@@ -20,7 +20,7 @@ Decision recorded (user, this review): the compatible JSON export no longer carr
 
 Functional:
 
-- F1. Pasting an age secret key, alone or as the whole file `age-keygen` writes (D18), into the personal SSH-key form auto-detects it, shows the `AGE` key type and, for a classic key, the derived `age1…` public key, and enables save. A post-quantum key derives no public key.
+- F1. Pasting an age secret key, alone or as the whole file `age-keygen` writes (D18), into the personal SSH-key form auto-detects it, shows the `AGE` key type and the derived public key (`age1…` classic, `age1pq1…` post-quantum, D19), and enables save.
 - F2. Pasting an OpenSSH key behaves exactly as before.
 - F3. Any other pasted text (malformed age, a file with two keys, lowercase) shows a format warning and clears derived fields; saving is still allowed (same as OpenSSH today). The raw text is stored in `privateKey`. The CLI guard (C4) is the only place that inspects `privateKey` content.
 - F4. The entry detail view shows the key type and public key for age entries. The list view shows the key type only, as it does for OpenSSH entries today.
@@ -43,13 +43,13 @@ Non-functional:
 
 ## Contracts
 
-- **C1** `parseAgeSecretKey(text: string): Promise<{ publicKey: string | null } | null>` in `src/lib/crypto/age-key.ts`. `publicKey` is the `age1…` recipient for a classic key and `null` for a post-quantum key.
-  - Input bounds: trim outer whitespace only. Reject if the trimmed length is not exactly 74 characters for the classic form (`AGE-SECRET-KEY-` 15 + `1` separator + 52 data characters for 32 bytes + 6 checksum) or 77 for the post-quantum form (`AGE-SECRET-KEY-PQ-` 18 + 1 + 52 + 6), or if it contains any internal whitespace. Do not strip internal whitespace.
+- **C1** `parseAgeSecretKey(text: string): Promise<{ publicKey: string } | null>` in `src/lib/crypto/age-key.ts`. `publicKey` is the `age1…` recipient for a classic key and the `age1pq1…` recipient for a post-quantum key (`ml_kem768_x25519.keygen(seed)` from `@noble/post-quantum`, D19).
+  - Input bounds: skip blank and `#` lines and trim the one line left (D18). Reject if the trimmed length is not exactly 74 characters for the classic form (`AGE-SECRET-KEY-` 15 + `1` separator + 52 data characters for 32 bytes + 6 checksum) or 77 for the post-quantum form (`AGE-SECRET-KEY-PQ-` 18 + 1 + 52 + 6), or if it contains any internal whitespace. Do not strip internal whitespace.
   - Catch-all: every failure path returns `null`. The cause is never logged, never rethrown, and never included in a message.
   - Checks: uppercase prefix (`AGE-SECRET-KEY-1` or `AGE-SECRET-KEY-PQ-1`); bech32 checksum (`@scure/base`); decoded HRP equals the prefix's HRP; decoded payload exactly 32 bytes. Given the fixed length and prefix, the HRP and 32-byte checks are reachable only through checksum-valid crafted strings and largely back each other up; the tests name what each input actually exercises. The test pins that `@scure/base` rejects non-zero padding (strict `fromWords`); the test builds that input with `bech32.encode`.
   - Control class: input validator (fail-closed: `null` → warning, no derived fields stored).
   - Adjudication authority: the bech32 checksum from `@scure/base` for encoding; the 32-byte length check for the scalar.
-  - Invariant: output `publicKey` starts with `age1` for a classic key and is `null` for a post-quantum key; the secret never appears in the return value or any log.
+  - Invariant: output `publicKey` starts with `age1` for a classic key and `age1pq1` for a post-quantum key, and equals `age-keygen -y`; the secret never appears in the return value or any log.
   - Forbidden patterns, checked by `src/lib/crypto/age-key.guard.test.ts`. The scanner is a pure function `findForbiddenMatches(source: string, pattern: RegExp): string[]` defined in that test file. The real-file test enumerates `src/**/*.{ts,tsx}` and `cli/src/**/*.ts` (excluding `*.test.*`, and excluding the allowlisted files listed below) and asserts zero matches. The prove-red test feeds a planted line in memory and asserts a match.
     - pattern: `console\.` in `src/lib/crypto/age-key.ts` and `src/components/passwords/personal/personal-ssh-key-form.tsx` — reason: no logging on the age path
     - pattern: `(localStorage|sessionStorage|indexedDB)` in the same two files — reason: no secret persistence outside the encrypted blob
@@ -58,7 +58,7 @@ Non-functional:
     - every rule must select at least one file, and the `sshKey` block extractor throws when the block is missing, so no rule can pass by scanning nothing
   - Acceptance (one test each):
     - `age-keygen` fixture: `age-keygen -y` public key equals parser output
-    - post-quantum fixture (`age-keygen` default) → `{ publicKey: null }`
+    - post-quantum fixture (`age-keygen` default) → `{ publicKey: <age-keygen -y output> }`
     - wrong checksum (classic and post-quantum) → `null`
     - lowercase prefix → `null`
     - mixed case → `null`
@@ -73,7 +73,7 @@ Non-functional:
 - **C2** Format routing and state in `personal-ssh-key-form.tsx`.
   - `applyParsedPrivateKey` branches once: `isAgeSecretKeyText(pem)` → `parseAgeSecretKey`; otherwise the existing `parseSshPrivateKey` path. An `age-keygen` file is routed to the age path; its `# public key:` comment is not read (D18). Text with more than one non-comment line fails the predicate and shows the warning (F3). The change handler and the initial-load effect already call this function, so neither changes.
   - The key fields follow one rule, as on `main` (D16):
-    - A key that parses sets `keyType`, `keySize` and `fingerprint`, sets `publicKey` when it derives one (OpenSSH, classic age), and sets `comment` when it carries one. A key that derives no public key (post-quantum age) leaves the public key field as it is, so a recipient typed by hand or stored with the entry stays.
+    - A key that parses sets `keyType`, `keySize` and `fingerprint`, sets `publicKey` (every parsed key derives one: OpenSSH, classic and post-quantum age, D19), and sets `comment` when it carries one.
     - A failed parse (either path) shows the warning and changes no field; `privateKey` keeps the pasted text (F3).
     - Clearing the private key clears `publicKey`, `keyType`, `keySize` and `fingerprint`; the comment stays.
   - A public key field that contains private-key text (`containsAgeSecretKeyText` from the parser module, a `BEGIN … PRIVATE KEY` or `END … PRIVATE KEY` armor line in PEM, PGP or SSH2 style in either case, a PuTTY `PuTTY-User-Key-File-` header or `Private-Lines:` section, or the start of an unencrypted key body pasted without armor: OpenSSH, PKCS#1 RSA, SEC1 EC or PKCS#8; a best-effort mis-paste guard, so encrypted PKCS#8 bodies and other formats are not matched) shows a warning and disables save (the submit handler refuses too), since the public key lands in the overview blob and behind "copy public key", outside the reprompt that guards `privateKey` (D17).
@@ -89,15 +89,15 @@ Non-functional:
     - edit mode, stored private key that is only whitespace → not parsed, stored fields kept
     - edit mode, unparseable stored key with stored `publicKey`/`keyType`/`keySize`/`fingerprint`/`comment` → all kept and saved
     - an OpenSSH parse that settles after a later age paste → ignored
-    - post-quantum paste → `keyType` `"age"`, `publicKey` empty, no warning
-    - whole `age-keygen` file paste → parsed, `publicKey` derived, stored as pasted; a post-quantum file's `# public key:` comment is not used; two key lines → warning
+    - post-quantum paste → `keyType` `"age"`, `publicKey` the derived `age1pq1…` recipient, no warning
+    - whole `age-keygen` file paste → parsed, `publicKey` derived, stored as pasted; the `# public key:` comment is never used (the recipient comes from the key); two key lines → warning
     - leading whitespace and CRLF on a single line → accepted after trim
     - lowercase `age-secret-key-1` → not routed to the age path; warning shown
     - edit mode: `initialData.privateKey` with age text is re-parsed
     - `password-card.test.tsx` and `password-row.test.tsx`: age entry (fingerprint null) → no fingerprint copy action
 
 - **C3** `SSH_KEY` blob and overview shape for age entries, as the form serialises it today (`||` → `null`).
-  - Blob: `privateKey` = the text as pasted (D3); `publicKey` = `age1…` (classic) or, for post-quantum, the public key field as it stands (D16) or `null` when empty; `keyType` = `"age"`; `keySize` = `null`; `fingerprint` = `null`; `passphrase` = `null`; `comment` = entered value or `null`.
+  - Blob: `privateKey` = the text as pasted (D3); `publicKey` = `age1…` (classic) or `age1pq1…` (post-quantum, D19); `keyType` = `"age"`; `keySize` = `null`; `fingerprint` = `null`; `passphrase` = `null`; `comment` = entered value or `null`.
   - Overview blob: `keyType`, `fingerprint` = `null`, `publicKey`, `comment` (form lines ~225-231).
   - No schema or migration change (blob is encrypted JSON; `keyType` is a free string in `src/lib/validations/share.ts`).
   - Consumer-flow walkthrough:
@@ -185,7 +185,7 @@ Enforced by the same scanner in `age-key.guard.test.ts` (the real-file test), no
 - `cli/src/commands/agent.ts`, `cli/src/__tests__/unit/agent.test.ts`, `cli/src/__tests__/unit/ssh-key-agent.test.ts`
 - `messages/en/SshKeyForm.json`, `messages/ja/SshKeyForm.json`
 - `package.json`, `package-lock.json` (new exact-pinned deps; root `@noble/hashes` pinned exactly to keep one copy, D4)
-- `scripts/checks/crypto-auth-deps-manifest.json` (`@noble/curves` and `@scure/base` registered as security-owned packages; D6)
+- `scripts/checks/crypto-auth-deps-manifest.json` (`@noble/curves`, `@noble/post-quantum` and `@scure/base` registered as security-owned packages; D6, D19)
 
 ## Testing strategy
 
@@ -213,17 +213,17 @@ Enforced by the same scanner in `age-key.guard.test.ts` (the real-file test), no
   - SC8: non-SSH_KEY entries. Age text typed into a LOGIN `password` field or a secure note is not an SSH entry. It is not excluded from any export, as today. Out of scope; the user placed that text there deliberately.
   - SC9: "is this age?" is decided three ways. The form routes by `isAgeSecretKeyText`; the web export excludes by `keyType === "age"`; the CLI skips by `keyType` or content. Entries with age text but no `keyType` (team form, import, malformed pastes) are skipped by the CLI but included in compatible export, where their secret fields are `null` anyway (C6). The only effect is that the `exportAgeExcluded` count covers `keyType: "age"` entries only. Accepted.
   - SC11: the private-key-text check on the public key covers the personal form only. Import, the team form, REST API v1 and the CLI write `publicKey` unchecked, and entries saved earlier keep whatever their `publicKey` holds until edited; the server cannot inspect E2E-encrypted blobs, so it cannot find or clean them. Follow-up: share the check across those write paths.
-  - SC10: a post-quantum age entry without a typed recipient has no stored public key, so the entry's "copy public key" action reports an empty field (`copyEmpty` toast) instead of being hidden. Hiding it would need the overview `publicKey` plumbed into the list adapters. Accepted for this PR.
+  - SC10: resolved by D19. Every age entry saved from the form now has a public key; a post-quantum entry saved before D19 gets one when it is next edited and saved.
 - Accepted risk: the age secret lives in React state and the DOM input until save or unmount, and JS strings cannot be zeroed. Same as the existing OpenSSH path.
-- Dependencies: `@scure/base` and `@noble/curves`, exact versions. `@noble/curves` depends on `@noble/hashes`; the lock file must keep a single `@noble/hashes` copy (root pins exactly `2.4.0`).
+- Dependencies: `@scure/base`, `@noble/curves` and `@noble/post-quantum` (D19), exact versions. `@noble/curves` and `@noble/post-quantum` 0.7.1 depend on exactly `@noble/hashes` 2.4.0; the lock file must keep a single `@noble/hashes` copy (root pins exactly `2.4.0`).
 
 ## User operation scenarios
 
 1. Paste a single-line age key with a trailing newline and leading whitespace → trimmed, `age1…` shown.
-1a. Paste a post-quantum age key (`age-keygen` default) → accepted as `age`, no public key shown.
+1a. Paste a post-quantum age key (`age-keygen` default) → accepted as `age`, `age1pq1…` shown (same as `age-keygen -y`).
 2. Paste a single-line age key with a CRLF line ending → accepted.
 3. Paste a truncated age key → warning; save still allowed; the key fields stay as they were; not loaded by the CLI.
-4. Paste a full `age-keygen` output file → accepted as `age` (classic: `age1…` derived; post-quantum: no public key, the `# public key:` comment is not read); stored as pasted; not loaded by the CLI. A file with two keys → warning (D18).
+4. Paste a full `age-keygen` output file → accepted as `age` (the recipient is derived from the key; the `# public key:` comment is not read); stored as pasted; not loaded by the CLI. A file with two keys → warning (D18).
 5. Paste an OpenSSH key after an age key → OpenSSH path runs and replaces the key fields.
 6. Edit an existing age entry → form loads, `initialData.privateKey` re-parsed via the age path.
 7. Run the CLI agent with an age entry and an OpenSSH entry → only OpenSSH loaded; age entry skipped silently.

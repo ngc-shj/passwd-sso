@@ -9,8 +9,8 @@
  *   - submit emits SSH_KEY entry type with parsed metadata in the blob
  *   - §Sec-2: parse failure does NOT echo the user-entered private key
  *     into the rendered DOM
- *   - age keys: classic keys derive their recipient, post-quantum keys leave the
- *     public key field as it is; edit mode re-parses the stored key
+ *   - age keys: classic and post-quantum keys derive their recipient, also from a
+ *     whole age-keygen file; edit mode re-parses the stored key
  *   - key field rules: a failed parse changes nothing, a clear empties the key
  *     fields, a parse that settles after a newer paste or a clear is dropped
  *   - a public key field holding private-key text disables save and the submit
@@ -21,6 +21,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import type { SshKeyFields as RealSshKeyFields } from "@/components/entry-fields/ssh-key-fields";
+import { AGE_PQ_RECIPIENT } from "@/__tests__/fixtures/age-pq-recipient";
 
 type SshKeyFieldsProps = React.ComponentProps<typeof RealSshKeyFields>;
 
@@ -287,7 +288,7 @@ describe("SshKeyForm", () => {
     // Generated with: age-keygen -pq=false ; public key via: age-keygen -y <identity-file>
     const AGE_SECRET = "AGE-SECRET-KEY-1H2WWZVVYC944R7AZ4KPFM7578KJL4J7CHMFHWP6PQ9F3RY3XMNLQ9TPHYF";
     const AGE_PUBLIC = "age1nvmpye8eh393mae5ccfc4ks2yt0ghvress0sf9eg36h4g3urq57q8a6psq";
-    // Throwaway post-quantum identity: age-keygen (v1.4.0 default)
+    // Throwaway post-quantum identity: age-keygen (v1.4.0 default); recipient AGE_PQ_RECIPIENT
     const AGE_PQ_SECRET = "AGE-SECRET-KEY-PQ-1JPALGTKJXKNP0FWKYMAV4CVJLD9GWJYTNYKLJG6ZYWL6E6LWDXPSFARVWA";
     const OPENSSH_PEM = "-----BEGIN OPENSSH PRIVATE KEY-----\n...";
     const OPENSSH_PARSED = {
@@ -364,12 +365,12 @@ describe("SshKeyForm", () => {
       expect(fullBlob.privateKey).toBe(file);
     });
 
-    it("does not take a post-quantum key's public key from the file's comment", async () => {
+    it("derives a post-quantum recipient from the key, not from the file's comment", async () => {
       render(<SshKeyForm mode="create" variant="dialog" />);
       await paste(`# public key: ${AGE_PUBLIC}\n${AGE_PQ_SECRET}\n`);
 
-      await waitFor(() => expect(screen.getByTestId("key-type")).toHaveTextContent("age"));
-      expect(screen.getByTestId("public-key")).toBeEmptyDOMElement();
+      await waitFor(() => expect(screen.getByTestId("public-key")).toHaveTextContent(AGE_PQ_RECIPIENT));
+      expect(screen.getByTestId("public-key")).not.toHaveTextContent(AGE_PUBLIC);
       expect(screen.queryByTestId("warning")).toBeNull();
     });
 
@@ -382,18 +383,18 @@ describe("SshKeyForm", () => {
       expect(screen.getByTestId("public-key")).toBeEmptyDOMElement();
     });
 
-    it("stores a post-quantum age key as keyType age with no public key", async () => {
+    it("stores a post-quantum age key with the recipient it derives", async () => {
       mockSubmitEntry.mockResolvedValue(undefined);
       render(<SshKeyForm mode="create" variant="dialog" />);
       await paste(AGE_PQ_SECRET);
 
-      await waitFor(() => expect(screen.getByTestId("key-type")).toHaveTextContent("age"));
-      expect(screen.getByTestId("public-key")).toBeEmptyDOMElement();
+      await waitFor(() => expect(screen.getByTestId("public-key")).toHaveTextContent(AGE_PQ_RECIPIENT));
+      expect(screen.getByTestId("key-type")).toHaveTextContent(/^age$/);
       expect(screen.queryByTestId("warning")).toBeNull();
       expect(mockParseSshPrivateKey).not.toHaveBeenCalled();
       const { fullBlob, overviewBlob } = await submit();
-      expect(fullBlob).toMatchObject({ privateKey: AGE_PQ_SECRET, keyType: "age", publicKey: null });
-      expect(overviewBlob).toMatchObject({ keyType: "age", publicKey: null });
+      expect(fullBlob).toMatchObject({ privateKey: AGE_PQ_SECRET, keyType: "age", publicKey: AGE_PQ_RECIPIENT });
+      expect(overviewBlob).toMatchObject({ keyType: "age", publicKey: AGE_PQ_RECIPIENT });
     });
 
     it("ignores an OpenSSH parse that settles after a later age paste", async () => {
@@ -496,7 +497,7 @@ describe("SshKeyForm", () => {
       expect(screen.getByTestId("key-type")).toHaveTextContent(/^age$/);
     });
 
-    it("leaves the public key field as it is when a post-quantum age key follows", async () => {
+    it("replaces the OpenSSH fields when a post-quantum age key follows", async () => {
       mockParseSshPrivateKey.mockResolvedValue(OPENSSH_PARSED);
       render(<SshKeyForm mode="create" variant="dialog" />);
       await paste(OPENSSH_PEM);
@@ -504,8 +505,8 @@ describe("SshKeyForm", () => {
 
       await paste(AGE_PQ_SECRET);
 
-      await waitFor(() => expect(screen.getByTestId("key-type")).toHaveTextContent(/^age$/));
-      expect(screen.getByTestId("public-key")).toHaveTextContent("ssh-ed25519 PUB");
+      await waitFor(() => expect(screen.getByTestId("public-key")).toHaveTextContent(AGE_PQ_RECIPIENT));
+      expect(screen.getByTestId("key-type")).toHaveTextContent(/^age$/);
       expect(screen.getByTestId("fingerprint")).toBeEmptyDOMElement();
     });
 
@@ -585,19 +586,7 @@ describe("SshKeyForm", () => {
       expect(screen.getByTestId("public-key")).toHaveTextContent("ssh-ed25519 STORED");
     });
 
-    it("keeps a hand-typed recipient when a post-quantum age key is pasted", async () => {
-      mockSubmitEntry.mockResolvedValue(undefined);
-      render(<SshKeyForm mode="create" variant="dialog" />);
-      fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value: "age1pq1typed" } });
-
-      await paste(AGE_PQ_SECRET);
-      await waitFor(() => expect(screen.getByTestId("key-type")).toHaveTextContent(/^age$/));
-
-      const { fullBlob } = await submit();
-      expect(fullBlob).toMatchObject({ keyType: "age", publicKey: "age1pq1typed" });
-    });
-
-    it("keeps the stored recipient of a post-quantum age entry through edit and save", async () => {
+    it("fills in the recipient of a post-quantum age entry saved without one", async () => {
       mockSubmitEntry.mockResolvedValue(undefined);
       render(
         <SshKeyForm
@@ -607,9 +596,9 @@ describe("SshKeyForm", () => {
             id: "e4",
             title: "pq age key",
             privateKey: AGE_PQ_SECRET,
-            publicKey: "age1pq1storedrecipient",
-            // null, so the key-type wait below proves the mount-time parse ran
-            keyType: null,
+            // saved before post-quantum recipients were derived
+            publicKey: null,
+            keyType: "age",
             keySize: null,
             fingerprint: null,
             passphrase: null,
@@ -619,13 +608,12 @@ describe("SshKeyForm", () => {
           }}
         />,
       );
-      await waitFor(() => expect(screen.getByTestId("key-type")).toHaveTextContent(/^age$/));
-      expect(screen.getByTestId("public-key")).toHaveTextContent("age1pq1storedrecipient");
+      await waitFor(() => expect(screen.getByTestId("public-key")).toHaveTextContent(AGE_PQ_RECIPIENT));
 
       const { fullBlob } = await submit();
       expect(fullBlob).toMatchObject({
         privateKey: AGE_PQ_SECRET,
-        publicKey: "age1pq1storedrecipient",
+        publicKey: AGE_PQ_RECIPIENT,
         keyType: "age",
       });
     });
@@ -768,6 +756,7 @@ describe("SshKeyForm", () => {
 
       it.each([
         ["an age recipient", AGE_PUBLIC],
+        ["a post-quantum age recipient", AGE_PQ_RECIPIENT],
         ["an SPKI public key in PEM", "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxyz\n-----END PUBLIC KEY-----"],
         ["an Ed25519 SPKI body", "MCowBQYDK2VwAyEAxyz"],
         ["an EC (P-256) SPKI body", "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE"],

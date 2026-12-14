@@ -69,7 +69,7 @@ Deviations of the implementation from the finalized plan (`add-age-key-paste-pla
 - Phase 2 claimed the CSV case was asserted at component level, but no test exported CSV.
 - Phase 3 added compatible-CSV runs to `password-export.test.tsx` and `team-export.test.tsx`.
 
-## D11. Post-quantum age keys accepted without a public key (user decision, Phase 3)
+## D11. Post-quantum age keys accepted without a public key (user decision, Phase 3; public key superseded by D19)
 
 - Plan (Phase 1): only the classic `AGE-SECRET-KEY-1…` form; the post-quantum form was rejected.
 - Found in Phase 3: `age-keygen` v1.4.0 generates `AGE-SECRET-KEY-PQ-1…` (77 characters) by default, so its default output triggered the format warning.
@@ -112,7 +112,7 @@ Deviations of the implementation from the finalized plan (`add-age-key-paste-pla
 
 - `profileCompatibleDesc` (en/ja) now names SSH private keys, their passphrases and age key entries among the omitted fields, so the D7 change is visible before export.
 
-## D16. The key fields follow main's rule; a post-quantum key leaves the public key alone
+## D16. The key fields follow main's rule (the post-quantum exception is superseded by D19)
 
 - Rounds 2 to 6 of the code review tracked which key each public key, metadata value and comment belonged to (a "derived" flag, then fields recomputed from the key in the field, with typed public keys kept per private key). Every round found another action sequence the tracking got wrong, and the tracking itself kept pasted private-key texts in memory as map keys. In round 6 the user chose a simple rule instead: this feature stores and shows age keys; it does not need to model key ownership.
 - Actual (supersedes D12): the rule of `main`. A key that parses sets the fields it determines (`publicKey` only when it derives one, `comment` only when it carries one); a failed parse changes no field; a clear empties `publicKey`, `keyType`, `keySize` and `fingerprint`. A sequence counter still drops parses that settle after a newer paste or a clear.
@@ -122,10 +122,18 @@ Deviations of the implementation from the finalized plan (`add-age-key-paste-pla
 
 - Plan: no check on the public key field.
 - Actual: the personal form shows `publicKeyHoldsSecretWarning` under the public key and disables save (`submitDisabled`, with the submit handler refusing too) when the field contains an age identity (`containsAgeSecretKeyText` in `src/lib/crypto/age-key.ts`, same marker as the CLI guard), a `BEGIN … PRIVATE KEY` or `END … PRIVATE KEY` armor line after its dashes, in either case (PEM, PGP `PRIVATE KEY BLOCK`, SSH2 `---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----`, or a paste that lost its BEGIN line), a PuTTY `PuTTY-User-Key-File-` header or `Private-Lines:` section, or the start of a key body pasted without armor: `b3BlbnNzaC1rZXktdjE` (OpenSSH's `openssh-key-v1` magic), and a DER SEQUENCE opening with a version INTEGER with any length encoding (`MII…IBA`, `MI[GH]…AgE`, `M[A-H]…CAQ`: PKCS#1 RSA, SEC1 EC and PKCS#8 including Ed25519; SPKI public keys open with a nested SEQUENCE and do not match). Checked against 216 generated private keys (RSA 1024–4096, P-256/384/521, secp256k1, Ed25519, DSA; every body caught) and their public keys plus 20,000 random base64 bodies (none refused). It is a best-effort guard against a mis-paste: encrypted PKCS#8 bodies and other formats are not matched. Armor must follow its dashes, so an `ssh-*` line whose comment mentions a private key ("send my private key") is not refused. `SshKeyFields` gained an optional `publicKeyWarning` prop. The team form and other write paths are unchanged (SC1, SC11).
-- Why: a post-quantum recipient can only be recorded by typing it, and `age-keygen` prints it next to the secret line, so a mis-paste would put the secret into the overview blob and behind "copy public key", outside `requireReprompt`.
+- Why: the public key field is typed or pasted by hand (for a post-quantum key it was the only way to record a recipient until D19), and `age-keygen` prints the recipient next to the secret line, so a mis-paste would put the secret into the overview blob and behind "copy public key", outside `requireReprompt`.
 
 ## D18. A whole `age-keygen` file is accepted (manual test)
 
 - Plan: only a single-line age secret key was routed to the age parser; the file `age-keygen -o` writes (`# created:` and `# public key:` comments, then the key) showed the format warning.
-- Actual: the age path drops blank lines and lines starting with `#` (after trimming each line, so it is a little more lenient than age, which rejects spaces or a BOM before `#`), and parses the one line left. Text with more than one remaining line, including a file with two keys that age itself would accept, still shows the warning. `privateKey` stores the text as pasted, so the file age-keygen wrote stays usable as an identity file. The `# public key:` comment is never read: a classic key's public key is derived, and a post-quantum key's is typed, as before.
+- Actual: the age path drops blank lines and lines starting with `#` (after trimming each line, so it is a little more lenient than age, which rejects spaces or a BOM before `#`), and parses the one line left. Text with more than one remaining line, including a file with two keys that age itself would accept, still shows the warning. `privateKey` stores the text as pasted, so the file age-keygen wrote stays usable as an identity file. The `# public key:` comment is never read: a classic key's public key is derived, and a post-quantum key's is derived too (D19).
 - Why: found in manual testing on gx10. Pasting the whole file is the natural action, and the warning there was unhelpful.
+
+## D19. The post-quantum recipient is derived (manual test, user decision)
+
+- Plan and D11: a post-quantum key stores no public key; the user types the `age1pq1…` recipient. D16 made the public key field keep its value for such a key.
+- Actual: `parseAgeSecretKey` derives the post-quantum recipient as `ml_kem768_x25519.keygen(seed).publicKey` from `@noble/post-quantum`, bech32-encoded with HRP `age1pq` (a 1216-byte key, so the encoder's length limit is raised). It matched `age-keygen -y` on 20 of 20 generated keys, and a fixture from `age-keygen -y` pins it in the tests. Every parsed key now derives a public key, so the form sets the field unconditionally, as on `main`, and the D16 post-quantum exception is gone.
+- Dependency: `@noble/post-quantum` 0.7.1, pinned exactly. 0.8.0 needs `@noble/curves` and `@noble/hashes` 2.5.0, and otpauth pins `@noble/hashes` 2.4.0, so 0.8.0 would put a second `@noble/hashes` copy in the lock (D4). 0.7.1 depends on exactly 2.4.0 and adds only `@noble/ciphers` 2.4.0. It is registered in the crypto dependency manifest (category `key-agreement`, it receives the raw seed).
+- Why: age-keygen v1.4.0 makes post-quantum keys by default, so in manual testing on gx10 the public key was empty for the usual key. The user chose to derive it rather than read the file's `# public key:` comment, which is unverified.
+- Consequence: a post-quantum entry saved earlier keeps whatever public key it has (empty or typed) until it is edited, when the re-parse replaces it with the derived recipient.

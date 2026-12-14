@@ -30,7 +30,7 @@ import { parseSshPrivateKey } from "@/lib/format/ssh-key";
 import { containsAgeSecretKeyText, isAgeSecretKeyText, parseAgeSecretKey } from "@/lib/crypto/age-key";
 
 interface ParsedKeyFields {
-  publicKey: string | null;
+  publicKey: string;
   keyType: string;
   keySize: number;
   fingerprint: string;
@@ -108,14 +108,12 @@ export function SshKeyForm({
   // only the latest one may write state.
   const parseSeqRef = useRef(0);
 
-  // A parsed key fills in what it determines and leaves the rest to the user: a key
-  // that derives no public key (post-quantum age) keeps the public key field as is.
   const applyParsedPrivateKey = useCallback((pem: string) => {
     const seq = ++parseSeqRef.current;
     const settle = (parsed: ParsedKeyFields | null) => {
       if (seq !== parseSeqRef.current) return;
       if (parsed) {
-        if (parsed.publicKey !== null) setPublicKey(parsed.publicKey);
+        setPublicKey(parsed.publicKey);
         setKeyType(parsed.keyType);
         setKeySize(parsed.keySize);
         setFingerprint(parsed.fingerprint);
