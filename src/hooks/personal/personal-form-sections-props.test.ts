@@ -3,6 +3,36 @@ import { buildPersonalFormSectionsProps } from "@/hooks/personal/personal-form-s
 import type { PersonalLoginFormState } from "@/hooks/personal/use-personal-login-form-state";
 
 describe("buildPersonalFormSectionsProps", () => {
+  it("passes submitDisabled through to the action bar", () => {
+    const state = createState();
+    const build = (submitDisabled?: boolean) =>
+      buildPersonalFormSectionsProps({
+        tagsTitle: "tags",
+        tagsHint: "hint",
+        folders: [],
+        sectionCardClass: "flat",
+        repromptTitle: "reprompt",
+        repromptDescription: "desc",
+        travelSafeTitle: "travelSafe",
+        travelSafeDescription: "travelDesc",
+        expirationTitle: "expiration",
+        expirationDescription: "expDesc",
+        hasChanges: true,
+        submitting: false,
+        submitDisabled,
+        saveLabel: "save",
+        cancelLabel: "cancel",
+        statusUnsavedLabel: "unsaved",
+        statusSavedLabel: "saved",
+        onCancel: vi.fn(),
+        values: state.values,
+        setters: state.setters,
+      });
+
+    expect(build(true).actionBarProps.submitDisabled).toBe(true);
+    expect(build(false).actionBarProps.submitDisabled).toBe(false);
+  });
+
   it("maps personal section props from state and copy", () => {
     const state = createState();
     const result = buildPersonalFormSectionsProps({

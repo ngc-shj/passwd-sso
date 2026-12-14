@@ -29,6 +29,14 @@ import { useEntryHasChanges } from "@/hooks/form/use-entry-has-changes";
 import { parseSshPrivateKey } from "@/lib/format/ssh-key";
 import { containsAgeSecretKeyText, isAgeSecretKeyText, parseAgeSecretKey } from "@/lib/crypto/age-key";
 
+interface ParsedKeyFields {
+  publicKey: string | null;
+  keyType: string;
+  keySize: number;
+  fingerprint: string;
+  comment: string;
+}
+
 interface SshKeyFormProps {
   mode: "create" | "edit";
   initialData?: {
@@ -99,105 +107,70 @@ export function SshKeyForm({
   // Parses settle out of order (OpenSSH waits on crypto.subtle, age does not);
   // only the latest one may write state.
   const parseSeqRef = useRef(0);
-  // True while keyType/keySize/fingerprint hold values this form derived from a parse.
-  // A failed parse clears only those: fields loaded from the stored entry (e.g. an
-  // imported RSA PEM's metadata) survive, as they did before age support.
-  const derivedFieldsRef = useRef(false);
-  // The same for the public key, tracked apart because it is also typed by hand and
-  // a post-quantum age key derives none.
-  const derivedPublicKeyRef = useRef(false);
-  // The latest public key not derived by a parse (stored or typed by hand) and the
-  // private key it belongs to. Whenever the field holds that key again, the public key
-  // comes back; a key that derives none (post-quantum age) never keeps another key's.
-  // owner "" = typed before any key, so the first key pasted adopts it; null = stored
-  // without a private key, so no key adopts it.
-  const manualPublicKeyRef = useRef<{ value: string; owner: string | null } | null>(
-    initialData?.publicKey
-      ? { value: initialData.publicKey, owner: initialData.privateKey?.trim() || null }
-      : null,
-  );
-  // The comment a parse filled in, so a later key without one can take it back.
-  const autoCommentRef = useRef<string | null>(null);
+  // The key fields are a function of the private key now in the field, so a key never
+  // carries another key's public key and the stored key always brings its fields back:
+  //   publicKey: typed for this key > derived from it > stored with it > (failed parse
+  //     only) typed before any key > ""
+  //   keyType/keySize/fingerprint: derived from this key > stored with it > ""
+  // A failed parse that is not the stored key therefore shows no key metadata.
+  const storedKey = (initialData?.privateKey ?? "").trim();
+  // Public keys typed by hand, by the private key in the field when typed ("" = none
+  // yet). The first key that parses adopts one typed before any key.
+  const typedPublicKeysRef = useRef(new Map<string, string>());
+  // The comment the form itself last wrote; null while the user owns the field (the
+  // stored comment, or one typed by hand), which only a key's own comment replaces.
+  const formCommentRef = useRef<string | null>(null);
 
-  const releaseAutoComment = useCallback((fallback = "") => {
-    const auto = autoCommentRef.current;
-    autoCommentRef.current = null;
-    if (auto !== null) setComment((current) => (current === auto ? fallback : current));
+  const writeFormComment = useCallback((value: string, fromKey: boolean) => {
+    if (!fromKey && formCommentRef.current === null) return;
+    formCommentRef.current = value;
+    setComment(value);
   }, []);
 
   const applyParsedPrivateKey = useCallback((pem: string) => {
     const seq = ++parseSeqRef.current;
-    const isStale = () => seq !== parseSeqRef.current;
     const key = pem.trim();
-    // Pasting the stored key back after an interim parse restores what was stored.
-    const stored = initialData?.privateKey?.trim() === key ? initialData : undefined;
-    const manualFor = (adopt: boolean) => {
-      const manual = manualPublicKeyRef.current;
-      if (!manual || !(manual.owner === key || (adopt && manual.owner === ""))) return null;
-      manual.owner = key;
-      return manual.value;
-    };
-    const handleFailure = () => {
-      if (isStale()) return;
-      const manual = manualFor(false);
-      if (manual !== null) setPublicKey(manual);
-      else if (derivedPublicKeyRef.current) setPublicKey("");
-      derivedPublicKeyRef.current = false;
-      if (derivedFieldsRef.current) {
-        setKeyType(stored?.keyType ?? "");
-        setKeySize(stored?.keySize ?? 0);
-        setFingerprint(stored?.fingerprint ?? "");
-        derivedFieldsRef.current = false;
-        releaseAutoComment(stored?.comment ?? "");
+    const stored = key === storedKey ? initialData : undefined;
+    const settle = (parsed: ParsedKeyFields | null) => {
+      if (seq !== parseSeqRef.current) return;
+      const typed = typedPublicKeysRef.current;
+      const typedBeforeKey = typed.get("");
+      if (parsed && typedBeforeKey !== undefined) {
+        if (!typed.has(key)) typed.set(key, typedBeforeKey);
+        typed.delete("");
       }
-      setPrivateKeyWarning(t("privateKeyFormatWarningWithAge"));
+      setPublicKey(
+        typed.get(key) ??
+          parsed?.publicKey ??
+          stored?.publicKey ??
+          (parsed ? undefined : typedBeforeKey) ??
+          "",
+      );
+      setKeyType(parsed ? parsed.keyType : (stored?.keyType ?? ""));
+      setKeySize(parsed ? parsed.keySize : (stored?.keySize ?? 0));
+      setFingerprint(parsed ? parsed.fingerprint : (stored?.fingerprint ?? ""));
+      if (parsed?.comment) writeFormComment(parsed.comment, true);
+      else writeFormComment(stored?.comment ?? "", false);
+      setPrivateKeyWarning(parsed ? "" : t("privateKeyFormatWarningWithAge"));
     };
-    const parse = isAgeSecretKeyText(pem)
+    const parse: Promise<ParsedKeyFields | null> = isAgeSecretKeyText(pem)
       ? parseAgeSecretKey(pem).then((parsed) =>
           parsed
             ? { publicKey: parsed.publicKey, keyType: "age", keySize: 0, fingerprint: "", comment: "" }
             : null,
         )
       : parseSshPrivateKey(pem);
-    return parse
-      .then((parsed) => {
-        if (!parsed) {
-          handleFailure();
-          return;
-        }
-        if (isStale()) return;
-        if (parsed.publicKey !== null) {
-          setPublicKey(parsed.publicKey);
-          derivedPublicKeyRef.current = true;
-        } else {
-          setPublicKey(manualFor(true) ?? "");
-          derivedPublicKeyRef.current = false;
-        }
-        setKeyType(parsed.keyType);
-        setKeySize(parsed.keySize);
-        setFingerprint(parsed.fingerprint);
-        derivedFieldsRef.current = true;
-        if (parsed.comment) {
-          setComment(parsed.comment);
-          autoCommentRef.current = parsed.comment;
-        } else {
-          releaseAutoComment(stored?.comment ?? "");
-        }
-        setPrivateKeyWarning("");
-      })
-      .catch(handleFailure);
-  }, [t, releaseAutoComment, initialData]);
+    return parse.then(settle, () => settle(null));
+  }, [t, writeFormComment, initialData, storedKey]);
 
   // Auto-parse SSH key and show warning on failure
   const handlePrivateKeyChange = useCallback(async (pem: string) => {
     setPrivateKey(pem);
     if (!pem.trim()) {
       parseSeqRef.current++;
-      derivedFieldsRef.current = false;
-      derivedPublicKeyRef.current = false;
-      // A recipient typed before any key was cleared with the field; do not revive it.
-      if (manualPublicKeyRef.current?.owner === "") manualPublicKeyRef.current = null;
-      releaseAutoComment();
+      // A public key typed before any key goes with the field it was typed beside.
+      typedPublicKeysRef.current.delete("");
+      writeFormComment("", false);
       setPublicKey("");
       setKeyType("");
       setKeySize(0);
@@ -206,20 +179,25 @@ export function SshKeyForm({
       return;
     }
     await applyParsedPrivateKey(pem);
-  }, [applyParsedPrivateKey, releaseAutoComment]);
+  }, [applyParsedPrivateKey, writeFormComment]);
 
   const handlePublicKeyChange = useCallback((value: string) => {
-    derivedPublicKeyRef.current = false;
-    manualPublicKeyRef.current = value ? { value, owner: privateKey.trim() } : null;
+    typedPublicKeysRef.current.set(privateKey.trim(), value);
     setPublicKey(value);
   }, [privateKey]);
 
+  const handleCommentChange = useCallback((value: string) => {
+    formCommentRef.current = null;
+    setComment(value);
+  }, []);
+
   // A public key field holding private-key text would put the secret in the overview
   // blob and behind "copy public key", outside the reprompt that guards privateKey.
-  // Armor and file headers only: a comment on an ssh-* line may say "private key".
+  // Armor and file headers only (upper case, BEGIN or END line): a comment on an ssh-*
+  // line may say "private key".
   const publicKeyHoldsSecret =
     containsAgeSecretKeyText(publicKey) ||
-    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|PuTTY-User-Key-File-/.test(publicKey);
+    /(?:BEGIN|END) [A-Z0-9 ]*PRIVATE KEY|PuTTY-User-Key-File-/.test(publicKey);
 
   // Parse on initial load
   useEffect(() => {
@@ -363,7 +341,7 @@ export function SshKeyForm({
           showPassphrase={showPassphrase}
           onTogglePassphrase={() => setShowPassphrase(!showPassphrase)}
           comment={comment}
-          onCommentChange={setComment}
+          onCommentChange={handleCommentChange}
           commentPlaceholder={t("commentPlaceholder")}
           notesLabel={t("notes")}
           notes={notes}

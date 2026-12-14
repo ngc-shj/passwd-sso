@@ -1,7 +1,7 @@
 # Code Review: add-age-key-paste
 
 Date: 2026-12-14
-Review rounds: 5 (full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 5 are recorded at the end.
+Review rounds: 6 (full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 6 are recorded at the end.
 
 ## Changes from Previous Round
 
@@ -411,3 +411,51 @@ Three Opus experts reviewed the Round 3 fixes (commit 6b2eec703).
 | W2 | stored-key match without `trim()` | red |
 | W3 | restore overwrites a hand-edited public key | red (2) |
 | W4 | restore overwrites a hand-edited comment | red |
+
+## Round 5
+
+Three Opus experts reviewed the Round 4 fixes (commit d156207c6).
+
+### Findings
+
+- **F-R5-1 Major**: a public key typed before any key was not taken by an OpenSSH or classic age key, and resurfaced on a later post-quantum key. The sequence was: type K's public key, paste K, replace it with PQ1. PQ1 was then saved with K's public key.
+- **F-R5-2 Major**: pasting an unparseable stored key back after a clear, or after a failed parse, restored its public key but not its key type, size, fingerprint or comment.
+- **F-R5-3 Minor**: plan C2 and D16 over-claimed the restore.
+- **S10 Minor**: the Round 4 regex no longer refused a paste that kept only the END armor line.
+- **S11 Minor**: the Round 4 regex no longer refused a PGP `PRIVATE KEY BLOCK` or an SSH2 `---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----`.
+- **QA5-1 to QA5-5**: mutants of the flag-based code survived:
+  - a different key taking the stored comment;
+  - the derived-flag resets;
+  - a clear forgetting the stored public key;
+  - the hand-edit `trim()`.
+- **QA5-6 Minor**: the lowercase comment fixture could not tell the armor regex from a phrase regex.
+- **QA5-7 Minor**: the `submitDisabled` passthrough in `buildPersonalFormSectionsProps` was untested; the form test mocks both the helper and the action bar.
+
+### R42 escalation and resolution
+
+The class "a key shows another key's public key or metadata, or the stored key does not bring its fields back" had now grown in Rounds 2, 3, 4 and 5. Each round's flag added cases that the next round broke. Per Step 3-8 that class needs a mutation-verified guard, not another patch.
+
+- **Redesign (D16)**: the fields are now computed from the key in the field on every settled parse or clear. Typed public keys are kept per private key. The comment has a single form-owned or user-owned marker. `derivedFieldsRef`, `derivedPublicKeyRef`, `manualPublicKeyRef` and `autoCommentRef` are gone, so QA5-2 to QA5-4 have no code left to apply to.
+- **Guard**: "key field invariants over every short action sequence" in `personal-ssh-key-form.test.tsx`.
+  - Inputs: three mounts (create, stored unparseable RSA, stored post-quantum key) × every sequence of three actions out of nine. The actions are pasting OpenSSH, classic age, PQ1, PQ2, a broken key or the RSA key; clearing; typing a public key; typing a comment. That is 2187 sequences, about 20 s.
+  - Per key, it asserts that the public key is one allowed for that key: empty, derived, typed beside it, stored with it, or typed before any key while it fails to parse. With nothing typed, the public key must be exactly the key's own.
+  - Key type and fingerprint must be the key's own.
+  - The comment must match an ownership model.
+  - Mutation-verified: it goes red when each earlier bug is re-injected:
+    - G1: a post-quantum key wipes the stored public key (Round 2);
+    - G2: a post-quantum key keeps the current public key (Round 3);
+    - G3: a derived key does not take a value typed before any key (Round 5);
+    - G4: no stored metadata on a failed parse (Round 5);
+    - G5: stored comment lost; G6: auto-filled comment carried over; G7: user comment overwritten;
+    - G9: typed values not kept per key;
+    - QA5-1: a different key takes the stored comment.
+  - Two mutations need sequences longer than three actions or a slow parse: G8 (a clear keeps a value typed before any key) and G10 (no stale-parse guard). Example tests kill both.
+  - It runs in the regular `npx vitest run`, so CI and the pre-PR `Test` step both run it.
+- F-R5-3: plan C2 and D16 rewritten to the new rules. One behaviour change is recorded: a failed parse of a key other than the stored key shows no public key or metadata. The values come back with their own key.
+- S10 / S11: the check now matches `(?:BEGIN|END) [A-Z0-9 ]*PRIVATE KEY` (case-sensitive) or `PuTTY-User-Key-File-`. New cases cover an END-only paste, a PGP block and SSH2; mutations S10 (BEGIN only) and S11 (the Round 4 regex) go red.
+- QA5-5: example test with a key pasted with surrounding whitespace.
+- QA5-6: an upper-case comment case was added; the phrase-regex mutation X8 goes red.
+- QA5-7: a passthrough test in `personal-form-sections-props.test.ts`; deleting the passthrough goes red.
+- Two Round 4 example tests pinned the old "keep a non-derived public key across a failed parse of another key" behaviour. They were rewritten to the new rule: an edited public key comes back with its own key, and a stored key shows its stored public key rather than one typed beside an interim key.
+
+R42 class `key-field pairing/restore`: member-set expanded 4× (Rounds 2–5). Closed by the mutation-verified invariant test in `src/components/passwords/personal/personal-ssh-key-form.test.tsx`. It was red-proven by G1–G7, G9 and QA5-1, and it runs in the root vitest suite (CI and the pre-PR `Test` step).
