@@ -76,7 +76,7 @@ vi.mock("@/components/share/share-dialog", () => ({
 vi.mock("../shared/copy-button", () => ({
   CopyButton: ({ ariaLabel, getValue }: { ariaLabel?: string; getValue: () => Promise<string> }) => {
     if (ariaLabel) captured.copyGetters.set(ariaLabel, getValue);
-    return <button type="button" data-testid="copy">copy</button>;
+    return <button type="button" aria-label={ariaLabel} data-testid="copy">copy</button>;
   },
 }));
 
@@ -479,7 +479,7 @@ describe("PasswordCard", () => {
       "personal %s: %s copies the decrypted %s",
       async (entryType, menuItem, field, value) => {
         serveEntry({ title: "X", tags: [], [field]: value });
-        renderCard({ entry: { ...baseEntry, entryType } });
+        renderCard({ entry: { ...baseEntry, entryType, fingerprint: "SHA256:abc" } });
 
         await chooseMenuItem(menuItem);
 
@@ -491,7 +491,7 @@ describe("PasswordCard", () => {
       "team %s: %s copies %s from the injected getDetail",
       async (entryType, menuItem, field, value) => {
         const getDetail = vi.fn().mockResolvedValue({ [field]: value } as unknown as InlineDetailData);
-        renderCard({ entry: { ...baseEntry, entryType }, getDetail });
+        renderCard({ entry: { ...baseEntry, entryType, fingerprint: "SHA256:abc" }, getDetail });
 
         await chooseMenuItem(menuItem);
 
@@ -499,6 +499,23 @@ describe("PasswordCard", () => {
         expect(mockFetchApi).not.toHaveBeenCalled();
       },
     );
+
+    it("hides the fingerprint copy action for an SSH entry without a fingerprint", async () => {
+      renderCard({ entry: { ...baseEntry, entryType: ENTRY_TYPE.SSH_KEY, keyType: "age", fingerprint: null } });
+      // Checked before the menu opens: an open menu hides the rest of the page from role queries.
+      expect(screen.queryByRole("button", { name: "copyFingerprint" })).toBeNull();
+
+      await user.click(screen.getByRole("button", { name: "moreActions" }));
+
+      expect(screen.getByRole("menuitem", { name: "copyPublicKey" })).toBeInTheDocument();
+      expect(screen.queryByRole("menuitem", { name: "copyFingerprint" })).toBeNull();
+    });
+
+    it("shows the fingerprint quick-copy button for an SSH entry with a fingerprint", () => {
+      renderCard({ entry: { ...baseEntry, entryType: ENTRY_TYPE.SSH_KEY, keyType: "ed25519", fingerprint: "SHA256:abc" } });
+
+      expect(screen.getByRole("button", { name: "copyFingerprint" })).toBeInTheDocument();
+    });
 
     it("reports an empty field instead of wiping the clipboard", async () => {
       const getDetail = vi.fn().mockResolvedValue({} as InlineDetailData);

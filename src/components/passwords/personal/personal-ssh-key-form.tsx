@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,6 +27,7 @@ import { usePersonalBaseFormModel } from "@/hooks/personal/use-personal-base-for
 import { useBeforeUnloadGuard } from "@/hooks/form/use-before-unload-guard";
 import { useEntryHasChanges } from "@/hooks/form/use-entry-has-changes";
 import { parseSshPrivateKey } from "@/lib/format/ssh-key";
+import { isAgeSecretKeyText, parseAgeSecretKey } from "@/lib/crypto/age-key";
 
 interface SshKeyFormProps {
   mode: "create" | "edit";
@@ -95,28 +96,88 @@ export function SshKeyForm({
   const [travelSafe, setTravelSafe] = useState(initialData?.travelSafe ?? true);
   const [privateKeyWarning, setPrivateKeyWarning] = useState("");
 
-  const applyParsedPrivateKey = useCallback((pem: string) =>
-    parseSshPrivateKey(pem)
+  // Parses settle out of order (OpenSSH waits on crypto.subtle, age does not);
+  // only the latest one may write state.
+  const parseSeqRef = useRef(0);
+  // True while keyType/keySize/fingerprint hold values this form derived from a parse.
+  // A failed parse clears only those: fields loaded from the stored entry (e.g. an
+  // imported RSA PEM's metadata) survive, as they did before age support.
+  const derivedFieldsRef = useRef(false);
+  // The same for the public key, tracked apart because it is also typed by hand and
+  // a post-quantum age key derives none: a stored or typed age1pq1… recipient must
+  // survive the parse, while one derived from the previous key must not.
+  const derivedPublicKeyRef = useRef(false);
+  // The comment a parse filled in, so a later key without one can take it back.
+  const autoCommentRef = useRef<string | null>(null);
+
+  const releaseAutoComment = useCallback(() => {
+    const auto = autoCommentRef.current;
+    autoCommentRef.current = null;
+    if (auto !== null) setComment((current) => (current === auto ? "" : current));
+  }, []);
+
+  const applyParsedPrivateKey = useCallback((pem: string) => {
+    const seq = ++parseSeqRef.current;
+    const isStale = () => seq !== parseSeqRef.current;
+    const handleFailure = () => {
+      if (isStale()) return;
+      if (derivedPublicKeyRef.current) {
+        setPublicKey("");
+        derivedPublicKeyRef.current = false;
+      }
+      if (derivedFieldsRef.current) {
+        setKeyType("");
+        setKeySize(0);
+        setFingerprint("");
+        derivedFieldsRef.current = false;
+        releaseAutoComment();
+      }
+      setPrivateKeyWarning(t("privateKeyFormatWarningWithAge"));
+    };
+    const parse = isAgeSecretKeyText(pem)
+      ? parseAgeSecretKey(pem).then((parsed) =>
+          parsed
+            ? { publicKey: parsed.publicKey, keyType: "age", keySize: 0, fingerprint: "", comment: "" }
+            : null,
+        )
+      : parseSshPrivateKey(pem);
+    return parse
       .then((parsed) => {
-        if (parsed) {
-          setPublicKey(parsed.publicKey);
-          setKeyType(parsed.keyType);
-          setKeySize(parsed.keySize);
-          setFingerprint(parsed.fingerprint);
-          if (parsed.comment) setComment(parsed.comment);
-          setPrivateKeyWarning("");
-        } else {
-          setPrivateKeyWarning(t("privateKeyFormatWarning"));
+        if (!parsed) {
+          handleFailure();
+          return;
         }
+        if (isStale()) return;
+        if (parsed.publicKey !== null) {
+          setPublicKey(parsed.publicKey);
+          derivedPublicKeyRef.current = true;
+        } else if (derivedPublicKeyRef.current) {
+          setPublicKey("");
+          derivedPublicKeyRef.current = false;
+        }
+        setKeyType(parsed.keyType);
+        setKeySize(parsed.keySize);
+        setFingerprint(parsed.fingerprint);
+        derivedFieldsRef.current = true;
+        if (parsed.comment) {
+          setComment(parsed.comment);
+          autoCommentRef.current = parsed.comment;
+        } else {
+          releaseAutoComment();
+        }
+        setPrivateKeyWarning("");
       })
-      .catch(() => {
-        setPrivateKeyWarning(t("privateKeyFormatWarning"));
-      }), [t]);
+      .catch(handleFailure);
+  }, [t, releaseAutoComment]);
 
   // Auto-parse SSH key and show warning on failure
   const handlePrivateKeyChange = useCallback(async (pem: string) => {
     setPrivateKey(pem);
     if (!pem.trim()) {
+      parseSeqRef.current++;
+      derivedFieldsRef.current = false;
+      derivedPublicKeyRef.current = false;
+      releaseAutoComment();
       setPublicKey("");
       setKeyType("");
       setKeySize(0);
@@ -125,7 +186,12 @@ export function SshKeyForm({
       return;
     }
     await applyParsedPrivateKey(pem);
-  }, [applyParsedPrivateKey]);
+  }, [applyParsedPrivateKey, releaseAutoComment]);
+
+  const handlePublicKeyChange = useCallback((value: string) => {
+    derivedPublicKeyRef.current = false;
+    setPublicKey(value);
+  }, []);
 
   // Parse on initial load
   useEffect(() => {
@@ -252,11 +318,11 @@ export function SshKeyForm({
         <SshKeyFields
           privateKey={privateKey}
           onPrivateKeyChange={handlePrivateKeyChange}
-          privateKeyPlaceholder={t("privateKeyPlaceholder")}
+          privateKeyPlaceholder={t("privateKeyPlaceholderWithAge")}
           showPrivateKey={showPrivateKey}
           onTogglePrivateKey={() => setShowPrivateKey(!showPrivateKey)}
           publicKey={publicKey}
-          onPublicKeyChange={setPublicKey}
+          onPublicKeyChange={handlePublicKeyChange}
           publicKeyPlaceholder={t("publicKeyPlaceholder")}
           keyType={keyType}
           fingerprint={fingerprint}

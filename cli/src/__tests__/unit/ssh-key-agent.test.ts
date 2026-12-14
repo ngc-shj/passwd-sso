@@ -49,3 +49,19 @@ describe("loadKey requireReprompt defensive default", () => {
     expect(getLoadedKeys().map((k) => k.entryId)).toContain("e5");
   });
 });
+
+describe("loadKey age key rejection", () => {
+  beforeEach(() => clearKeys());
+
+  // Throwaway age identities (never used for real data), generated with
+  // age-keygen -pq=false and age-keygen (v1.4.0 post-quantum default).
+  const AGE_SECRETS = [
+    ["classic", "AGE-SECRET-KEY-1H2WWZVVYC944R7AZ4KPFM7578KJL4J7CHMFHWP6PQ9F3RY3XMNLQ9TPHYF"],
+    ["post-quantum", "AGE-SECRET-KEY-PQ-1JPALGTKJXKNP0FWKYMAV4CVJLD9GWJYTNYKLJG6ZYWL6E6LWDXPSFARVWA"],
+  ];
+
+  it.each(AGE_SECRETS)("rejects a %s age identity instead of loading it", async (_variant, secret) => {
+    await expect(loadKey("e6", secret, pubBlob, "c", undefined, false)).rejects.toThrow();
+    expect(getLoadedKeys().map((k) => k.entryId)).not.toContain("e6");
+  });
+});

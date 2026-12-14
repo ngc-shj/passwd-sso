@@ -1,0 +1,321 @@
+# Code Review: add-age-key-paste
+
+Date: 2026-12-14
+Review rounds: 2 (full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Round 2 is recorded at the end.
+
+## Changes from Previous Round
+
+Initial review. The review target was the uncommitted working tree (`git diff main` plus untracked files), because nothing had been committed yet. Ollama seeds were skipped: `git diff main...HEAD` was empty, so the seed generator had no input. All three experts did a full-diff review.
+
+## Functionality Findings
+
+- **F1 Major**: a failed parse wiped the stored `publicKey`, `keyType`, `keySize` and `fingerprint` of entries whose private key does not auto-parse. Examples are imported RSA, PKCS#8 and PuTTY keys, and hand-typed public keys. The wipe happened on opening the edit form, and a save persisted it (`personal-ssh-key-form.tsx`, `resetDerivedFields`). It also contradicted F2 ("behaves exactly as before").
+- **F2 Major**: the shared `SshKeyForm` strings `privateKeyFormatWarning` and `privateKeyPlaceholder` now advertised age support in the team SSH form, which has none (SC1).
+- **F3 Minor**: `applyParsedPrivateKey` had no sequencing. A slow OpenSSH parse could overwrite a later age paste or an empty-input clear.
+- **F4 Minor**: a comment auto-filled from an earlier OpenSSH paste carried over to an age entry.
+- **F5 Minor**: deviation D10 falsely claimed component-level CSV coverage, and the plan's CSV acceptance case was untested.
+- **F6 Minor**: the personal export test did not assert the excluded count that its name promised.
+- **F7 Minor**: missing acceptance tests:
+  - a formatter-level age entry in the passwd-sso profile;
+  - an age edit/save round trip;
+  - a C4 prove-red that is not reproducible from the docs.
+- **F8 Minor**: the plan and review docs disagreed with the code:
+  - stale `src/lib/format` paths;
+  - the CLI literal;
+  - an unimplemented "guard test pins the CLI literal";
+  - a wrong D8 rationale;
+  - the R48 claim;
+  - saturation declared over unverified Majors.
+- **F9 Minor**: there were three divergent "is this age?" adjudicators (form, export, CLI), so the export count understates.
+- **F10 Minor**: compatible export silently dropped SSH private keys and passphrases, and the profile description was not updated.
+- **F11 Minor [Adjacent]**: `@noble/hashes` was now a runtime transitive dependency, but the manifest called it test-only, and the caret root pin made dedupe fragile.
+
+## Security Findings
+
+- **Verified sound**:
+  - The fixture's derivation matches `age-keygen -y`.
+  - 300 random `-pq=false` keys gave 0 mismatches.
+  - bech32 (not bech32m) is correct, and so is the length.
+  - Padding is strict.
+  - The CLI guard placement is right, and `detectKeyType` refuses x25519.
+  - Compatible JSON and CSV carry no SSH secrets.
+  - The audit count equals the entries written.
+  - There is no log or toast leak.
+  - Pins and lockfile integrity match the registry.
+  - `npm audit --omit=dev` is clean.
+  - gitleaks found nothing.
+- **S1 Minor**: passwd-sso JSON export now emits plaintext SSH `privateKey`/`passphrase` (previously always null). This widening was not recorded.
+- **S2 Minor**: `@scure/base` was in `excluded` even though it decodes the raw age secret.
+- **S3 Minor**: the `@noble/curves` category `kdf` is wrong, D6's "enum" claim is false, and the `@noble/hashes` reason is stale.
+- **S4 Minor**: plan security claims were inaccurate:
+  - N1 omitted the passwd-sso export, CLI `export` and `agent --decrypt` JSON;
+  - the C6 invariant held for the web export only;
+  - "the only barrier" understated the defence (`loadKey` also refuses);
+  - SC5 overstated the residual.
+- **S5 Minor**: the guard test could pass vacuously:
+  - the `sshKeyBlock` extract was empty after a reformat;
+  - the secret regex missed PQ and lowercase forms;
+  - the allowlist was over-broad.
+- **SA1 Major [Adjacent]**: `age-keygen` v1.4.0 generates post-quantum keys (`AGE-SECRET-KEY-PQ-1…`) by default, and the parser rejected them. Verified locally with `age-keygen --help` and a generated key of 77 characters.
+- **SA2 Minor [Adjacent]**: async parse results could land out of order (same issue as F3).
+- **SA3 Minor [Adjacent]**: the HRP and 32-byte checks are unreachable by the existing test inputs, so the tests named after them were vacuous (same issue as T6).
+
+## Testing Findings
+
+Prove-red was run in a scratch git worktree; the main tree was never touched.
+
+- **T1 Major**: the CLI guard's `keyType === "age"` disjunct was unpinned. Deleting it left every test green.
+- **T2 Major**: the `fingerprint`/`keySize` resets and the `.catch` reset in the form were unpinned.
+- **T3 Minor**: the personal export toast count was not asserted (same issue as F6).
+- **T4 Minor**: the compatible CSV age exclusion had no test (same issue as F5).
+- **T5 Minor**: passwd-sso output `keyType: "age"` was not asserted.
+- **T6 Minor**: the parser bound tests passed because of the checksum, prefix or library, not because of the checks they named.
+- **T7 Minor**: the console-spy test never reached the catch path.
+- **T8 Minor**: a C4 regression failed by a 5 s timeout and leaked the lock-poll interval.
+- **T9 Minor**: the `password-row` `hasFingerprint` wiring was untested.
+- **T10 Minor**: the multi-line test name claimed a routing assertion the test did not make.
+- **T11 Minor**: guard rules could pass vacuously when their file or block disappeared (same issue as S5).
+- **T12 Minor**: the second-barrier `loadKey` test used a garbage string.
+
+## Adjacent Findings
+
+- F11 (dependency manifest): routed to security and resolved with S2/S3.
+- SA1 (PQ keys): routed to functionality and decided by the user (see Resolution).
+- SA2: same as F3. SA3: same as T6.
+
+## Quality Warnings
+
+None. Every finding cited a file and line, and the testing findings cited mutation runs.
+
+## Recurring Issue Check
+
+### Functionality expert
+
+- R1 OK; R2 Minor (literal duplicated without a pin, F8); R3/R8/R17 F2; R23/R38 F3; R25 OK; R29 F8, F5; R34 F1; R37 OK; R40 OK; R41 F2; R42 OK (card, row, detail, share and emergency surfaces enumerated); R48 F9; R49 OK; R52 OK; RT7 partial (F7); RT10 OK. Other rules N/A.
+
+### Security expert
+
+- R3 OK; R29 finding (S3, S4); R34 OK; R40 OK; R42 OK (the only loader/signer is `loadSshKeys`); R43 finding (S1); R47 OK; R48 noted, not fail-open; R49 finding (S4); R52 OK; RS1 N/A; RS2 N/A; RS3 OK; RS4 OK; RS5 N/A; RS6 N/A; RT7 finding (S5). Other rules N/A.
+
+### Testing expert
+
+- R21 triggered (Phase-2 prove-red claims missed T1, T2, T3, T6, T9; D9); R29 finding (T4); RT1 OK; RT2 OK; RT3 Minor (duplicated fixtures, acceptable); RT4 N/A; RT5 OK; RT6 OK; RT7 violated (T1, T2, T6, T9); RT8 OK (T8 covers the failure mode); RT9 low risk (literal twin, since pinned); RT10 keyType disjunct lacked an independent case (T1); RT11 T8. Other rules N/A.
+
+## Environment Verification Report
+
+- VE1 (`age-keygen` is not run in CI; fixtures are committed literals): verified-local. Classic fixture: `age-keygen -y` matches. Post-quantum fixture: generated with `age-keygen` v1.4.0; the parser validates its bech32 encoding and 32-byte length.
+- VE2: N/A — `@noble/curves` has no runtime gap.
+
+## Resolution Status
+
+### SA1 Major — post-quantum age keys rejected
+
+- Decision (user, Phase 3): accept them as `keyType: "age"` without deriving a public key. Option weighed: derive `age1pq1…` with `@noble/post-quantum`, which needs `@noble/curves` and `@noble/hashes` 2.5.0 and so widens the dependency change.
+- Action:
+  - `parseAgeSecretKey` handles both forms through a variant table (prefix, HRP, length). It returns `{ publicKey: null }` for post-quantum keys.
+  - `isAgeSecretKeyText` routes both forms.
+  - The warning text names both prefixes.
+- Modified: `src/lib/crypto/age-key.ts`, `age-key.test.ts`, `personal-ssh-key-form.tsx` (`publicKey ?? ""`), plus form tests. Deviation D11; plan SC10 records that "copy public key" reports `copyEmpty` for post-quantum entries.
+
+### F1 Major — failed parse wiped stored key fields
+
+- Action:
+  - `derivedFieldsRef`: a failure resets the four fields only when the form derived them, so values from `initialData` or hand-typed values survive.
+  - New test: edit mode with an RSA PEM keeps the stored fields and saves them.
+- Modified: `personal-ssh-key-form.tsx` (`applyParsedPrivateKey`), `personal-ssh-key-form.test.tsx`. D12.
+
+### F2 Major — shared i18n strings advertised age in the team form
+
+- Action:
+  - The shared keys are restored to their `main` text.
+  - New `privateKeyPlaceholderWithAge` and `privateKeyFormatWarningWithAge` keys (en/ja) are used only by the personal form.
+  - The team form tests already pin `privateKeyFormatWarning` (`team-ssh-key-form.test.tsx:202`).
+- Modified: `messages/{en,ja}/SshKeyForm.json`, `personal-ssh-key-form.tsx`, `personal-ssh-key-form.test.tsx`. D13.
+
+### T1 Major — keyType disjunct of the CLI guard unpinned
+
+- Action: new test "does not load an entry with keyType age even when its privateKey has no age marker". Mutation m5 (removing the disjunct) now fails it.
+- Modified: `cli/src/__tests__/unit/agent.test.ts`.
+
+### T2 Major — fingerprint/keySize/catch resets unpinned
+
+- Action: new tests:
+  - OpenSSH followed by a broken key asserts all four fields plus the comment are null in the saved blob;
+  - OpenSSH followed by a rejected parse asserts the same.
+- Mutation m4 now goes red.
+- Modified: `personal-ssh-key-form.test.tsx`.
+
+### F3 / SA2 Minor — out-of-order parse results
+
+- Action:
+  - `parseSeqRef`: each parse captures a sequence number, stale results are dropped, and an empty-input clear bumps the counter.
+  - New test: a deferred OpenSSH parse settling after an age paste is ignored.
+- Mutations m1 and m13 now fail it.
+
+### F4 Minor — auto-filled comment carried over
+
+- Action: `autoCommentRef`. A key without a comment, or a failed parse, releases the auto-filled comment unless the user edited it. New test covers it. Mutation m3 now fails it.
+
+### F5 / T4 Minor — CSV age exclusion untested; D10 wrong
+
+- Action: compatible-CSV runs added in `password-export.test.tsx` and `team-export.test.tsx`. D10 rewritten.
+
+### F6 / T3 Minor — toast count not asserted
+
+- Action:
+  - The `useTranslations` mock echoes params.
+  - The test asserts `exportAgeExcluded:{"count":"1"}`.
+  - The skipped-toast test now asserts the exact set of warning keys.
+- Mutation m9 now fails it.
+
+### F7 / T5 Minor — acceptance gaps
+
+- Action:
+  - Formatter tests added for an age entry in passwd-sso JSON and CSV (`export-format-common.test.ts`).
+  - The team passwd-sso test asserts `sshKey.keyType` and `privateKey`.
+- The age edit/save round trip: new test "round-trips an age entry through edit and save, keeping its comment".
+- The C4 prove-red was reproduced in Phase 3 (mutations m5 and m8).
+
+### F8 / S4 Minor — docs disagree with code
+
+- Action:
+  - Plan updated: crypto paths, both identity forms, the CLI marker, the literal pin, the C2 reset semantics, C5 keys, N1/N4, the C6 invariant scope, SC5 rewritten, SC9/SC10 added, and the file list.
+  - Deviation log rewritten (D4, D6, D8, D10 corrected; D11–D15 added).
+  - Plan review record annotated with the Phase 3 corrections.
+  - Guard test: new "keeps the CLI guard's marker a prefix of every age identity form the parser accepts". Mutation m8 now fails it.
+
+### F9 Minor — three adjudicators
+
+- Action: recorded as plan SC9 (the count covers `keyType: "age"` only). There is no secret exposure, because compatible output nulls SSH secrets for every entry.
+- Anti-Deferral check:
+  - Worst case: the toast understates how many age-like entries were exported with null secrets.
+  - Likelihood: low; it needs age text without `keyType`.
+  - Cost to fix: share one content predicate across the web export and the CLI, which crosses the package boundary.
+  - Accepted.
+
+### F10 Minor — compatible export silently drops SSH secrets
+
+- Action: `profileCompatibleDesc` (en/ja) names SSH private keys, passphrases and age entries among the omitted fields. D15.
+
+### F11 / S2 / S3 Minor — dependency manifest
+
+- Action:
+  - `@noble/curves` is now category `key-agreement`.
+  - `@scure/base` moved to `packages` (security owner, `key-encoding`).
+  - The `@noble/hashes` reason was updated.
+  - The root `@noble/hashes` devDependency is pinned exactly at `2.4.0`; `npm ls` shows a single copy.
+- Modified: `scripts/checks/crypto-auth-deps-manifest.json`, `package.json`, `package-lock.json`. D4, D6.
+
+### S1 Minor — passwd-sso JSON now carries SSH private keys
+
+- Action: recorded as D14 and in the C6 invariant. No code change: this matches the passwd-sso CSV and every other secret in that profile, and password protection is the existing control.
+
+### S5 / T11 Minor — vacuous guard rules
+
+- Action:
+  - `sshKeyBlock` throws when the block is missing, and matches `sshKey:\s*\{`.
+  - Every rule must select at least one file.
+  - The hardcoded-secret regex is now `/age-secret-key-(pq-)?1[a-z0-9]{10,}/i`.
+  - The form file is dropped from the allowlist.
+  - The `eval` rule filters comment lines instead of exempting `csp-builder.ts`.
+- New prove-red tests cover each.
+
+### T6 / SA3 Minor — parser tests named after unreachable checks
+
+- Action: the tests are rebuilt on checksum-valid crafted inputs (33-byte, 31-byte, and HRP `age-secret-key-1q`), each named for what it exercises. Plan C1 notes that the HRP check is backed up by the 32-byte check. Mutation m10 (removing the HRP check) stays green by construction: with a fixed prefix and length, any HRP mismatch also changes the payload length. Round 2 (TR2-6) found the same holds for the length, whitespace and 32-byte checks (mutations X12, X5, X6 stay green): the checksum, the length check, the 32-byte check and `x25519` back each other up, so no single one is reachable on its own. The tests are named for the input, not the check, so their names stay true; these checks are kept as defence in depth.
+
+### T7 Minor — console spy missed the catch path
+
+- Action: the spy test now also parses a broken-checksum key and a bad-padding key, which fail inside the library.
+
+### T8 Minor — CLI regressions fail by timeout
+
+- Action: `expectNothingLoaded` makes `startAgent` throw and stubs `setInterval`. Mutation m5 now fails immediately.
+
+### T9 Minor — row wiring untested
+
+- Action: two `password-row.test.tsx` cases (fingerprint null vs set). Mutation m6 now fails.
+
+### T10 Minor — routing assertion missing
+
+- Action: the multi-line test asserts `mockParseSshPrivateKey` was called once.
+
+### T12 Minor — second-barrier test used garbage
+
+- Action: it uses the genuine classic and post-quantum fixtures, with test names that do not print the key.
+
+### Verification (Round 1 fixes)
+
+- `npm run lint`: no issues.
+- `tsc --noEmit` (root and cli): clean.
+- `npx next build`: exit 0.
+- `cd cli && npx vitest run`: 39 files, 538 tests passed in the main working tree. (TR2-7: in the round-2 reviewer's scratch worktree the same suite reported 37 passed + 2 skipped files and 530 passed + 8 skipped tests; the skips depend on the environment, and nothing failed in either.)
+- Root `npx vitest run`: 28584 passed, 19 failed. All 19 are in `scripts/__tests__`, and the same 19 fail on a clean `main` worktree. Causes are environmental (macOS `/private` vs `/var` tmp paths, no `pg_restore`, output-proxy-wrapped stdout); none touches this change.
+- Citation gate (`verify-references.sh --strict`): 6/6 OK.
+- Mutation runs m1–m13 were done in a scratch worktree, removed afterwards:
+  - all red except m10 (HRP check backed up by the 32-byte check, by construction);
+  - m12 is a reformat the extractor now tolerates, so the rule still scans.
+
+## Round 2
+
+Three Opus experts re-reviewed the Round 1 fixes against the whole diff.
+
+### Findings
+
+- **F-R2-1 Major**: opening a post-quantum entry in edit mode re-parsed the key and set `publicKey` to `""`, so a stored or hand-typed `age1pq1…` recipient was wiped and a save persisted the loss.
+- **F-R2-2 Major**: the fingerprint quick-copy button in `entry-actions-menu.tsx` was not gated by `hasFingerprint`; only the overflow-menu item was. An age entry still offered to copy an empty fingerprint. The card and row tests checked only the menu.
+- **F-R2-3 Minor**: a public key the user edited by hand after a successful parse was still treated as derived, so a later failed parse wiped it.
+- **F-R2-4 Minor** (also TR2-A1): clearing the private key did not release the auto-filled comment.
+- **F-R2-5 / S6 Minor**: plan text still said every age key shows a derived `age1…` key (F1, the C1 invariant) and that the root pins `^2.4.0`.
+- **F-R2 Adjacent (accepted)**: a lowercase age key is routed to the OpenSSH parser and warns. It is still saved as typed; the CLI guard uppercases before matching and export classifies by `keyType`, so nothing unsafe follows. age itself emits uppercase keys.
+- **TR2-1 Major**: the stale-result check on the failure path and the sequence bump on clear had no test (mutations X1, X2 green).
+- **TR2-2 Minor**: no test showed the comment was auto-filled, and none pinned that a user-edited comment survives (X3, X4 green).
+- **TR2-3 Minor**: the `exportAgeExcluded` count assertion passed with a hard-coded count (one age fixture).
+- **TR2-4 Minor**: nothing pinned the post-quantum prefix in the warning text.
+- **TR2-5 Minor**: the passwd-sso CSV age test did not assert `keyType`.
+- **TR2-6 Minor**: see the T6 resolution above.
+- **TR2-7 Minor**: see the Verification note above.
+
+### Resolution
+
+- F-R2-1, F-R2-3, F-R2-4: `personal-ssh-key-form.tsx` tracks the public key with its own `derivedPublicKeyRef`. The age parser's `null` is kept; a successful parse with `publicKey: null` clears the public key only if it was derived. `onPublicKeyChange` marks a hand edit as not derived. The clear branch releases the auto-filled comment. Plan C2 and deviation D16 updated.
+- F-R2-2: `{isSshKey && hasFingerprint && <CopyButton …/>}`. Card and row tests assert the quick-copy button is absent without a fingerprint and present with one; the card test checks before opening the menu, because an open menu hides the rest of the page from role queries. Plan C2 and D2 updated.
+- F-R2-5 / S6: plan F1, C1 invariant and dependency line updated.
+- TR2-1: tests for a stale failing parse after an age paste and a stale success after the field is cleared.
+- TR2-2: the `SshKeyFields` mock renders the comment and public-key inputs; tests assert the auto-filled comment, keep a user-edited comment, and release it on clear.
+- TR2-3: personal and team tests with two age entries assert `"count":"2"`.
+- TR2-4: the ja test asserts both `AGE-SECRET-KEY-1` and `AGE-SECRET-KEY-PQ-1`.
+- TR2-5: the CSV test parses the `passwd_sso` column and asserts `keyType: "age"` and `privateKey`.
+- New form tests: an OpenSSH public key is cleared by a following post-quantum key; a hand-typed recipient survives a post-quantum paste; an edited public key survives a failed parse; a stored post-quantum recipient survives edit and save.
+
+### Prove-red (Round 2 fixes)
+
+Each mutation was applied to the working file, run, and reverted (file restored and checked):
+
+| ID | Mutation | Result |
+|---|---|---|
+| X1 | drop the failure-path stale check | red |
+| X2 | drop the clear-path sequence bump | red |
+| X3 | drop `setComment(parsed.comment)` | red (3) |
+| X4 | ignore a user-edited comment | red |
+| F1 | age parser `publicKey ?? ""` (old behaviour) | red (2) |
+| F3 | `onPublicKeyChange={setPublicKey}` | red |
+| F4 | no comment release on clear | red |
+| F5 | never clear a derived public key on a post-quantum parse | red |
+| QC | ungate the quick-copy button | red (card and row) |
+| m9 | hard-coded count `"1"` (personal / team) | red / red |
+| I2 | drop the post-quantum prefix from the ja warning | red |
+| E-csv | drop `keyType` from the passwd-sso payload | red |
+
+### Verification (Round 2 fixes)
+
+- `npx eslint . --max-warnings 0`: exit 0.
+- `tsc --noEmit` (root and cli): clean.
+- `npx next build`: exit 0.
+- `cd cli && npx vitest run`: 39 files, 538 tests passed.
+- Root `npx vitest run`: 28596 passed, 4 skipped, 19 failed. The 19 are the same pre-existing environmental failures in `scripts/__tests__` noted in Round 1.
+- Citation gate (`verify-references.sh --strict` over plan and deviation log): 6/6 OK.
+
+### Termination
+
+All Round 2 findings are resolved. The Round 2 changes touch form state, a display gate, tests and docs; none touches a security boundary (the CLI guard, the parser, the export filter and the dependency set are unchanged), so no Round 3 is run.

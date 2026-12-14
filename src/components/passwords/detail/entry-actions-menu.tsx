@@ -70,6 +70,8 @@ interface EntryActionsMenuProps {
   // When absent (normal/archive views), these menu items do NOT render (INV-C9.3).
   onRestore?: () => void;
   onDeletePermanently?: () => void;
+  /** False hides the fingerprint copy action (entries without one, e.g. age keys). */
+  hasFingerprint?: boolean;
   /** Applied to the overflow (⋮) trigger wrapper only — lets the row hide it until hover. */
   overflowClassName?: string;
   /** tabIndex for the quick-copy + overflow buttons. On a 3-pane row they are mouse
@@ -117,6 +119,7 @@ export function EntryActionsMenu({
   onDeleteRequest,
   onRestore,
   onDeletePermanently,
+  hasFingerprint = true,
   overflowClassName,
   tabIndex,
   t,
@@ -149,7 +152,7 @@ export function EntryActionsMenu({
         {isPasskey && <CopyButton tabIndex={tabIndex} ariaLabel={t("copyCredentialId")} getValue={() => fetchPasskeyField("credentialId")} />}
         {isBankAccount && <CopyButton tabIndex={tabIndex} ariaLabel={t("copyAccountNumber")} getValue={() => fetchBankField("accountNumber")} />}
         {isSoftwareLicense && <CopyButton tabIndex={tabIndex} ariaLabel={t("copyLicenseKey")} getValue={() => fetchLicenseField("licenseKey")} />}
-        {isSshKey && <CopyButton tabIndex={tabIndex} ariaLabel={t("copyFingerprint")} getValue={() => fetchSshField("fingerprint")} />}
+        {isSshKey && hasFingerprint && <CopyButton tabIndex={tabIndex} ariaLabel={t("copyFingerprint")} getValue={() => fetchSshField("fingerprint")} />}
       </div>
       <div
         className={["pointer-events-auto", overflowClassName].filter(Boolean).join(" ")}
@@ -205,10 +208,12 @@ export function EntryActionsMenu({
               </>
             ) : isSshKey ? (
               <>
-                <DropdownMenuItem onSelect={onCopyFingerprint}>
-                  <Copy className="h-4 w-4" />
-                  {t("copyFingerprint")}
-                </DropdownMenuItem>
+                {hasFingerprint && (
+                  <DropdownMenuItem onSelect={onCopyFingerprint}>
+                    <Copy className="h-4 w-4" />
+                    {t("copyFingerprint")}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem onSelect={onCopyPublicKey}>
                   <Copy className="h-4 w-4" />
                   {t("copyPublicKey")}

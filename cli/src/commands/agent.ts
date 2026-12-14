@@ -119,6 +119,10 @@ async function loadSshKeys(): Promise<number> {
 
       if (!blob.privateKey || !blob.publicKey) continue;
 
+      // age keys must never reach the SSH agent; the content check covers
+      // entries whose keyType was never set (e.g. imported or team-form text).
+      if (blob.keyType === "age" || blob.privateKey.toUpperCase().includes("AGE-SECRET-KEY-")) continue;
+
       const publicKeyBlob = parsePublicKeyBlob(blob.publicKey);
       if (!publicKeyBlob) continue;
 

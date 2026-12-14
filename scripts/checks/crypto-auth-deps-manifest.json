@@ -95,6 +95,20 @@
       "owners": ["security"],
       "category": "kdf"
     },
+    "@noble/curves": {
+      "workspace": "root",
+      "reason": "X25519 scalar multiplication that derives the age public recipient from an age secret key in the personal SSH-key form (no hand-rolled curve arithmetic). Receives the raw secret scalar.",
+      "detectedBy": ["static-import"],
+      "owners": ["security"],
+      "category": "key-agreement"
+    },
+    "@scure/base": {
+      "workspace": "root",
+      "reason": "Bech32 decoding of pasted age secret keys into the raw 32-byte secret (and encoding of the age1 recipient); handles secret key material even though it performs no curve math.",
+      "detectedBy": ["static-import"],
+      "owners": ["security"],
+      "category": "key-encoding"
+    },
     "@aws-sdk/client-s3": {
       "workspace": "root",
       "reason": "SigV4 request signing with the ECS task-role credentials (SDK default credential chain) for the audit-anchor publisher's Object Lock PUTs; bundled into the publisher by esbuild.",
@@ -110,7 +124,7 @@
     "bowser": { "workspace": "root", "reason": "User-agent parsing for new-device detection, not a crypto/auth primitive." },
     "zod": { "workspace": "root", "reason": "Input validation, not a crypto/auth primitive." },
     "uuid": { "workspace": "root", "reason": "Deterministic UUIDv5 generation for SCIM Group IDs; an identifier utility, not a crypto/auth primitive." },
-    "@noble/hashes": { "workspace": "root", "reason": "Test-only oracle (devDependency, *.test.ts) for crypto conformance vectors; not a runtime path." },
+    "@noble/hashes": { "workspace": "root", "reason": "Imported directly only by tests, as an oracle for crypto conformance vectors. At runtime it arrives transitively through otpauth and @noble/curves (both depend on it); the root pin keeps one copy." },
     "@simplewebauthn/browser": { "workspace": "root", "reason": "Production dep but not imported anywhere; the app uses the raw WebAuthn API instead (see webauthn-client.ts)." },
     "lucide-react": { "workspace": "root", "reason": "Icon components (UI), not a crypto/auth primitive; imported in the shared component tree alongside the TOTP field." },
     "next-intl": { "workspace": "root", "reason": "i18n framework (UI), not a crypto/auth primitive; imported in the shared component tree." },

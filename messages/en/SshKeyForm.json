@@ -5,6 +5,7 @@
   "titlePlaceholder": "e.g., GitHub Deploy Key, Production Server",
   "privateKey": "Private Key (PEM)",
   "privateKeyPlaceholder": "Paste your SSH private key here...",
+  "privateKeyPlaceholderWithAge": "Paste your SSH private key or age secret key here...",
   "publicKey": "Public Key",
   "publicKeyPlaceholder": "Auto-detected from private key",
   "keyType": "Key Type",
@@ -23,6 +24,7 @@
   "networkError": "Network error",
   "parseError": "Could not parse SSH key",
   "privateKeyFormatWarning": "Could not parse this key. Only OpenSSH format (\"BEGIN OPENSSH PRIVATE KEY\") is supported for auto-detection. You can still save this entry.",
+  "privateKeyFormatWarningWithAge": "Could not parse this key. Auto-detection supports OpenSSH keys (\"BEGIN OPENSSH PRIVATE KEY\") and single-line age secret keys (\"AGE-SECRET-KEY-1...\" or \"AGE-SECRET-KEY-PQ-1...\"). You can still save this entry.",
   "autoDetected": "Auto-detected from private key",
   "show": "Show",
   "hide": "Hide"

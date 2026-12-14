@@ -187,8 +187,16 @@ function TeamExportPanelContent({ teamId: scopedTeamId }: TeamExportPanelContent
         }
       }
 
+      const written =
+        exportProfile === "compatible"
+          ? entries.filter(
+              (e) => !(e.entryType === ENTRY_TYPE.SSH_KEY && e.keyType === "age")
+            )
+          : entries;
+      const ageExcludedCount = entries.length - written.length;
+
       const content = formatExportContentShared(
-        entries,
+        written,
         format,
         exportProfile,
         TEAM_EXPORT_OPTIONS
@@ -223,7 +231,7 @@ function TeamExportPanelContent({ teamId: scopedTeamId }: TeamExportPanelContent
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           teamId: scopedTeamId,
-          entryCount: entries.length,
+          entryCount: written.length,
           format,
           filename,
           encrypted: passwordProtect,
@@ -233,6 +241,10 @@ function TeamExportPanelContent({ teamId: scopedTeamId }: TeamExportPanelContent
 
       if (skippedCount > 0) {
         toast.warning(t("exportSkipped", { count: String(skippedCount) }));
+      }
+
+      if (ageExcludedCount > 0) {
+        toast.warning(t("exportAgeExcluded", { count: String(ageExcludedCount) }));
       }
 
       resetState();

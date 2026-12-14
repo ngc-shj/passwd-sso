@@ -32,7 +32,9 @@ vi.mock("@/components/tags/tag-badge", () => ({
 }));
 
 vi.mock("../shared/copy-button", () => ({
-  CopyButton: () => <button type="button" data-testid="copy-btn">copy</button>,
+  CopyButton: ({ ariaLabel }: { ariaLabel?: string }) => (
+    <button type="button" aria-label={ariaLabel} data-testid="copy-btn">copy</button>
+  ),
 }));
 
 import { PasswordRow } from "./password-row";
@@ -428,5 +430,39 @@ describe("C2 — PasswordRow accelerator menu excludes trash affordances", () =>
     expect(screen.queryByText("restore")).not.toBeInTheDocument();
     expect(screen.queryByText("deletePermanently")).not.toBeInTheDocument();
     expect(screen.queryByText("delete")).not.toBeInTheDocument();
+  });
+});
+
+describe("PasswordRow SSH key fingerprint copy action", () => {
+  async function openMenu(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByText("moreActions"));
+  }
+
+  function renderSshRow(fingerprint: string | null) {
+    render(
+      <PasswordRow
+        entry={makeEntry({ entryType: ENTRY_TYPE.SSH_KEY, keyType: fingerprint ? "ed25519" : "age", fingerprint })}
+        isActive={false}
+        onActivate={vi.fn()}
+        {...defaultRowProps}
+      />,
+    );
+  }
+
+  it("hides copyFingerprint for an SSH entry without a fingerprint (age key)", async () => {
+    const user = userEvent.setup();
+    renderSshRow(null);
+    expect(screen.queryByRole("button", { name: "copyFingerprint" })).toBeNull();
+    await openMenu(user);
+    expect(screen.getByText("copyPublicKey")).toBeInTheDocument();
+    expect(screen.queryByText("copyFingerprint")).not.toBeInTheDocument();
+  });
+
+  it("shows copyFingerprint for an SSH entry with a fingerprint", async () => {
+    const user = userEvent.setup();
+    renderSshRow("SHA256:abc");
+    expect(screen.getByRole("button", { name: "copyFingerprint" })).toBeInTheDocument();
+    await openMenu(user);
+    expect(screen.getByText("copyFingerprint")).toBeInTheDocument();
   });
 });

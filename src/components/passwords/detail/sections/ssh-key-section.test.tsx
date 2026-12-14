@@ -64,6 +64,30 @@ describe("SshKeySection", () => {
     expect(screen.getByText("ssh-ed25519 AAAA...")).toBeInTheDocument();
   });
 
+  it("renders keyType and publicKey for an age entry without a fingerprint or key size", () => {
+    render(
+      <SshKeySection
+        data={{
+          ...baseData,
+          keyType: "age",
+          keySize: null,
+          fingerprint: null,
+          publicKey: "age1nvmpye8eh393mae5ccfc4ks2yt0ghvress0sf9eg36h4g3urq57q8a6psq",
+          sshPassphrase: null,
+        }}
+        requireVerification={(_id, _r, cb) => cb()}
+        createGuardedGetter={(_id, _r, getter) => () => Promise.resolve(getter())}
+      />,
+    );
+
+    expect(screen.getByText("age")).toBeInTheDocument();
+    expect(
+      screen.getByText("age1nvmpye8eh393mae5ccfc4ks2yt0ghvress0sf9eg36h4g3urq57q8a6psq"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("fingerprint")).not.toBeInTheDocument();
+    expect(screen.queryByText("keySize")).not.toBeInTheDocument();
+  });
+
   it("masks the private key and passphrase by default", () => {
     render(
       <SshKeySection
