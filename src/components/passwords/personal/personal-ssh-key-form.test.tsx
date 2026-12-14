@@ -510,13 +510,17 @@ describe("SshKeyForm", () => {
       expect(screen.getByTestId("fingerprint")).toBeEmptyDOMElement();
     });
 
-    it("replaces a hand-typed public key with the one a pasted key derives", async () => {
+    it.each([
+      ["a classic", AGE_SECRET, AGE_PUBLIC],
+      ["a post-quantum", AGE_PQ_SECRET, AGE_PQ_RECIPIENT],
+    ])("replaces a hand-typed public key with the one %s key derives", async (_case, secret, recipient) => {
       render(<SshKeyForm mode="create" variant="dialog" />);
-      fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value: "age1typed" } });
+      fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value: "age1pq1typed" } });
 
-      await paste(AGE_SECRET);
+      await paste(secret);
 
-      await waitFor(() => expect(screen.getByTestId("public-key")).toHaveTextContent(AGE_PUBLIC));
+      await waitFor(() => expect(screen.getByTestId("public-key")).toHaveTextContent(recipient));
+      expect(screen.getByTestId("public-key")).not.toHaveTextContent("age1pq1typed");
     });
 
     it("clears the key fields but keeps the comment when the private key is cleared", async () => {
@@ -616,6 +620,35 @@ describe("SshKeyForm", () => {
         publicKey: AGE_PQ_RECIPIENT,
         keyType: "age",
       });
+    });
+
+    it("replaces the stored recipient of a post-quantum age entry with the derived one", async () => {
+      mockSubmitEntry.mockResolvedValue(undefined);
+      render(
+        <SshKeyForm
+          mode="edit"
+          variant="dialog"
+          initialData={{
+            id: "e5",
+            title: "pq age key",
+            privateKey: AGE_PQ_SECRET,
+            // typed by hand before post-quantum recipients were derived
+            publicKey: "age1pq1storedrecipient",
+            keyType: null,
+            keySize: null,
+            fingerprint: null,
+            passphrase: null,
+            comment: null,
+            notes: null,
+            tags: [],
+          }}
+        />,
+      );
+      await waitFor(() => expect(screen.getByTestId("public-key")).toHaveTextContent(AGE_PQ_RECIPIENT));
+      expect(screen.getByTestId("public-key")).not.toHaveTextContent("age1pq1storedrecipient");
+
+      const { fullBlob } = await submit();
+      expect(fullBlob.publicKey).toBe(AGE_PQ_RECIPIENT);
     });
 
     it("round-trips an age entry through edit and save, keeping its comment", async () => {

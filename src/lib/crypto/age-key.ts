@@ -17,7 +17,8 @@ const AGE_SECRET_KEY_VARIANTS = [
     prefix: "AGE-SECRET-KEY-PQ-1",
     hrp: "age-secret-key-pq-",
     recipientHrp: "age1pq",
-    recipientBytes: (secret: Uint8Array) => ml_kem768_x25519.keygen(secret).publicKey,
+    // getPublicKey, not keygen: keygen returns a copy of the seed as secretKey and leaves it unwiped.
+    recipientBytes: (secret: Uint8Array) => ml_kem768_x25519.getPublicKey(secret),
   },
 ] as const;
 // The prefix both identity forms share.
@@ -75,6 +76,7 @@ export async function parseAgeSecretKey(text: string): Promise<ParsedAgeSecretKe
     if (secret.length !== SECRET_BYTES) return null;
 
     const recipient = variant.recipientBytes(secret);
+    secret.fill(0);
     return {
       publicKey: bech32.encode(variant.recipientHrp, bech32.toWords(recipient), RECIPIENT_MAX_CHARS),
     };

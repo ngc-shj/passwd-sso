@@ -1,7 +1,7 @@
 # Code Review: add-age-key-paste
 
 Date: 2026-12-14
-Review rounds: 10 (round 6 replaced the key-ownership model with main's rule; full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 10 are recorded at the end.
+Review rounds: 11 (round 6 replaced the key-ownership model with main's rule; full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 11 are recorded at the end.
 
 ## Changes from Previous Round
 
@@ -540,3 +540,17 @@ Manual testing on gx10 found that pasting the whole file `age-keygen -o` writes 
 Prove-red: dropping the `#` filter, dropping the blank-line filter, `=== 1` → `>= 1` (orchestrator) and checking `#` before the trim each turn their tests red; the file was restored and checked with `diff`.
 
 The fixes are tests and prose only, inside the Round 10 change, and touch no boundary, so the loop ends here (tightening-only skip).
+
+## Round 11
+
+Manual testing on gx10 showed an empty public key for the usual key: age-keygen v1.4.0 makes post-quantum keys by default. The user chose to derive the post-quantum recipient (D19). 875daae00 derives it with `@noble/post-quantum` 0.7.1 (0.8.0 would add a second `@noble/hashes`, D4) and the form now sets the public key from every parsed key. All three reviews ran on that commit.
+
+- Functionality: the derived recipient matched `age-keygen` on new keys and round-tripped through `age -e -r` / `age -d -i`; the 1959-character recipient fits `PUBLIC_KEY_MAX` and wraps in the detail and share views; the CLI still skips age entries (now at the age guard rather than the empty public key check). R43: the old "post-quantum leaves the field" rule kept only a typed or stale value, which is either the derived one or wrong, so nothing is lost.
+- Security: the lock integrity matches the registry tarball, which carries npm provenance from the maintainer's repository; no install scripts; no advisory; the 0.7.1 → 0.8.0 changes do not touch the derivation. The recipient carries no seed bytes, and 20,000 generated recipients never tripped the D17 check (bech32 is lower case and has no `-`). About 0.4 ms per parse, reached only by a checksum-valid seed.
+- **S11-1 Minor**: `keygen(seed)` returned an unwiped copy of the seed as `secretKey`. Now `getPublicKey(seed)` (same bytes, wipes its copy), and the decoded seed is zeroed after use. Not observable by a test; the derivation tests still pass.
+- **F11-1 Minor**: D16 still described `publicKey` as set only when derived. Reworded, and its consequence marked as holding until D19.
+- **T11-1 Minor**: no test pinned that an existing `age1pq1…` value is replaced; keeping a prior `age1pq…` value on paste or on edit-mode load survived. The hand-typed test now runs for both key kinds, and an edit-mode test starts from a stored `age1pq1…` recipient; the keep-`age1pq` mutation turns all three red.
+
+Prove-red (orchestrator and testing review): PQ HRP `age`, X25519 for PQ, a random keygen, the encode limit below 1959, the form skipping the age public key, and keeping a prior `age1pq…` value each turn tests red. Equivalent survivors: limit exactly 1959, an upper-case HRP (bech32 lowercases it), the old `!== null` guard.
+
+S11-1 changes how key material is handled, so a Round 12 reviews the fix.

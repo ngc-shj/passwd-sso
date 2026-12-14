@@ -43,7 +43,7 @@ Non-functional:
 
 ## Contracts
 
-- **C1** `parseAgeSecretKey(text: string): Promise<{ publicKey: string } | null>` in `src/lib/crypto/age-key.ts`. `publicKey` is the `age1…` recipient for a classic key and the `age1pq1…` recipient for a post-quantum key (`ml_kem768_x25519.keygen(seed)` from `@noble/post-quantum`, D19).
+- **C1** `parseAgeSecretKey(text: string): Promise<{ publicKey: string } | null>` in `src/lib/crypto/age-key.ts`. `publicKey` is the `age1…` recipient for a classic key and the `age1pq1…` recipient for a post-quantum key (`ml_kem768_x25519.getPublicKey(seed)` from `@noble/post-quantum`, D19).
   - Input bounds: skip blank and `#` lines and trim the one line left (D18). Reject if the trimmed length is not exactly 74 characters for the classic form (`AGE-SECRET-KEY-` 15 + `1` separator + 52 data characters for 32 bytes + 6 checksum) or 77 for the post-quantum form (`AGE-SECRET-KEY-PQ-` 18 + 1 + 52 + 6), or if it contains any internal whitespace. Do not strip internal whitespace.
   - Catch-all: every failure path returns `null`. The cause is never logged, never rethrown, and never included in a message.
   - Checks: uppercase prefix (`AGE-SECRET-KEY-1` or `AGE-SECRET-KEY-PQ-1`); bech32 checksum (`@scure/base`); decoded HRP equals the prefix's HRP; decoded payload exactly 32 bytes. Given the fixed length and prefix, the HRP and 32-byte checks are reachable only through checksum-valid crafted strings and largely back each other up; the tests name what each input actually exercises. The test pins that `@scure/base` rejects non-zero padding (strict `fromWords`); the test builds that input with `bech32.encode`.
