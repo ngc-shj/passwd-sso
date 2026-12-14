@@ -106,12 +106,16 @@ export function SshKeyForm({
   // The same for the public key, tracked apart because it is also typed by hand and
   // a post-quantum age key derives none.
   const derivedPublicKeyRef = useRef(false);
-  // The private key a public key that was not derived belongs to: the stored key for
-  // a loaded entry, or the key in the field when the user typed it ("" when typed
-  // before any key, so the first key adopts it). A post-quantum key keeps such a
-  // public key only when it is that same key; a replaced key must not keep the old
-  // key's recipient.
-  const publicKeyOwnerRef = useRef((initialData?.privateKey ?? "").trim());
+  // The latest public key not derived by a parse (stored or typed by hand) and the
+  // private key it belongs to. Whenever the field holds that key again, the public key
+  // comes back; a key that derives none (post-quantum age) never keeps another key's.
+  // owner "" = typed before any key, so the first key pasted adopts it; null = stored
+  // without a private key, so no key adopts it.
+  const manualPublicKeyRef = useRef<{ value: string; owner: string | null } | null>(
+    initialData?.publicKey
+      ? { value: initialData.publicKey, owner: initialData.privateKey?.trim() || null }
+      : null,
+  );
   // The comment a parse filled in, so a later key without one can take it back.
   const autoCommentRef = useRef<string | null>(null);
 
@@ -125,15 +129,20 @@ export function SshKeyForm({
     const seq = ++parseSeqRef.current;
     const isStale = () => seq !== parseSeqRef.current;
     const key = pem.trim();
+    // Pasting the stored key back after an interim parse restores what was stored.
+    const stored = initialData?.privateKey?.trim() === key ? initialData : undefined;
+    const manualFor = (adopt: boolean) => {
+      const manual = manualPublicKeyRef.current;
+      if (!manual || !(manual.owner === key || (adopt && manual.owner === ""))) return null;
+      manual.owner = key;
+      return manual.value;
+    };
     const handleFailure = () => {
       if (isStale()) return;
-      // Pasting the stored key back after an interim parse restores what was stored.
-      const stored = initialData?.privateKey?.trim() === key ? initialData : undefined;
-      if (derivedPublicKeyRef.current) {
-        setPublicKey(stored?.publicKey ?? "");
-        derivedPublicKeyRef.current = false;
-        publicKeyOwnerRef.current = key;
-      }
+      const manual = manualFor(false);
+      if (manual !== null) setPublicKey(manual);
+      else if (derivedPublicKeyRef.current) setPublicKey("");
+      derivedPublicKeyRef.current = false;
       if (derivedFieldsRef.current) {
         setKeyType(stored?.keyType ?? "");
         setKeySize(stored?.keySize ?? 0);
@@ -161,12 +170,8 @@ export function SshKeyForm({
           setPublicKey(parsed.publicKey);
           derivedPublicKeyRef.current = true;
         } else {
-          const owner = publicKeyOwnerRef.current;
-          if (derivedPublicKeyRef.current || (owner !== "" && owner !== key)) {
-            setPublicKey("");
-            derivedPublicKeyRef.current = false;
-          }
-          publicKeyOwnerRef.current = key;
+          setPublicKey(manualFor(true) ?? "");
+          derivedPublicKeyRef.current = false;
         }
         setKeyType(parsed.keyType);
         setKeySize(parsed.keySize);
@@ -176,7 +181,7 @@ export function SshKeyForm({
           setComment(parsed.comment);
           autoCommentRef.current = parsed.comment;
         } else {
-          releaseAutoComment();
+          releaseAutoComment(stored?.comment ?? "");
         }
         setPrivateKeyWarning("");
       })
@@ -190,7 +195,8 @@ export function SshKeyForm({
       parseSeqRef.current++;
       derivedFieldsRef.current = false;
       derivedPublicKeyRef.current = false;
-      publicKeyOwnerRef.current = "";
+      // A recipient typed before any key was cleared with the field; do not revive it.
+      if (manualPublicKeyRef.current?.owner === "") manualPublicKeyRef.current = null;
       releaseAutoComment();
       setPublicKey("");
       setKeyType("");
@@ -204,13 +210,16 @@ export function SshKeyForm({
 
   const handlePublicKeyChange = useCallback((value: string) => {
     derivedPublicKeyRef.current = false;
-    publicKeyOwnerRef.current = privateKey.trim();
+    manualPublicKeyRef.current = value ? { value, owner: privateKey.trim() } : null;
     setPublicKey(value);
   }, [privateKey]);
 
   // A public key field holding private-key text would put the secret in the overview
   // blob and behind "copy public key", outside the reprompt that guards privateKey.
-  const publicKeyHoldsSecret = containsAgeSecretKeyText(publicKey) || /PRIVATE KEY/i.test(publicKey);
+  // Armor and file headers only: a comment on an ssh-* line may say "private key".
+  const publicKeyHoldsSecret =
+    containsAgeSecretKeyText(publicKey) ||
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|PuTTY-User-Key-File-/.test(publicKey);
 
   // Parse on initial load
   useEffect(() => {
@@ -261,6 +270,7 @@ export function SshKeyForm({
     expirationDescription: tPw("expirationDescription"),
     hasChanges,
     submitting: base.submitting,
+    submitDisabled: publicKeyHoldsSecret,
     saveLabel: mode === "create" ? tc("save") : tc("update"),
     cancelLabel: tc("cancel"),
     statusUnsavedLabel: tPw("statusUnsaved"),

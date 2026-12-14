@@ -1,7 +1,7 @@
 # Code Review: add-age-key-paste
 
 Date: 2026-12-14
-Review rounds: 4 (full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 4 are recorded at the end.
+Review rounds: 5 (full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 5 are recorded at the end.
 
 ## Changes from Previous Round
 
@@ -363,3 +363,51 @@ Each mutation was applied to the working file, run and reverted:
 | Q1 | clear sets `comment` to `""` | red |
 | Q2 | success keeps the warning | red (2) |
 | Q3 | no mount-time parse | red (6) |
+
+## Round 4
+
+Three Opus experts reviewed the Round 3 fixes (commit 6b2eec703).
+
+### Findings
+
+- **F-R4-1 Major** (also QA4-6): pasting the stored key back did not restore a public key that an interim post-quantum parse had cleared. A stored `age1pq1…` recipient was lost on PQ1 → PQ2 → PQ1, and a stored RSA public key on RSA → PQ → RSA; a stored comment was not restored on the success path either. Plan C2's restore bullet over-claimed.
+- **F-R4-2 Minor**: Save stayed enabled while the public key held a secret; a click did nothing.
+- **F-R4-3 Minor**: `/PRIVATE KEY/i` refused a legitimate `ssh-*` line whose comment mentions a private key.
+- **F-R4-4 Minor**: a public key stored without a private key was adopted by the first post-quantum key.
+- **S9 Minor**: a PuTTY `.ppk` file in the public key was not refused.
+- **A1 / A2 Adjacent (accepted, SC11)**: import, the team form, REST v1 and the CLI write `publicKey` unchecked, and earlier entries keep whatever their `publicKey` holds; under E2E encryption the server cannot find or clean them.
+- **QA4-1 Major**: the owner reassignment in `handleFailure` had no test that could fail.
+- **QA4-2 Major**: restore was untested when the public key or comment had been edited after the interim parse.
+- **QA4-3 Minor**: the `trim()` in the owner initialiser and in the stored-key match was untested.
+- **QA4-4 Minor**: the case-insensitive flag on `/PRIVATE KEY/i` was untested.
+- **QA4-5 Minor**: no test showed the warning clearing and save proceeding once the secret was removed.
+
+### Resolution
+
+- F-R4-1, F-R4-4, QA4-1: the owner flag (`publicKeyOwnerRef`) is replaced by `manualPublicKeyRef`, which keeps the latest non-derived public key together with its owner (`""` = adopt-first, `null` = stored without a private key). One rule covers rotation and restore: when a parse leaves no derived public key, the field shows the remembered public key only if it belongs to the key now in the field. The success path also restores the stored comment through `releaseAutoComment(stored.comment)`. Plan C2 and D16 rewritten.
+- F-R4-2: `submitDisabled: publicKeyHoldsSecret` goes to the action bar; the submit handler still refuses.
+- F-R4-3, S9, QA4-4: the check matches `-----BEGIN … PRIVATE KEY-----` armor and `PuTTY-User-Key-File-`, case-sensitive, so the phrase in an `ssh-*` comment is not refused. QA4-4 no longer applies: the case-insensitive flag was removed on purpose, because real armor lines are upper-case.
+- A1 / A2: recorded as plan SC11, a follow-up.
+- QA4-2, QA4-3, QA4-5: tests added (edits after an interim parse kept on restore; trailing whitespace on the stored key at mount and on paste-back; the warning clears and save proceeds once the secret is removed).
+
+### Prove-red (Round 4 fixes)
+
+| ID | Mutation | Result |
+|---|---|---|
+| V1 | failure ignores the remembered public key | red (2) |
+| V2 | post-quantum success ignores the remembered public key | red (5) |
+| V3 | a failure adopts a recipient typed before any key | red |
+| V4 | no adoption of a recipient typed before any key | red (2) |
+| V5 | the remembered public key returns for any key | red (8) |
+| V6 | a public key stored without a private key is adoptable | red |
+| V7 | clearing the key keeps a recipient typed before any key | red |
+| V8 | the success path does not restore the stored comment | red |
+| V9 | no `submitDisabled` | red (4) |
+| V10 | no submit-handler refusal | red |
+| V11 | the old phrase regex `/PRIVATE KEY/i` | red |
+| V12 | no PuTTY header | red |
+| V13 | a hand edit is not owned by the current key | red |
+| W1 | owner initialiser without `trim()` | red |
+| W2 | stored-key match without `trim()` | red |
+| W3 | restore overwrites a hand-edited public key | red (2) |
+| W4 | restore overwrites a hand-edited comment | red |

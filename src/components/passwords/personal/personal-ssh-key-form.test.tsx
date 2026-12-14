@@ -53,12 +53,12 @@ vi.mock("@/hooks/personal/use-personal-base-form-model", () => ({
 }));
 
 vi.mock("@/hooks/personal/personal-form-sections-props", () => ({
-  buildPersonalFormSectionsProps: () => ({
+  buildPersonalFormSectionsProps: ({ submitDisabled }: { submitDisabled?: boolean }) => ({
     tagsAndFolderProps: {},
     repromptSectionProps: {},
     travelSafeSectionProps: {},
     expirationSectionProps: {},
-    actionBarProps: {},
+    actionBarProps: { submitDisabled },
   }),
 }));
 
@@ -129,8 +129,8 @@ vi.mock("@/components/entry-fields/ssh-key-fields", () => ({
 }));
 
 vi.mock("@/components/passwords/entry/entry-form-ui", () => ({
-  EntryActionBar: () => (
-    <button type="submit" data-testid="submit">
+  EntryActionBar: ({ submitDisabled }: { submitDisabled?: boolean }) => (
+    <button type="submit" data-testid="submit" disabled={submitDisabled}>
       submit
     </button>
   ),
@@ -818,17 +818,186 @@ describe("SshKeyForm", () => {
     it.each([
       ["an age secret key", AGE_SECRET],
       ["an OpenSSH private key", OPENSSH_PEM],
-    ])("refuses to save %s typed into the public key field", async (_case, secret) => {
-      mockSubmitEntry.mockResolvedValue(undefined);
+      ["an encrypted PKCS#8 private key", "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIE..."],
+      ["a PuTTY key file", "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nPrivate-Lines: 1\nAAAA"],
+    ])("disables save for %s typed into the public key field", (_case, secret) => {
       render(<SshKeyForm mode="create" variant="dialog" />);
       fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value: secret } });
 
       expect(screen.getByTestId("public-key-warning")).toHaveTextContent(/^publicKeyHoldsSecretWarning$/);
+      expect(screen.getByTestId("submit")).toBeDisabled();
+    });
+
+    it("refuses a submit that bypasses the disabled button while the public key holds a secret", async () => {
+      mockSubmitEntry.mockResolvedValue(undefined);
+      render(<SshKeyForm mode="create" variant="dialog" />);
       fireEvent.change(screen.getByRole("textbox", { name: "title" }), { target: { value: "x" } });
+      fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value: AGE_SECRET } });
+
       await act(async () => {
-        fireEvent.click(screen.getByTestId("submit"));
+        fireEvent.submit(screen.getByTestId("submit").closest("form") as HTMLFormElement);
       });
       expect(mockSubmitEntry).not.toHaveBeenCalled();
+
+      fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value: AGE_PUBLIC } });
+      expect(screen.getByTestId("submit")).toBeEnabled();
+      await act(async () => {
+        fireEvent.submit(screen.getByTestId("submit").closest("form") as HTMLFormElement);
+      });
+      expect(mockSubmitEntry).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not flag an ssh public key whose comment mentions a private key", () => {
+      render(<SshKeyForm mode="create" variant="dialog" />);
+      fireEvent.change(screen.getByLabelText("public-key-input"), {
+        target: { value: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA backup of my private key" },
+      });
+      expect(screen.queryByTestId("public-key-warning")).toBeNull();
+      expect(screen.getByTestId("submit")).toBeEnabled();
+    });
+
+    it("restores a stored post-quantum recipient when the stored key is pasted back", async () => {
+      mockSubmitEntry.mockResolvedValue(undefined);
+      renderStoredEntry({ privateKey: AGE_PQ_SECRET, publicKey: "age1pq1storedrecipient", keyType: "age" });
+      await paste(AGE_PQ_SECRET_2);
+      await waitFor(() => expect(screen.getByTestId("public-key")).toBeEmptyDOMElement());
+
+      await paste(AGE_PQ_SECRET);
+
+      await waitFor(() => expect(screen.getByTestId("public-key")).toHaveTextContent("age1pq1storedrecipient"));
+      const { fullBlob } = await submit();
+      expect(fullBlob).toMatchObject({ privateKey: AGE_PQ_SECRET, publicKey: "age1pq1storedrecipient" });
+    });
+
+    it("restores a stored public key cleared by an interim post-quantum key when the stored key is pasted back", async () => {
+      mockSubmitEntry.mockResolvedValue(undefined);
+      mockParseSshPrivateKey.mockResolvedValue(null);
+      const rsaPem = "-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n-----END RSA PRIVATE KEY-----";
+      renderStoredEntry({ privateKey: rsaPem, publicKey: "ssh-rsa AAAAB3 imported", keyType: "rsa", keySize: 4096 });
+      await waitFor(() => expect(screen.getByTestId("warning")).toBeInTheDocument());
+      await paste(AGE_PQ_SECRET);
+      await waitFor(() => expect(screen.getByTestId("public-key")).toBeEmptyDOMElement());
+
+      await paste(rsaPem);
+
+      await waitFor(() => expect(screen.getByTestId("public-key")).toHaveTextContent("ssh-rsa AAAAB3 imported"));
+      const { fullBlob } = await submit();
+      expect(fullBlob).toMatchObject({ publicKey: "ssh-rsa AAAAB3 imported", keyType: "rsa", keySize: 4096 });
+    });
+
+    it("restores a stored comment replaced by an interim OpenSSH key when the stored age key is pasted back", async () => {
+      mockSubmitEntry.mockResolvedValue(undefined);
+      mockParseSshPrivateKey.mockResolvedValue(OPENSSH_PARSED);
+      renderStoredEntry({ privateKey: AGE_PQ_SECRET, publicKey: null, keyType: "age", comment: "backup identity" });
+      await paste(OPENSSH_PEM);
+      await waitFor(() => expect(screen.getByLabelText("comment")).toHaveValue("alice@host"));
+
+      await paste(AGE_PQ_SECRET);
+
+      await waitFor(() => expect(screen.getByLabelText("comment")).toHaveValue("backup identity"));
+    });
+
+    it("drops the restored stored public key again when a post-quantum key follows the restore", async () => {
+      const rsaPem = "-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n-----END RSA PRIVATE KEY-----";
+      mockParseSshPrivateKey.mockImplementation(async (pem: string) => (pem === OPENSSH_PEM ? OPENSSH_PARSED : null));
+      renderStoredEntry({ privateKey: rsaPem, publicKey: "ssh-rsa AAAAB3 imported", keyType: "rsa" });
+      await paste(AGE_PQ_SECRET);
+      await waitFor(() => expect(screen.getByTestId("key-type")).toHaveTextContent(/^age$/));
+      await paste(OPENSSH_PEM);
+      await waitFor(() => expect(screen.getByTestId("public-key")).toHaveTextContent("ssh-ed25519 PUB"));
+      await paste(rsaPem);
+      await waitFor(() => expect(screen.getByTestId("public-key")).toHaveTextContent("ssh-rsa AAAAB3 imported"));
+
+      await paste(AGE_PQ_SECRET);
+
+      await waitFor(() => expect(screen.getByTestId("key-type")).toHaveTextContent(/^age$/));
+      expect(screen.getByTestId("public-key")).toBeEmptyDOMElement();
+    });
+
+    it("keeps a public key and comment edited after an interim parse when the stored key is pasted back", async () => {
+      mockSubmitEntry.mockResolvedValue(undefined);
+      const rsaPem = "-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n-----END RSA PRIVATE KEY-----";
+      mockParseSshPrivateKey.mockImplementation(async (pem: string) => (pem === OPENSSH_PEM ? OPENSSH_PARSED : null));
+      renderStoredEntry({ privateKey: rsaPem, publicKey: "ssh-rsa AAAAB3 imported", keyType: "rsa", comment: "ops@host" });
+      await waitFor(() => expect(screen.getByTestId("warning")).toBeInTheDocument());
+      await paste(OPENSSH_PEM);
+      await waitFor(() => expect(screen.getByTestId("fingerprint")).toHaveTextContent("SHA256:fp"));
+      fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value: "ssh-rsa HAND" } });
+      fireEvent.change(screen.getByLabelText("comment"), { target: { value: "mine" } });
+
+      await paste(rsaPem);
+
+      await waitFor(() => expect(screen.getByTestId("key-type")).toHaveTextContent(/^rsa$/));
+      const { fullBlob } = await submit();
+      expect(fullBlob).toMatchObject({ publicKey: "ssh-rsa HAND", comment: "mine", keyType: "rsa" });
+    });
+
+    it("restores the stored fields when the stored key is pasted back with extra whitespace", async () => {
+      const rsaPem = "-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n-----END RSA PRIVATE KEY-----";
+      mockParseSshPrivateKey.mockImplementation(async (pem: string) => (pem === OPENSSH_PEM ? OPENSSH_PARSED : null));
+      renderStoredEntry({ privateKey: rsaPem, publicKey: "ssh-rsa AAAAB3 imported", keyType: "rsa", fingerprint: "SHA256:stored" });
+      await paste(OPENSSH_PEM);
+      await waitFor(() => expect(screen.getByTestId("fingerprint")).toHaveTextContent("SHA256:fp"));
+
+      await paste(`${rsaPem}\n`);
+
+      await waitFor(() => expect(screen.getByTestId("fingerprint")).toHaveTextContent("SHA256:stored"));
+      expect(screen.getByTestId("key-type")).toHaveTextContent(/^rsa$/);
+    });
+
+    it("keeps a comment edited after an interim OpenSSH key when the stored age key is pasted back", async () => {
+      mockParseSshPrivateKey.mockResolvedValue(OPENSSH_PARSED);
+      renderStoredEntry({ privateKey: AGE_PQ_SECRET, publicKey: null, keyType: "age", comment: "backup identity" });
+      await paste(OPENSSH_PEM);
+      await waitFor(() => expect(screen.getByLabelText("comment")).toHaveValue("alice@host"));
+      fireEvent.change(screen.getByLabelText("comment"), { target: { value: "mine" } });
+
+      await paste(AGE_PQ_SECRET);
+
+      await waitFor(() => expect(screen.getByTestId("key-type")).toHaveTextContent(/^age$/));
+      expect(screen.getByLabelText("comment")).toHaveValue("mine");
+    });
+
+    it("keeps the recipient of a post-quantum key stored with surrounding whitespace", async () => {
+      renderStoredEntry({ privateKey: `${AGE_PQ_SECRET}\n`, publicKey: "age1pq1storedrecipient" });
+
+      await waitFor(() => expect(screen.getByTestId("key-type")).toHaveTextContent(/^age$/));
+      expect(screen.getByTestId("public-key")).toHaveTextContent("age1pq1storedrecipient");
+    });
+
+    it("does not let a post-quantum key adopt a public key stored without a private key", async () => {
+      renderStoredEntry({ privateKey: "", publicKey: "ssh-rsa AAAAB3 orphan" });
+      expect(screen.getByTestId("public-key")).toHaveTextContent("ssh-rsa AAAAB3 orphan");
+
+      await paste(AGE_PQ_SECRET);
+
+      await waitFor(() => expect(screen.getByTestId("key-type")).toHaveTextContent(/^age$/));
+      expect(screen.getByTestId("public-key")).toBeEmptyDOMElement();
+    });
+
+    it("keeps a recipient typed before any key through a truncated paste of its key", async () => {
+      render(<SshKeyForm mode="create" variant="dialog" />);
+      fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value: "age1pq1typed" } });
+      await paste(AGE_PQ_SECRET.slice(0, -3));
+      await waitFor(() => expect(screen.getByTestId("warning")).toBeInTheDocument());
+
+      await paste(AGE_PQ_SECRET);
+
+      await waitFor(() => expect(screen.queryByTestId("warning")).toBeNull());
+      expect(screen.getByTestId("public-key")).toHaveTextContent("age1pq1typed");
+    });
+
+    it("does not revive a recipient typed before any key once the key field is cleared", async () => {
+      render(<SshKeyForm mode="create" variant="dialog" />);
+      fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value: "age1pq1typed" } });
+      await paste(AGE_SECRET.slice(0, -3));
+      await waitFor(() => expect(screen.getByTestId("warning")).toBeInTheDocument());
+      await paste("");
+
+      await paste(AGE_PQ_SECRET);
+
+      await waitFor(() => expect(screen.getByTestId("key-type")).toHaveTextContent(/^age$/));
+      expect(screen.getByTestId("public-key")).toBeEmptyDOMElement();
     });
 
     it("shows no public key warning for an age recipient", () => {
