@@ -1,7 +1,7 @@
 # Code Review: add-age-key-paste
 
 Date: 2026-12-14
-Review rounds: 2 (full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Round 2 is recorded at the end.
+Review rounds: 4 (full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 4 are recorded at the end.
 
 ## Changes from Previous Round
 
@@ -129,7 +129,7 @@ None. Every finding cited a file and line, and the testing findings cited mutati
 - Action:
   - The shared keys are restored to their `main` text.
   - New `privateKeyPlaceholderWithAge` and `privateKeyFormatWarningWithAge` keys (en/ja) are used only by the personal form.
-  - The team form tests already pin `privateKeyFormatWarning` (`team-ssh-key-form.test.tsx:202`).
+  - The team form tests already pin `privateKeyFormatWarning` (`src/components/team/forms/team-ssh-key-form.test.tsx:202`).
 - Modified: `messages/{en,ja}/SshKeyForm.json`, `personal-ssh-key-form.tsx`, `personal-ssh-key-form.test.tsx`. D13.
 
 ### T1 Major — keyType disjunct of the CLI guard unpinned
@@ -316,6 +316,50 @@ Each mutation was applied to the working file, run, and reverted (file restored 
 - Root `npx vitest run`: 28596 passed, 4 skipped, 19 failed. The 19 are the same pre-existing environmental failures in `scripts/__tests__` noted in Round 1.
 - Citation gate (`verify-references.sh --strict` over plan and deviation log): 6/6 OK.
 
-### Termination
+### Termination (corrected)
 
-All Round 2 findings are resolved. The Round 2 changes touch form state, a display gate, tests and docs; none touches a security boundary (the CLI guard, the parser, the export filter and the dependency set are unchanged), so no Round 3 is run.
+An earlier version of this record ended the review here, saying no Round 3 was needed because no security boundary was touched. That misapplied the tightening-only skip: F-R2-1 and F-R2-2 were Major, behaviour-changing fixes, not inline minors, so Round 3 was required. Round 3 ran below. The gates Step 3-6 lists that the Round 2 verification skipped were then run: migration check, the citation gate with `--base main` over all review files, and the pre-PR aggregate.
+
+## Round 3
+
+Three Opus experts reviewed the Round 2 fixes (commit 72bb528d7).
+
+### Findings
+
+- **F-R3-1 Major** (also S8 Minor, security): the Round 2 fix kept any non-derived public key across a successful post-quantum parse, including one that belonged to a different key. Rotating a post-quantum key saved the old key's `age1pq1…` recipient; replacing an unparseable stored RSA key with a post-quantum key saved `keyType: "age"` with an `ssh-rsa` public key.
+- **F-R3-2 Minor**: pasting the stored unparseable key back after an interim parse cleared its stored metadata instead of restoring it.
+- **F-R3-3 Minor**: plan intro, C3 and SC10 still said a post-quantum entry never stores a public key.
+- **F-R3-4 Minor**: the Round 2 termination note said no Round 3 would run.
+- **S7 Minor**: the public key field was never checked for private-key text. Typing is now the only way to record a post-quantum recipient, and `age-keygen` prints it beside the secret, so a mis-paste would put the secret in the overview blob and behind "copy public key", outside `requireReprompt`.
+- **Q1 Minor**: nothing pinned that clearing the private key keeps a user-edited comment.
+- **Q2 Minor**: nothing pinned that a successful parse clears the warning from an earlier failure.
+- **Q3 Minor**: the age round-trip test's wait passed before the mount-time parse settled.
+- **Q4 Minor**: the `SshKeyFields` mock's prop types were hand-written.
+- Security found no path for secret material into `publicKey`, the overview, logs, the DOM or exports, and no way a mismatched public key misleads the CLI guard or sign-authorize.
+
+### Resolution
+
+- F-R3-1 / S8: `publicKeyOwnerRef` records the private key a non-derived public key belongs to (the stored key on load; the key in the field when typed; a recipient typed before any key belongs to the first key pasted). A post-quantum parse keeps the public key only when it is not derived and its owner is this key. Plan C2/C3/SC10 and deviation D16 updated.
+- F-R3-2: a failed parse of the stored key's text restores the stored public key, key type, key size, fingerprint and comment where they had been replaced by derived values.
+- F-R3-3, F-R3-4: plan and this record updated.
+- S7: `containsAgeSecretKeyText` in `src/lib/crypto/age-key.ts` (the guard test pins its marker to the CLI's). The personal form shows `publicKeyHoldsSecretWarning` through a new optional `SshKeyFields` prop and blocks save while the public key holds an age identity or `PRIVATE KEY`. Deviation D17.
+- Q1–Q3: tests added or fixed. Q4: the mock is typed as `Pick<ComponentProps<typeof SshKeyFields>, …>`.
+
+### Prove-red (Round 3 fixes)
+
+Each mutation was applied to the working file, run and reverted:
+
+| ID | Mutation | Result |
+|---|---|---|
+| R1 | post-quantum parse ignores the owner | red (4) |
+| R2 | hand edit does not take the current key as owner | red |
+| R3 | no restore of stored fields | red |
+| R4 | no submit block / no `PRIVATE KEY` check | red (2) / red |
+| R5 | a recipient typed before any key is not adopted | red (2) |
+| R6 | the owner is not updated after a post-quantum parse | red |
+| R7 | restore drops the stored comment | red |
+| M1 | the marker becomes `AGE-SECRET-KEY-1` | red (3) |
+| M2 | `containsAgeSecretKeyText` case-sensitive | red |
+| Q1 | clear sets `comment` to `""` | red |
+| Q2 | success keeps the warning | red (2) |
+| Q3 | no mount-time parse | red (6) |

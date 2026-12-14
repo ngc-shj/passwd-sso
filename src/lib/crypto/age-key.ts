@@ -9,6 +9,8 @@ const AGE_SECRET_KEY_VARIANTS = [
   { prefix: "AGE-SECRET-KEY-1", hrp: "age-secret-key-", derivesPublicKey: true },
   { prefix: "AGE-SECRET-KEY-PQ-1", hrp: "age-secret-key-pq-", derivesPublicKey: false },
 ] as const;
+// The prefix both identity forms share.
+const AGE_SECRET_KEY_MARKER = "AGE-SECRET-KEY-";
 const AGE_PUBLIC_KEY_HRP = "age";
 const SECRET_BYTES = 32;
 // 32 bytes = 52 five-bit words; bech32 appends a 6-word checksum.
@@ -26,6 +28,14 @@ export function isAgeSecretKeyText(text: string): boolean {
     AGE_SECRET_KEY_VARIANTS.some((v) => trimmed.startsWith(v.prefix)) &&
     !/[\r\n]/.test(trimmed)
   );
+}
+
+/**
+ * Mis-paste check, not a parser: true when the text holds an age identity anywhere,
+ * in any case. Matches the same marker as the CLI agent's guard.
+ */
+export function containsAgeSecretKeyText(text: string): boolean {
+  return text.toUpperCase().includes(AGE_SECRET_KEY_MARKER);
 }
 
 export async function parseAgeSecretKey(text: string): Promise<ParsedAgeSecretKey | null> {

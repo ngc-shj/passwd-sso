@@ -27,7 +27,7 @@ import { usePersonalBaseFormModel } from "@/hooks/personal/use-personal-base-for
 import { useBeforeUnloadGuard } from "@/hooks/form/use-before-unload-guard";
 import { useEntryHasChanges } from "@/hooks/form/use-entry-has-changes";
 import { parseSshPrivateKey } from "@/lib/format/ssh-key";
-import { isAgeSecretKeyText, parseAgeSecretKey } from "@/lib/crypto/age-key";
+import { containsAgeSecretKeyText, isAgeSecretKeyText, parseAgeSecretKey } from "@/lib/crypto/age-key";
 
 interface SshKeyFormProps {
   mode: "create" | "edit";
@@ -104,33 +104,42 @@ export function SshKeyForm({
   // imported RSA PEM's metadata) survive, as they did before age support.
   const derivedFieldsRef = useRef(false);
   // The same for the public key, tracked apart because it is also typed by hand and
-  // a post-quantum age key derives none: a stored or typed age1pq1… recipient must
-  // survive the parse, while one derived from the previous key must not.
+  // a post-quantum age key derives none.
   const derivedPublicKeyRef = useRef(false);
+  // The private key a public key that was not derived belongs to: the stored key for
+  // a loaded entry, or the key in the field when the user typed it ("" when typed
+  // before any key, so the first key adopts it). A post-quantum key keeps such a
+  // public key only when it is that same key; a replaced key must not keep the old
+  // key's recipient.
+  const publicKeyOwnerRef = useRef((initialData?.privateKey ?? "").trim());
   // The comment a parse filled in, so a later key without one can take it back.
   const autoCommentRef = useRef<string | null>(null);
 
-  const releaseAutoComment = useCallback(() => {
+  const releaseAutoComment = useCallback((fallback = "") => {
     const auto = autoCommentRef.current;
     autoCommentRef.current = null;
-    if (auto !== null) setComment((current) => (current === auto ? "" : current));
+    if (auto !== null) setComment((current) => (current === auto ? fallback : current));
   }, []);
 
   const applyParsedPrivateKey = useCallback((pem: string) => {
     const seq = ++parseSeqRef.current;
     const isStale = () => seq !== parseSeqRef.current;
+    const key = pem.trim();
     const handleFailure = () => {
       if (isStale()) return;
+      // Pasting the stored key back after an interim parse restores what was stored.
+      const stored = initialData?.privateKey?.trim() === key ? initialData : undefined;
       if (derivedPublicKeyRef.current) {
-        setPublicKey("");
+        setPublicKey(stored?.publicKey ?? "");
         derivedPublicKeyRef.current = false;
+        publicKeyOwnerRef.current = key;
       }
       if (derivedFieldsRef.current) {
-        setKeyType("");
-        setKeySize(0);
-        setFingerprint("");
+        setKeyType(stored?.keyType ?? "");
+        setKeySize(stored?.keySize ?? 0);
+        setFingerprint(stored?.fingerprint ?? "");
         derivedFieldsRef.current = false;
-        releaseAutoComment();
+        releaseAutoComment(stored?.comment ?? "");
       }
       setPrivateKeyWarning(t("privateKeyFormatWarningWithAge"));
     };
@@ -151,9 +160,13 @@ export function SshKeyForm({
         if (parsed.publicKey !== null) {
           setPublicKey(parsed.publicKey);
           derivedPublicKeyRef.current = true;
-        } else if (derivedPublicKeyRef.current) {
-          setPublicKey("");
-          derivedPublicKeyRef.current = false;
+        } else {
+          const owner = publicKeyOwnerRef.current;
+          if (derivedPublicKeyRef.current || (owner !== "" && owner !== key)) {
+            setPublicKey("");
+            derivedPublicKeyRef.current = false;
+          }
+          publicKeyOwnerRef.current = key;
         }
         setKeyType(parsed.keyType);
         setKeySize(parsed.keySize);
@@ -168,7 +181,7 @@ export function SshKeyForm({
         setPrivateKeyWarning("");
       })
       .catch(handleFailure);
-  }, [t, releaseAutoComment]);
+  }, [t, releaseAutoComment, initialData]);
 
   // Auto-parse SSH key and show warning on failure
   const handlePrivateKeyChange = useCallback(async (pem: string) => {
@@ -177,6 +190,7 @@ export function SshKeyForm({
       parseSeqRef.current++;
       derivedFieldsRef.current = false;
       derivedPublicKeyRef.current = false;
+      publicKeyOwnerRef.current = "";
       releaseAutoComment();
       setPublicKey("");
       setKeyType("");
@@ -190,8 +204,13 @@ export function SshKeyForm({
 
   const handlePublicKeyChange = useCallback((value: string) => {
     derivedPublicKeyRef.current = false;
+    publicKeyOwnerRef.current = privateKey.trim();
     setPublicKey(value);
-  }, []);
+  }, [privateKey]);
+
+  // A public key field holding private-key text would put the secret in the overview
+  // blob and behind "copy public key", outside the reprompt that guards privateKey.
+  const publicKeyHoldsSecret = containsAgeSecretKeyText(publicKey) || /PRIVATE KEY/i.test(publicKey);
 
   // Parse on initial load
   useEffect(() => {
@@ -271,6 +290,7 @@ export function SshKeyForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (publicKeyHoldsSecret) return;
     const tags = toTagPayload(base.selectedTags);
 
     await base.submitEntry({
@@ -341,6 +361,7 @@ export function SshKeyForm({
           notesPlaceholder={t("notesPlaceholder")}
           autoDetectedLabel={t("autoDetected")}
           privateKeyWarning={privateKeyWarning}
+          publicKeyWarning={publicKeyHoldsSecret ? t("publicKeyHoldsSecretWarning") : ""}
           labels={{
             privateKey: t("privateKey"),
             publicKey: t("publicKey"),

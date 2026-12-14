@@ -96,6 +96,11 @@ describe("SshKeyFields", () => {
     expect(screen.getByText("Long form detected")).toBeInTheDocument();
   });
 
+  it("renders publicKeyWarning when supplied", () => {
+    render(<SshKeyFields {...baseProps} publicKeyWarning="Looks like a private key" />);
+    expect(screen.getByText("Looks like a private key")).toBeInTheDocument();
+  });
+
   it("ignores edits to the private key while it is masked", () => {
     const onPrivateKeyChange = vi.fn();
     render(<SshKeyFields {...baseProps} privateKey="k" onPrivateKeyChange={onPrivateKeyChange} />);

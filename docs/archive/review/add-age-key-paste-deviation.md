@@ -1,6 +1,6 @@
 # Deviation Log: add-age-key-paste
 
-Deviations of the implementation from the finalized plan (`add-age-key-paste-plan.md`). D1–D10 were found when Phase 2 ended. D11–D16 come from the Phase 3 code review. The plan text was updated to match the shipped behaviour where noted.
+Deviations of the implementation from the finalized plan (`add-age-key-paste-plan.md`). D1–D10 were found when Phase 2 ended. D11–D17 come from the Phase 3 code review. The plan text was updated to match the shipped behaviour where noted.
 
 ## D1. Parser lives in `src/lib/crypto/age-key.ts`, not `src/lib/format/age-key.ts`
 
@@ -115,5 +115,11 @@ Deviations of the implementation from the finalized plan (`add-age-key-paste-pla
 ## D16. The public key is tracked apart from the other derived fields
 
 - Plan C2 (before Phase 3 round 2): one "derived" flag covered `publicKey`, `keyType`, `keySize` and `fingerprint`, and a post-quantum parse set `publicKey` to `""`.
-- Actual: `derivedPublicKeyRef` tracks the public key on its own. A post-quantum parse clears the public key only when it was derived from the previous key, and a hand edit of the public key marks it as not derived. Clearing the private key also releases the auto-filled comment.
-- Why: opening and saving a post-quantum entry wiped a stored or hand-typed `age1pq1…` recipient, and a failed parse wiped a public key the user had edited.
+- Actual: `derivedPublicKeyRef` tracks the public key on its own, and `publicKeyOwnerRef` records the private key a non-derived public key belongs to (the stored key, or the key in the field when the user typed it). A post-quantum parse keeps the public key only when it is not derived and belongs to the same key; a hand edit marks it as not derived and owned by the current key. Clearing the private key releases the auto-filled comment, and pasting the stored key back restores the stored fields.
+- Why: Round 2 found that opening and saving a post-quantum entry wiped a stored or hand-typed `age1pq1…` recipient, and that a failed parse wiped a public key the user had edited. Round 3 found that the Round 2 fix kept the old key's recipient when the key was replaced (rotation saved a recipient of the replaced key), and that re-pasting an unparseable stored key after an interim parse lost its stored metadata.
+
+## D17. The public key field refuses private-key text
+
+- Plan: no check on the public key field.
+- Actual: the personal form shows `publicKeyHoldsSecretWarning` under the public key and blocks save when the field contains an age identity (`containsAgeSecretKeyText` in `src/lib/crypto/age-key.ts`, same marker as the CLI guard) or `PRIVATE KEY`. `SshKeyFields` gained an optional `publicKeyWarning` prop. The team form is unchanged (SC1).
+- Why: a post-quantum recipient can only be recorded by typing it, and `age-keygen` prints it next to the secret line, so a mis-paste would put the secret into the overview blob and behind "copy public key", outside `requireReprompt`.

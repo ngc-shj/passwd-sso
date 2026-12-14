@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { bech32 } from "@scure/base";
-import { parseAgeSecretKey, isAgeSecretKeyText } from "./age-key";
+import { parseAgeSecretKey, isAgeSecretKeyText, containsAgeSecretKeyText } from "./age-key";
 
 // Throwaway test keys, never used for real data.
 // Classic: age-keygen -pq=false ; public key via: age-keygen -y <identity-file>
@@ -136,5 +136,20 @@ describe("isAgeSecretKeyText", () => {
 
   it("is false for an OpenSSH key", () => {
     expect(isAgeSecretKeyText("-----BEGIN OPENSSH PRIVATE KEY-----")).toBe(false);
+  });
+});
+
+describe("containsAgeSecretKeyText", () => {
+  it.each([
+    ["a classic key", SECRET],
+    ["a post-quantum key", PQ_SECRET],
+    ["a key in lowercase", SECRET.toLowerCase()],
+    ["a key inside surrounding text", `# public key: ${PUBLIC}\n${PQ_SECRET}`],
+  ])("finds %s", (_case, text) => {
+    expect(containsAgeSecretKeyText(text)).toBe(true);
+  });
+
+  it("does not flag an age recipient", () => {
+    expect(containsAgeSecretKeyText(PUBLIC)).toBe(false);
   });
 });

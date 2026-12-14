@@ -27,5 +27,6 @@
   "privateKeyFormatWarningWithAge": "Could not parse this key. Auto-detection supports OpenSSH keys (\"BEGIN OPENSSH PRIVATE KEY\") and single-line age secret keys (\"AGE-SECRET-KEY-1...\" or \"AGE-SECRET-KEY-PQ-1...\"). You can still save this entry.",
   "autoDetected": "Auto-detected from private key",
   "show": "Show",
-  "hide": "Hide"
+  "hide": "Hide",
+  "publicKeyHoldsSecretWarning": "This looks like a private key. Paste only the public key (an age1… recipient or ssh-… line) here; the entry cannot be saved until it is removed."
 }

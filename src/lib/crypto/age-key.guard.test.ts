@@ -165,5 +165,7 @@ describe("age key source-scan guard", () => {
     const prefixes = [...parser.matchAll(/prefix: "([^"]+)"/g)].map((m) => m[1]);
     expect(prefixes.length).toBeGreaterThanOrEqual(2);
     for (const prefix of prefixes) expect(prefix.startsWith(cliMarkers[0])).toBe(true);
+    // The form's mis-paste check uses the parser's marker; it must match the CLI's.
+    expect(parser).toContain(`AGE_SECRET_KEY_MARKER = "${cliMarkers[0]}"`);
   });
 });

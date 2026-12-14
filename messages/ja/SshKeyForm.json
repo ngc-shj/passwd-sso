@@ -27,5 +27,6 @@
   "privateKeyFormatWarningWithAge": "この鍵を解析できませんでした。自動検出に対応しているのは、OpenSSH形式（\"BEGIN OPENSSH PRIVATE KEY\"）と、1行のageシークレットキー（\"AGE-SECRET-KEY-1...\" または \"AGE-SECRET-KEY-PQ-1...\"）です。このまま保存は可能です。",
   "autoDetected": "秘密鍵から自動検出",
   "show": "表示",
-  "hide": "非表示"
+  "hide": "非表示",
+  "publicKeyHoldsSecretWarning": "秘密鍵のように見えます。ここには公開鍵（age1… の受信者、または ssh-… の行）だけを貼り付けてください。取り除くまで保存できません。"
 }
