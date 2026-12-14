@@ -9,6 +9,11 @@
  *   - submit emits SSH_KEY entry type with parsed metadata in the blob
  *   - §Sec-2: parse failure does NOT echo the user-entered private key
  *     into the rendered DOM
+ *   - age keys: classic keys derive their recipient, post-quantum keys leave the
+ *     public key field as it is; edit mode re-parses the stored key
+ *   - key field rules: a failed parse changes nothing, a clear empties the key
+ *     fields, a parse that settles after a newer paste or a clear is dropped
+ *   - a public key field holding private-key text disables save and the submit
  */
 
 import React from "react";
@@ -277,7 +282,7 @@ describe("SshKeyForm", () => {
     });
   });
 
-  describe("age secret key paste", () => {
+  describe("key paste and key fields", () => {
     // Throwaway test keypair, never used for real data.
     // Generated with: age-keygen -pq=false ; public key via: age-keygen -y <identity-file>
     const AGE_SECRET = "AGE-SECRET-KEY-1H2WWZVVYC944R7AZ4KPFM7578KJL4J7CHMFHWP6PQ9F3RY3XMNLQ9TPHYF";
@@ -325,7 +330,7 @@ describe("SshKeyForm", () => {
       expect(mockParseSshPrivateKey).not.toHaveBeenCalled();
     });
 
-    it("clears the age-derived fields when an OpenSSH key is pasted after an age key", async () => {
+    it("replaces the age-derived fields when an OpenSSH key is pasted after an age key", async () => {
       mockParseSshPrivateKey.mockResolvedValue({
         publicKey: "ssh-ed25519 PUB",
         keyType: "ed25519",
@@ -497,6 +502,7 @@ describe("SshKeyForm", () => {
 
     it("clears the key fields but keeps the comment when the private key is cleared", async () => {
       mockParseSshPrivateKey.mockResolvedValue(OPENSSH_PARSED);
+      mockSubmitEntry.mockResolvedValue(undefined);
       render(<SshKeyForm mode="create" variant="dialog" />);
       await paste(OPENSSH_PEM);
       await waitFor(() => expect(screen.getByTestId("fingerprint")).toHaveTextContent("SHA256:fp"));
@@ -507,6 +513,58 @@ describe("SshKeyForm", () => {
       expect(screen.getByTestId("key-type")).toBeEmptyDOMElement();
       expect(screen.getByTestId("fingerprint")).toBeEmptyDOMElement();
       expect(screen.getByLabelText("comment")).toHaveValue("alice@host");
+      const { fullBlob } = await submit();
+      expect(fullBlob).toMatchObject({ publicKey: null, keyType: null, keySize: null, fingerprint: null, comment: "alice@host" });
+    });
+
+    it("clears the warning when the private key is cleared", async () => {
+      render(<SshKeyForm mode="create" variant="dialog" />);
+      await paste(AGE_SECRET.slice(0, -3));
+      await waitFor(() => expect(screen.getByTestId("warning")).toBeInTheDocument());
+
+      await paste("");
+
+      expect(screen.queryByTestId("warning")).toBeNull();
+    });
+
+    it("shows the warning and keeps the key fields when the OpenSSH parser rejects", async () => {
+      render(<SshKeyForm mode="create" variant="dialog" />);
+      await paste(AGE_SECRET);
+      await waitFor(() => expect(screen.getByTestId("public-key")).toHaveTextContent(AGE_PUBLIC));
+      mockParseSshPrivateKey.mockRejectedValue(new Error("bad key"));
+
+      await paste(OPENSSH_PEM);
+
+      await waitFor(() => expect(screen.getByTestId("warning")).toHaveTextContent(/^privateKeyFormatWarningWithAge$/));
+      expect(screen.getByTestId("public-key")).toHaveTextContent(AGE_PUBLIC);
+      expect(screen.getByTestId("key-type")).toHaveTextContent(/^age$/);
+    });
+
+    it("does not parse a stored private key that is only whitespace", async () => {
+      render(
+        <SshKeyForm
+          mode="edit"
+          variant="dialog"
+          initialData={{
+            id: "e6",
+            title: "blank key",
+            privateKey: "   ",
+            publicKey: "ssh-ed25519 STORED",
+            keyType: "ed25519",
+            keySize: 256,
+            fingerprint: "SHA256:stored",
+            passphrase: null,
+            comment: null,
+            notes: null,
+            tags: [],
+          }}
+        />,
+      );
+      await act(async () => {});
+
+      expect(mockParseSshPrivateKey).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("warning")).toBeNull();
+      expect(screen.getByTestId("public-key")).toHaveTextContent("ssh-ed25519 STORED");
     });
 
     it("keeps a hand-typed recipient when a post-quantum age key is pasted", async () => {
@@ -627,57 +685,70 @@ describe("SshKeyForm", () => {
       });
     });
 
-    it.each([
-      ["an age secret key", AGE_SECRET],
-      ["an OpenSSH private key", OPENSSH_PEM],
-      ["an encrypted PKCS#8 private key", "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIE..."],
-      ["a PuTTY key file", "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nPrivate-Lines: 1\nAAAA"],
-      ["a key body missing its BEGIN line", "b3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----"],
-      ["a PGP private key block", "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOYBF..."],
-      ["an SSH2 (RFC 4716 style) private key", "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\nP2/56wAAA..."],
-      ["an OpenSSH key body without its armor lines", "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ"],
-      ["the private section of a PuTTY key file", "Private-Lines: 1\nAAAAIGx0Y2"],
-    ])("disables save for %s typed into the public key field", (_case, secret) => {
-      render(<SshKeyForm mode="create" variant="dialog" />);
-      fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value: secret } });
+    describe("public key holding a secret", () => {
+      it.each([
+        ["an age secret key", AGE_SECRET],
+        ["an OpenSSH private key", OPENSSH_PEM],
+        ["an encrypted PKCS#8 private key", "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIE..."],
+        ["a PuTTY key file header", "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none"],
+        ["a key body missing its BEGIN line", "QUFBQQ==\n-----END OPENSSH PRIVATE KEY-----"],
+        ["lower-case armor", "-----begin rsa private key-----\nQUFBQQ=="],
+        ["a PKCS#1 RSA key body without armor", "MIIEowIBAAKCAQEAxyz"],
+        ["a PKCS#8 key body without armor", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"],
+        ["an Ed25519 PKCS#8 key body without armor", "MC4CAQAwBQYDK2VwBCIEIA"],
+        ["a PGP private key block", "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOYBF..."],
+        ["an SSH2 (RFC 4716 style) private key", "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\nP2/56wAAA..."],
+        ["an OpenSSH key body without its armor lines", "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ"],
+        ["the private section of a PuTTY key file", "Private-Lines: 1\nAAAAIGx0Y2"],
+      ])("disables save for %s typed into the public key field", (_case, secret) => {
+        render(<SshKeyForm mode="create" variant="dialog" />);
+        fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value: secret } });
 
-      expect(screen.getByTestId("public-key-warning")).toHaveTextContent(/^publicKeyHoldsSecretWarning$/);
-      expect(screen.getByTestId("submit")).toBeDisabled();
-    });
-
-    it("refuses a submit that bypasses the disabled button while the public key holds a secret", async () => {
-      mockSubmitEntry.mockResolvedValue(undefined);
-      render(<SshKeyForm mode="create" variant="dialog" />);
-      fireEvent.change(screen.getByRole("textbox", { name: "title" }), { target: { value: "x" } });
-      fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value: AGE_SECRET } });
-
-      await act(async () => {
-        fireEvent.submit(screen.getByTestId("submit").closest("form") as HTMLFormElement);
+        expect(screen.getByTestId("public-key-warning")).toHaveTextContent(/^publicKeyHoldsSecretWarning$/);
+        expect(screen.getByTestId("submit")).toBeDisabled();
       });
-      expect(mockSubmitEntry).not.toHaveBeenCalled();
 
-      fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value: AGE_PUBLIC } });
-      expect(screen.getByTestId("submit")).toBeEnabled();
-      await act(async () => {
-        fireEvent.submit(screen.getByTestId("submit").closest("form") as HTMLFormElement);
+      it("refuses a submit that bypasses the disabled button while the public key holds a secret", async () => {
+        mockSubmitEntry.mockResolvedValue(undefined);
+        render(<SshKeyForm mode="create" variant="dialog" />);
+        fireEvent.change(screen.getByRole("textbox", { name: "title" }), { target: { value: "x" } });
+        fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value: AGE_SECRET } });
+
+        await act(async () => {
+          fireEvent.submit(screen.getByTestId("submit").closest("form") as HTMLFormElement);
+        });
+        expect(mockSubmitEntry).not.toHaveBeenCalled();
+
+        fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value: AGE_PUBLIC } });
+        expect(screen.getByTestId("submit")).toBeEnabled();
+        await act(async () => {
+          fireEvent.submit(screen.getByTestId("submit").closest("form") as HTMLFormElement);
+        });
+        expect(mockSubmitEntry).toHaveBeenCalledTimes(1);
       });
-      expect(mockSubmitEntry).toHaveBeenCalledTimes(1);
-    });
 
-    it.each([
-      ["in lower case", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA backup of my private key"],
-      ["in upper case", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA BACKUP OF MY PRIVATE KEY"],
-    ])("does not flag an ssh public key whose comment mentions a private key %s", (_case, value) => {
-      render(<SshKeyForm mode="create" variant="dialog" />);
-      fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value } });
-      expect(screen.queryByTestId("public-key-warning")).toBeNull();
-      expect(screen.getByTestId("submit")).toBeEnabled();
-    });
+      it.each([
+        ["in lower case", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA backup of my private key"],
+        ["in upper case", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA BACKUP OF MY PRIVATE KEY"],
+      ["after the word send", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA do not send my private key"],
+      ])("does not flag an ssh public key whose comment mentions a private key %s", (_case, value) => {
+        render(<SshKeyForm mode="create" variant="dialog" />);
+        fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value } });
+        expect(screen.queryByTestId("public-key-warning")).toBeNull();
+        expect(screen.getByTestId("submit")).toBeEnabled();
+      });
 
-    it("shows no public key warning for an age recipient", () => {
-      render(<SshKeyForm mode="create" variant="dialog" />);
-      fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value: AGE_PUBLIC } });
-      expect(screen.queryByTestId("public-key-warning")).toBeNull();
+      it.each([
+        ["an age recipient", AGE_PUBLIC],
+        ["an SPKI public key in PEM", "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxyz\n-----END PUBLIC KEY-----"],
+        ["an Ed25519 SPKI body", "MCowBQYDK2VwAyEAxyz"],
+        ["an SSH2 public key", "---- BEGIN SSH2 PUBLIC KEY ----\nAAAAC3NzaC1lZDI1NTE5AAAA\n---- END SSH2 PUBLIC KEY ----"],
+      ])("shows no public key warning for %s", (_case, value) => {
+        render(<SshKeyForm mode="create" variant="dialog" />);
+        fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value } });
+        expect(screen.queryByTestId("public-key-warning")).toBeNull();
+        expect(screen.getByTestId("submit")).toBeEnabled();
+      });
     });
 
     it("accepts leading whitespace and a CRLF line ending on a single line", async () => {

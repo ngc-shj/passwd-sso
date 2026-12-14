@@ -76,15 +76,17 @@ Non-functional:
     - A key that parses sets `keyType`, `keySize` and `fingerprint`, sets `publicKey` when it derives one (OpenSSH, classic age), and sets `comment` when it carries one. A key that derives no public key (post-quantum age) leaves the public key field as it is, so a recipient typed by hand or stored with the entry stays.
     - A failed parse (either path) shows the warning and changes no field; `privateKey` keeps the pasted text (F3).
     - Clearing the private key clears `publicKey`, `keyType`, `keySize` and `fingerprint`; the comment stays.
-  - A public key field that contains private-key text (`containsAgeSecretKeyText` from the parser module, an upper-case `BEGIN … PRIVATE KEY` or `END … PRIVATE KEY` armor line in PEM, PGP or SSH2 style, a PuTTY `PuTTY-User-Key-File-` header or `Private-Lines:` section, or the base64 `openssh-key-v1` magic of an OpenSSH key body without armor) shows a warning and disables save (the submit handler refuses too), since the public key lands in the overview blob and behind "copy public key", outside the reprompt that guards `privateKey` (D17).
+  - A public key field that contains private-key text (`containsAgeSecretKeyText` from the parser module, a `BEGIN … PRIVATE KEY` or `END … PRIVATE KEY` armor line in PEM, PGP or SSH2 style in either case, a PuTTY `PuTTY-User-Key-File-` header or `Private-Lines:` section, or the start of a key body pasted without armor: OpenSSH, PKCS#1 RSA, PKCS#8 or Ed25519 PKCS#8) shows a warning and disables save (the submit handler refuses too), since the public key lands in the overview blob and behind "copy public key", outside the reprompt that guards `privateKey` (D17).
   - Only the latest parse may write state (a sequence counter drops results that settle after a newer paste or a clear).
   - Both fingerprint copy actions of the entry card and row are hidden when the stored `fingerprint` is null: the overflow-menu item and the inline quick-copy button (`entry-actions-menu.tsx`, `hasFingerprint`), so an age entry does not offer to copy nothing.
   - On unmount, state is not persisted; the secret is only in component state (accepted, see Considerations).
   - Acceptance:
     - age paste → `keyType` `"age"`, `publicKey` `age1…`, `fingerprint` `""` in state
-    - OpenSSH paste after age → age-derived fields cleared, OpenSSH values set
-    - truncated age paste → warning shown, `publicKey` `""`, save still enabled
-    - OpenSSH paste then broken key (null result and rejected parse) → all four derived fields and the auto-filled comment cleared
+    - OpenSSH paste after age → the OpenSSH values replace the age-derived fields
+    - truncated age paste → warning shown, key fields unchanged, save still enabled
+    - a key that fails to parse (null result or rejected parse) → warning shown, previous key fields kept (D16)
+    - clearing the private key → `publicKey`, `keyType`, `keySize`, `fingerprint` empty in the saved blob, comment kept, warning cleared
+    - edit mode, stored private key that is only whitespace → not parsed, stored fields kept
     - edit mode, unparseable stored key with stored `publicKey`/`keyType`/`keySize`/`fingerprint`/`comment` → all kept and saved
     - an OpenSSH parse that settles after a later age paste → ignored
     - post-quantum paste → `keyType` `"age"`, `publicKey` empty, no warning
@@ -95,7 +97,7 @@ Non-functional:
     - `password-card.test.tsx` and `password-row.test.tsx`: age entry (fingerprint null) → no fingerprint copy action
 
 - **C3** `SSH_KEY` blob and overview shape for age entries, as the form serialises it today (`||` → `null`).
-  - Blob: `privateKey` = the text as pasted (D3); `publicKey` = `age1…` (classic) or, for post-quantum, the recipient typed for that key or `null`; `keyType` = `"age"`; `keySize` = `null`; `fingerprint` = `null`; `passphrase` = `null`; `comment` = entered value or `null`.
+  - Blob: `privateKey` = the text as pasted (D3); `publicKey` = `age1…` (classic) or, for post-quantum, the public key field as it stands (D16) or `null` when empty; `keyType` = `"age"`; `keySize` = `null`; `fingerprint` = `null`; `passphrase` = `null`; `comment` = entered value or `null`.
   - Overview blob: `keyType`, `fingerprint` = `null`, `publicKey`, `comment` (form lines ~225-231).
   - No schema or migration change (blob is encrypted JSON; `keyType` is a free string in `src/lib/validations/share.ts`).
   - Consumer-flow walkthrough:

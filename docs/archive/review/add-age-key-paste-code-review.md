@@ -493,3 +493,15 @@ Prove-red (in-place mutation, restored by `diff`):
 | drop either S13 marker | its own case |
 
 R42 class `key-field pairing/restore`: closed by removing the mechanism, not by a guard. No form code remains that pairs fields with keys.
+
+## Round 7
+
+All three reviews ran on the simplified form (861b10efb). Functionality found no code bug.
+
+- **F-R7-1 / F-R7-2 Minor**: plan C2 acceptance and C3 still described the dropped model (a broken key clearing the fields; the post-quantum public key "typed for that key"). Rewritten to D16.
+- **S-R7-1 Minor**: the public key check missed lower-case armor and key bodies pasted without armor other than OpenSSH. The armor match is now case-insensitive but must follow its dashes (so "send my private key" in an ssh comment is not refused), and the bodies of PKCS#1 RSA, PKCS#8 and Ed25519 PKCS#8 keys are matched. SPKI public keys (PEM and Ed25519 body) and SSH2 public keys are pinned as not refused.
+- **T-R7-1 Major**: deleting `setKeySize(0)` from the clear survived; the clear test now saves and asserts the four key fields are null.
+- **T-R7-2…6 Minor**: surviving mutations killed with new cases: warning cleared by a clear, a rejected OpenSSH parse, a stored whitespace-only key not parsed, and fixtures that each carry one marker (END-only body, PuTTY header alone).
+- **T-R7-7…9 Minor**: test header, describe split ("key paste and key fields", nested "public key holding a secret") and one test name corrected.
+
+Prove-red: each of T1–T6 and the four check mutations (no `/i`, no DER marker, no Ed25519 marker, no dash anchor) turns exactly its new test red; the form was restored and checked with `diff`.

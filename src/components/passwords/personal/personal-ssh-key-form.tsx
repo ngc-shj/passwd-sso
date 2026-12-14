@@ -152,12 +152,15 @@ export function SshKeyForm({
 
   // A public key field holding private-key text would put the secret in the overview
   // blob and behind "copy public key", outside the reprompt that guards privateKey.
-  // Markers only private keys carry: upper-case BEGIN/END armor (a comment on an ssh-*
-  // line may say "private key"), PuTTY's file header and private section, and the
-  // base64 of OpenSSH's "openssh-key-v1" magic that starts a key body without armor.
+  // Markers only private keys carry: BEGIN/END armor after its dashes (a comment on an
+  // ssh-* line may say "private key"), PuTTY's file header and private section, and the
+  // starts of key bodies pasted without armor: OpenSSH's "openssh-key-v1" magic, a DER
+  // SEQUENCE opening with a version INTEGER (PKCS#1 RSA, PKCS#8; SPKI public keys open
+  // with a nested SEQUENCE instead), and Ed25519 PKCS#8.
   const publicKeyHoldsSecret =
     containsAgeSecretKeyText(publicKey) ||
-    /(?:BEGIN|END) [A-Z0-9 ]*PRIVATE KEY|PuTTY-User-Key-File-|Private-Lines:|b3BlbnNzaC1rZXktdjE/.test(publicKey);
+    /-{4,} ?(?:BEGIN|END) [A-Z0-9 ]*PRIVATE KEY/i.test(publicKey) ||
+    /PuTTY-User-Key-File-|Private-Lines:|b3BlbnNzaC1rZXktdjE|MII[A-Za-z0-9+/]{1,2}[AQgw]IBA|MC4CAQAwBQYDK2Vw/.test(publicKey);
 
   // Parse on initial load
   useEffect(() => {
