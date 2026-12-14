@@ -72,14 +72,11 @@ Non-functional:
 
 - **C2** Format routing and state in `personal-ssh-key-form.tsx`.
   - `applyParsedPrivateKey` branches once: `isAgeSecretKeyText(pem)` → `parseAgeSecretKey`; otherwise the existing `parseSshPrivateKey` path. Multi-line input is not routed to the age path (it fails the predicate) and shows the warning (F3). The change handler and the initial-load effect already call this function, so neither changes.
-  - On a failed parse (either path), the warning is set and `privateKey` keeps the pasted text (F3). `publicKey`, `keyType`, `keySize` and `fingerprint` are reset to `""`/`0` only when they hold values this form derived from an earlier successful parse; values loaded from the stored entry are kept (as on `main`), and so is a public key typed by hand (the public key is tracked separately from the other three because the user can edit it), so opening an entry whose key does not auto-parse (e.g. an imported RSA PEM) does not wipe its stored public key. A comment that a parse filled in is cleared when the key is replaced by one without a comment (or fails), unless the user edited it.
-  - The key fields are a function of the private key now in the field (D16):
-    - `publicKey`: a value typed by hand beside this key, else the one derived from it, else the stored one if this is the stored key, else (failed parse only) a value typed before any key, else empty. A value typed before any key goes to the next key that parses; clearing the private key drops it.
-    - `keyType`, `keySize`, `fingerprint`: derived from this key, else the stored values if this is the stored key, else empty.
-    - `comment`: the user's (stored or typed) until a key brings its own comment; from then on it follows the key in the field: that key's comment, the stored comment for the stored key, or none.
-  - So a key never shows another key's public key or metadata, and pasting the stored key back after any interim paste, clear or failed parse restores what was stored. These rules are checked over every sequence of up to three actions by the invariant test in `personal-ssh-key-form.test.tsx`.
-  - A public key field that contains private-key text (`containsAgeSecretKeyText` from the parser module, an upper-case `BEGIN … PRIVATE KEY` or `END … PRIVATE KEY` armor line in PEM, PGP or SSH2 style, or a `PuTTY-User-Key-File-` header) shows a warning and disables save (the submit handler refuses too), since the public key lands in the overview blob and behind "copy public key", outside the reprompt that guards `privateKey` (D17).
-  - Clearing the private key clears the four fields and releases the auto-filled comment (unless the user edited it).
+  - The key fields follow one rule, as on `main` (D16):
+    - A key that parses sets `keyType`, `keySize` and `fingerprint`, sets `publicKey` when it derives one (OpenSSH, classic age), and sets `comment` when it carries one. A key that derives no public key (post-quantum age) leaves the public key field as it is, so a recipient typed by hand or stored with the entry stays.
+    - A failed parse (either path) shows the warning and changes no field; `privateKey` keeps the pasted text (F3).
+    - Clearing the private key clears `publicKey`, `keyType`, `keySize` and `fingerprint`; the comment stays.
+  - A public key field that contains private-key text (`containsAgeSecretKeyText` from the parser module, an upper-case `BEGIN … PRIVATE KEY` or `END … PRIVATE KEY` armor line in PEM, PGP or SSH2 style, a PuTTY `PuTTY-User-Key-File-` header or `Private-Lines:` section, or the base64 `openssh-key-v1` magic of an OpenSSH key body without armor) shows a warning and disables save (the submit handler refuses too), since the public key lands in the overview blob and behind "copy public key", outside the reprompt that guards `privateKey` (D17).
   - Only the latest parse may write state (a sequence counter drops results that settle after a newer paste or a clear).
   - Both fingerprint copy actions of the entry card and row are hidden when the stored `fingerprint` is null: the overflow-menu item and the inline quick-copy button (`entry-actions-menu.tsx`, `hasFingerprint`), so an age entry does not offer to copy nothing.
   - On unmount, state is not persisted; the secret is only in component state (accepted, see Considerations).
@@ -223,9 +220,9 @@ Enforced by the same scanner in `age-key.guard.test.ts` (the real-file test), no
 1. Paste a single-line age key with a trailing newline and leading whitespace → trimmed, `age1…` shown.
 1a. Paste a post-quantum age key (`age-keygen` default) → accepted as `age`, no public key shown.
 2. Paste a single-line age key with a CRLF line ending → accepted.
-3. Paste a truncated age key → warning; save still allowed; no derived public key stored; not loaded by the CLI.
+3. Paste a truncated age key → warning; save still allowed; the key fields stay as they were; not loaded by the CLI.
 4. Paste a full `age-keygen` output file → warning; saved raw; not loaded by the CLI.
-5. Paste an OpenSSH key after an age key → age fields cleared; OpenSSH path runs.
+5. Paste an OpenSSH key after an age key → OpenSSH path runs and replaces the key fields.
 6. Edit an existing age entry → form loads, `initialData.privateKey` re-parsed via the age path.
 7. Run the CLI agent with an age entry and an OpenSSH entry → only OpenSSH loaded; age entry skipped silently.
 8. Run the CLI agent with an age-only vault → "No valid SSH keys could be loaded.", exit 1.

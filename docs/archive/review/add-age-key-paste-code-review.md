@@ -1,7 +1,7 @@
 # Code Review: add-age-key-paste
 
 Date: 2026-12-14
-Review rounds: 6 (full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 6 are recorded at the end.
+Review rounds: 6 (round 6 replaced the key-ownership model with main's rule; full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 6 are recorded at the end.
 
 ## Changes from Previous Round
 
@@ -459,3 +459,37 @@ The class "a key shows another key's public key or metadata, or the stored key d
 - Two Round 4 example tests pinned the old "keep a non-derived public key across a failed parse of another key" behaviour. They were rewritten to the new rule: an edited public key comes back with its own key, and a stored key shows its stored public key rather than one typed beside an interim key.
 
 R42 class `key-field pairing/restore`: member-set expanded 4× (Rounds 2–5). Closed by the mutation-verified invariant test in `src/components/passwords/personal/personal-ssh-key-form.test.tsx`. It was red-proven by G1–G7, G9 and QA5-1, and it runs in the root vitest suite (CI and the pre-PR `Test` step).
+
+## Round 6
+
+Functionality and security reviews ran on the Round 5 state; the testing review was stopped once the decision below made its target moot.
+
+- **F-R6-1 Major**: a public key typed and then blanked beside a key hid that key's derived public key when it was pasted again.
+- **F-R6-2 Minor**: a public key typed before any key overrode the public key a later key derives.
+- **F-R6-3 Minor**: an entry stored with a public key and no private key lost its fields after a failed paste and a clear.
+- **F-R6-4 Minor**: plan C2 still described the Round 4 failed-parse rule.
+- **S12 / F-R6-A1 Minor**: the per-key map of typed public keys held pasted private-key texts as keys for the life of the form.
+- **S13 Minor**: the private-key check missed an OpenSSH key body pasted without armor and the private section of a PuTTY file.
+- **S14 (adjacent, pre-existing)**: the comment field is not checked for private-key text; recorded with SC11 as a follow-up.
+
+### Decision: drop the key-ownership model
+
+F-R6-1 to F-R6-3 and S12 are all members of the Round 5 R42 class, found in the redesign meant to close it. The model of which key owns which public key and comment was the source of the class, and it held secrets in memory (S12). The user decided to replace it with a simple rule rather than patch it again: this feature stores and shows age keys, it does not need to model key ownership.
+
+- The form now follows `main`'s rule (D16, plan C2): a parsed key sets the fields it determines (`publicKey` only when it derives one), a failed parse changes nothing, a clear empties the four key fields. The stale-parse counter stays.
+- `typedPublicKeysRef`, `formCommentRef`, `showFieldsFor` and the stored-key comparison are removed, so F-R6-1 to F-R6-3 and S12 have no code left to apply to.
+- The invariant test of Round 5 and the 28 example tests that pinned ownership behaviour are removed: they specified the model that was dropped. Four example tests pin the new rule.
+- S13: `Private-Lines:` and `b3BlbnNzaC1rZXktdjE` were added to the check, each with a case.
+- F-R6-4: plan C2, scenarios 3 and 5, D12 (superseded) and D16 rewritten.
+
+Prove-red (in-place mutation, restored by `diff`):
+
+| Mutation | Red |
+|---|---|
+| a post-quantum key empties the public key | 3 tests (PQ keeps the field, typed recipient, stored recipient) |
+| no stale-parse guard | 3 out-of-order tests |
+| a clear does not bump the parse counter | parse settling after a clear |
+| a failed parse clears fields | failed parse keeps fields; stored RSA entry |
+| drop either S13 marker | its own case |
+
+R42 class `key-field pairing/restore`: closed by removing the mechanism, not by a guard. No form code remains that pairs fields with keys.

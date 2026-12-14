@@ -79,7 +79,7 @@ Deviations of the implementation from the finalized plan (`add-age-key-paste-pla
   - Reason: deriving the `age1pq1…` recipient would need `@noble/post-quantum`, which depends on `@noble/curves` and `@noble/hashes` 2.5.0 and would widen the dependency change.
 - The consequence is recorded as plan SC10.
 
-## D12. A failed parse clears only form-derived fields (Phase 3)
+## D12. A failed parse clears only form-derived fields (Phase 3; superseded by D16)
 
 - Plan C2 (Phase 1) reset `publicKey`, `keyType`, `keySize` and `fingerprint` on every failed parse.
 - This caused data loss for entries whose key does not auto-parse (for example imported RSA or PKCS#8 PEMs):
@@ -112,15 +112,14 @@ Deviations of the implementation from the finalized plan (`add-age-key-paste-pla
 
 - `profileCompatibleDesc` (en/ja) now names SSH private keys, their passphrases and age key entries among the omitted fields, so the D7 change is visible before export.
 
-## D16. The key fields are a function of the private key in the field
+## D16. The key fields follow main's rule; a post-quantum key leaves the public key alone
 
-- Plan C2 (before Phase 3 round 2): one "derived" flag covered `publicKey`, `keyType`, `keySize` and `fingerprint`, a failed parse cleared derived values, and a post-quantum parse set `publicKey` to `""`.
-- Actual: each settled parse (or a clear) recomputes the fields from the key now in the field. `publicKey` = typed beside this key > derived > stored (stored key only) > typed before any key (failed parse only) > empty; `keyType`/`keySize`/`fingerprint` = derived > stored (stored key only) > empty. Typed public keys are kept per private key (`typedPublicKeysRef`); a value typed before any key moves to the next key that parses and is dropped by a clear. The comment is the user's until a key brings one; then the form writes it (`formCommentRef`): that key's comment, the stored comment for the stored key, or empty.
-- Behaviour change from `main`: a failed parse of a key that is not the stored key now shows no public key or metadata, where `main` left the previous key's values in place. They come back when their own key is pasted again.
-- Why: rounds 2 to 5 each found another sequence in which flag-based tracking paired a key with another key's public key (rotation kept the old post-quantum recipient; a recipient typed before a derived key resurfaced on a later post-quantum key) or lost stored fields (re-pasting the stored key after a post-quantum key, a clear or a failed parse). Computing the fields from the key removes the class instead of patching members of it, and an exhaustive sequence test now pins it.
+- Rounds 2 to 6 of the code review tracked which key each public key, metadata value and comment belonged to (a "derived" flag, then fields recomputed from the key in the field, with typed public keys kept per private key). Every round found another action sequence the tracking got wrong, and the tracking itself kept pasted private-key texts in memory as map keys. In round 6 the user chose a simple rule instead: this feature stores and shows age keys; it does not need to model key ownership.
+- Actual (supersedes D12): the rule of `main`. A key that parses sets the fields it determines (`publicKey` only when it derives one, `comment` only when it carries one); a failed parse changes no field; a clear empties `publicKey`, `keyType`, `keySize` and `fingerprint`. A sequence counter still drops parses that settle after a newer paste or a clear.
+- Consequence, accepted: a post-quantum key pasted after another key keeps that key's public key in the field until the user edits it, and a failed parse leaves the previous key's metadata in place (as on `main`). The user sees both fields and can correct them.
 
 ## D17. The public key field refuses private-key text
 
 - Plan: no check on the public key field.
-- Actual: the personal form shows `publicKeyHoldsSecretWarning` under the public key and disables save (`submitDisabled`, with the submit handler refusing too) when the field contains an age identity (`containsAgeSecretKeyText` in `src/lib/crypto/age-key.ts`, same marker as the CLI guard), an upper-case `BEGIN … PRIVATE KEY` or `END … PRIVATE KEY` armor line (PEM, PGP `PRIVATE KEY BLOCK`, SSH2 `---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----`, or a paste that lost its BEGIN line), or a `PuTTY-User-Key-File-` header. It matches armor and file headers, not the phrase alone, so an `ssh-*` line whose comment mentions a private key is not refused. `SshKeyFields` gained an optional `publicKeyWarning` prop. The team form and other write paths are unchanged (SC1, SC11).
+- Actual: the personal form shows `publicKeyHoldsSecretWarning` under the public key and disables save (`submitDisabled`, with the submit handler refusing too) when the field contains an age identity (`containsAgeSecretKeyText` in `src/lib/crypto/age-key.ts`, same marker as the CLI guard), an upper-case `BEGIN … PRIVATE KEY` or `END … PRIVATE KEY` armor line (PEM, PGP `PRIVATE KEY BLOCK`, SSH2 `---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----`, or a paste that lost its BEGIN line), a PuTTY `PuTTY-User-Key-File-` header or `Private-Lines:` section, or `b3BlbnNzaC1rZXktdjE` (the base64 of OpenSSH's `openssh-key-v1` magic, which starts a key body pasted without armor; the PKCS#8 `MII` prefix is not matched because SPKI public keys share it). It matches armor and file headers, not the phrase alone, so an `ssh-*` line whose comment mentions a private key is not refused. `SshKeyFields` gained an optional `publicKeyWarning` prop. The team form and other write paths are unchanged (SC1, SC11).
 - Why: a post-quantum recipient can only be recorded by typing it, and `age-keygen` prints it next to the secret line, so a mis-paste would put the secret into the overview blob and behind "copy public key", outside `requireReprompt`.
