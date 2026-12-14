@@ -1,7 +1,7 @@
 # Code Review: add-age-key-paste
 
 Date: 2026-12-14
-Review rounds: 6 (round 6 replaced the key-ownership model with main's rule; full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 6 are recorded at the end.
+Review rounds: 9 (round 6 replaced the key-ownership model with main's rule; full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 9 are recorded at the end.
 
 ## Changes from Previous Round
 
@@ -517,3 +517,13 @@ Reviews of the Round 7 delta (bd53af0bc). Functionality found no false positive 
 Prove-red: `[AQgw]`→`[Qw]`, `[AQgw]`→`.`, `-{4}`→`-`, dropping the one-byte or short-form alternative each turn their new tests red; the form was restored and checked with `diff`.
 
 Scope stop: the check now covers the unencrypted formats `ssh-keygen` and `openssl` produce. Further formats would be denylist growth without a matching risk (the user has to mis-paste, and the data stays E2E-encrypted), so no further markers are planned.
+
+## Round 9
+
+Reviews of the Round 8 delta (cd85e1b7f). Functionality and security found no issue: 2,359 generated public keys (ssh-keygen, openssl, node, gpg, age) were never refused, every unencrypted private key from `ssh-keygen` and node was refused whole, as a bare body, joined onto one line and as its first line, and both regexes stay linear (1 MB adversarial inputs: at most 9.3 ms).
+
+- **T-R9-1…4 Minor**: surviving mutations killed with new cases: an Ed448 PKCS#8 body (`MEcCAQA`), the near misses `MIIxAIBA`, `MIFxAgEA`, `MIGHAgEC`, `MZcCAQA` and `MHcCAQI`, and two comments with dashes but no armor ("a--begin private key note", "----- private key notes").
+
+Prove-red: `M[A-H]`→`M[CH]`, `{2}`→`{1,2}`, `MI[GH]`→`MI[A-Z]`, `AgE[AB]`→`AgE[A-Z]`, `M[A-H]`→`M[A-Z]`, `CAQ[AE]`→`CAQ[A-Z]`, `-{4}`→`-{2}` and an optional `(BEGIN|END)` each turn their new test red; the form was restored and checked with `diff`.
+
+Test-only changes; no behaviour changed, so the loop ends here.

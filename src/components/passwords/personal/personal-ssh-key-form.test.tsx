@@ -702,6 +702,7 @@ describe("SshKeyForm", () => {
         ["an EC (PKCS#8, P-256) key body without armor", "MIGHAgEAMBMGByqGSM49AgEG"],
         ["an EC (SEC1, P-521) key body without armor", "MIHcAgEBBEIBxyz"],
         ["an Ed25519 PKCS#8 key body without armor", "MC4CAQAwBQYDK2VwBCIEIA"],
+        ["an Ed448 PKCS#8 key body without armor", "MEcCAQAwBQYDK2VxBDsE"],
         ["a PGP private key block", "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOYBF..."],
         ["an SSH2 (RFC 4716 style) private key", "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\nP2/56wAAA..."],
         ["an OpenSSH key body without its armor lines", "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ"],
@@ -738,6 +739,8 @@ describe("SshKeyForm", () => {
         ["in upper case", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA BACKUP OF MY PRIVATE KEY"],
         ["after the word send", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA do not send my private key"],
         ["after a single dash", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA front-end private key"],
+        ["after two dashes", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA a--begin private key note"],
+        ["after dashes without begin or end", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA ----- private key notes"],
       ])("does not flag an ssh public key whose comment mentions a private key %s", (_case, value) => {
         render(<SshKeyForm mode="create" variant="dialog" />);
         fireEvent.change(screen.getByLabelText("public-key-input"), { target: { value } });
@@ -751,7 +754,13 @@ describe("SshKeyForm", () => {
         ["an Ed25519 SPKI body", "MCowBQYDK2VwAyEAxyz"],
         ["an EC (P-256) SPKI body", "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE"],
         ["an EC (P-521) SPKI body", "MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQ"],
+        // Near misses of the DER markers, one character off each.
         ["a near miss of the DER marker", "MIIEvRIBAxyz"],
+        ["a one-character DER length", "MIIxAIBAxyz"],
+        ["a near miss of the one-byte length marker", "MIFxAgEAxyz"],
+        ["a near miss of the one-byte length version", "MIGHAgECxyz"],
+        ["a near miss of the short length marker", "MZcCAQAxyz"],
+        ["a near miss of the short length version", "MHcCAQIxyz"],
         ["an SSH2 public key", "---- BEGIN SSH2 PUBLIC KEY ----\nAAAAC3NzaC1lZDI1NTE5AAAA\n---- END SSH2 PUBLIC KEY ----"],
       ])("shows no public key warning for %s", (_case, value) => {
         render(<SshKeyForm mode="create" variant="dialog" />);
