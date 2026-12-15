@@ -1,7 +1,7 @@
 # Code Review: add-age-key-paste
 
 Date: 2026-12-14
-Review rounds: 11 (round 6 replaced the key-ownership model with main's rule; full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 11 are recorded at the end.
+Review rounds: 12 (round 6 replaced the key-ownership model with main's rule; full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 12 are recorded at the end.
 
 ## Changes from Previous Round
 
@@ -554,3 +554,14 @@ Manual testing on gx10 showed an empty public key for the usual key: age-keygen 
 Prove-red (orchestrator and testing review): PQ HRP `age`, X25519 for PQ, a random keygen, the encode limit below 1959, the form skipping the age public key, and keeping a prior `age1pq…` value each turn tests red. Equivalent survivors: limit exactly 1959, an upper-case HRP (bech32 lowercases it), the old `!== null` guard.
 
 S11-1 changes how key material is handled, so a Round 12 reviews the fix.
+
+## Round 12
+
+All three reviews ran on the Round 11 fix (9767dbd01).
+
+- Functionality: no findings. `getPublicKey` is `keygen` plus a wipe of its seed copy in 0.7.1, so the bytes are the same; it matched `age-keygen -y` for new classic and post-quantum keys, and `secret.fill(0)` clobbers nothing still in use (both libraries copy or only read the seed).
+- Testing: no findings. Both Round 11 survivors are killed; moving the wipe before the derivation turns 20 tests red. Removing the wipe or going back to `keygen` is not observable without asserting library internals, so it stays untested.
+- Security: S11-1 resolved (the library's seed copy is now wiped; checked in the source and by hooking `fill`). **S12-1 Minor, accepted**: the bech32 word array (`decoded.words`) holds the same secret and is not wiped.
+  - Anti-Deferral: worst case, a heap reader recovers the secret from that array; likelihood negligible, because the same secret also sits in immutable strings (the pasted text and React state) that no code can wipe, so wiping the array removes no reachable copy. Cost to fix: one line, but every further key-material line reopens a review round for no change in exposure. Zeroing here is best-effort by nature; the user's direction is to keep these rules simple. Library-internal residue (ML-KEM noise buffers, the clamped X25519 scalar) is upstream and unchanged.
+
+No open findings. The review ends here.
