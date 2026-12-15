@@ -73,6 +73,7 @@ export async function parseAgeSecretKey(text: string): Promise<ParsedAgeSecretKe
     if (!decoded || decoded.prefix !== variant.hrp) return null;
     // fromWords throws on non-zero padding; the catch below turns that into null.
     const secret = bech32.fromWords(decoded.words);
+    decoded.words.fill(0);
     if (secret.length !== SECRET_BYTES) return null;
 
     const recipient = variant.recipientBytes(secret);
