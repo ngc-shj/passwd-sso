@@ -1,7 +1,7 @@
 # Code Review: add-age-key-paste
 
 Date: 2026-12-14
-Review rounds: 12 (round 6 replaced the key-ownership model with main's rule; full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 12 are recorded at the end.
+Review rounds: 13 (round 6 replaced the key-ownership model with main's rule; full re-review of all deliverables on Opus; plan, plan review and Phase-2 orchestration had run on a weaker model). Rounds 2 to 13 are recorded at the end.
 
 ## Changes from Previous Round
 
@@ -564,3 +564,14 @@ All three reviews ran on the Round 11 fix (9767dbd01).
 - Security: S11-1 resolved (the library's seed copy is now wiped; checked in the source and by hooking `fill`). **S12-1 Minor**: the bech32 word array (`decoded.words`) holds the same secret and was not wiped. First recorded as accepted (the same secret also sits in immutable strings no code can wipe); the user asked to fix it, so `decoded.words.fill(0)` now runs right after `fromWords`. Wiping it before `fromWords` turns 8 tests red, so the placement is pinned; its presence is not observable without asserting internals. Library-internal residue (ML-KEM noise buffers, the clamped X25519 scalar) is upstream and unchanged.
 
 The S12-1 fix touches key material, so a Round 13 reviews it.
+
+## Round 13
+
+All three reviews ran on the S12-1 fix (67222975d).
+
+- Functionality: no findings. In `@scure/base` 2.5.1 `fromWords` copies the words into new buffers and returns a fresh array, and `decodeUnsafe` builds a new `words` array on every call (no caching, not frozen), so the wipe cannot change `secret` or a later parse. New classic and post-quantum keys parsed repeatedly still matched `age-keygen -y`.
+- Security: no findings.
+- Testing: no findings. Wiping the words before `fromWords` turns 28 tests red (8 unit, 20 form); removing the wipe is not observable without asserting library internals, so it stays untested.
+- Adjacent note (functionality, testing): when `fromWords` throws (checksum-valid text with non-zero padding, not a key) the words are not wiped, nor are the library's own intermediate buffers. Not acted on: such text is not a valid key, and the same text stays in immutable strings anyway; this is the residue Round 12 already accepted.
+
+No findings remain, so the review ends here.
