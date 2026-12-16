@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  SA_TOKEN_SCOPES,
+  SA_TOKEN_ISSUABLE_SCOPES,
   MAX_SA_TOKEN_EXPIRY_DAYS,
 } from "@/lib/constants/auth/service-account";
 import { NAME_MAX_LENGTH } from "./common";
@@ -24,7 +24,7 @@ export const serviceAccountUpdateSchema = z.object({
 
 export const saTokenCreateSchema = z.object({
   name: z.string().min(1).max(NAME_MAX_LENGTH),
-  scope: z.array(z.enum(SA_TOKEN_SCOPES)).min(1)
+  scope: z.array(z.enum(SA_TOKEN_ISSUABLE_SCOPES)).min(1)
     .transform((v) => [...new Set(v)]),
   expiresAt: z.coerce.date().refine(
     // Elapsed time, not a server-local calendar step (setDate), so the bound

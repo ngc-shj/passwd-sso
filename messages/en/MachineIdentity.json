@@ -134,6 +134,7 @@
   "arJitToken": "JIT access token",
   "arJitTokenWarning": "This token cannot be shown again. Copy it now.",
   "arJitTokenTtl": "This token expires when the approved scope's TTL elapses.",
+  "arJitTokenScopes": "Scopes granted to this token",
   "arJitTokenUnavailable": "Request approved, but the access token could not be shown. Revoke it from the service account's tokens, then approve a new request.",
   "arCreate": "New Request",
   "arCreateTitle": "Create Access Request",

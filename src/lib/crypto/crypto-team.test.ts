@@ -966,4 +966,59 @@ describe("crypto-team", () => {
       ).rejects.toThrow();
     });
   });
+
+  describe("team key wrap known-answer vector", () => {
+    // Frozen output of wrapTeamKeyForMember. Round-trip tests cannot catch a
+    // change to the HKDF info, salt use or AAD made identically on both sides;
+    // this pins the wire format.
+    const KAT = {
+      memberPrivateJwk: {
+        kty: "EC",
+        crv: "P-256",
+        x: "BUnfzvL6AFdVRUIrl4L8yVk17NQujVCXYdJntTc5Trs",
+        y: "wkn9DqcgAjDEI_Lqa1oNQS-pDeNS34LvuYC098SBRmw",
+        d: "liK4KCgUwrbIs0UTEhhShRQ90Jmgauj0HKne5lRSZZY",
+      },
+      ephemeralPublicKey:
+        '{"key_ops":[],"ext":true,"kty":"EC","x":"8xMyzoeEp8vrPlqO38VG3Y0zKmHG8F60vgey7JJwM4g","y":"9qoQgT3uJc6dRnEjlMj160kqZ3B_0oe47_mvJttmsi0","crv":"P-256"}',
+      hkdfSalt: "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      teamKey: "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      ctx: { teamId: "team-kat", toUserId: "user-kat", keyVersion: 3, wrapVersion: 1 },
+      enc: {
+        ciphertext: "cf698fad0d0eb94697261b23a20167d4fb2147123e088db1742db864ba798b3c",
+        iv: "89bd4df07386cb9d2808d935",
+        authTag: "556a20dafef181ef7d87484c6f55c297",
+      },
+    };
+
+    async function memberKey(): Promise<CryptoKey> {
+      return crypto.subtle.importKey(
+        "jwk",
+        KAT.memberPrivateJwk,
+        { name: "ECDH", namedCurve: "P-256" },
+        false,
+        ["deriveKey", "deriveBits"],
+      );
+    }
+
+    it("unwrapTeamKey opens the frozen wrap to the known team key", async () => {
+      const teamKey = await unwrapTeamKey(
+        KAT.enc,
+        KAT.ephemeralPublicKey,
+        await memberKey(),
+        KAT.hkdfSalt,
+        KAT.ctx,
+      );
+      expect(hexEncode(teamKey)).toBe(KAT.teamKey);
+    });
+
+    it("the frozen wrap does not open under a different wrap context", async () => {
+      await expect(
+        unwrapTeamKey(KAT.enc, KAT.ephemeralPublicKey, await memberKey(), KAT.hkdfSalt, {
+          ...KAT.ctx,
+          keyVersion: 4,
+        }),
+      ).rejects.toThrow();
+    });
+  });
 });

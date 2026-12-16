@@ -153,7 +153,7 @@ describe("Scenario 1: Full JIT workflow", () => {
     const createdRequest = {
       id: REQUEST_ID,
       serviceAccountId: SA_ID,
-      requestedScope: "passwords:read,passwords:list",
+      requestedScope: "vault:status,grants:read",
       justification: "Automated incident response",
       status: "PENDING",
       expiresAt: new Date(Date.now() + MS_PER_HOUR),
@@ -167,7 +167,7 @@ describe("Scenario 1: Full JIT workflow", () => {
       {
         body: {
           serviceAccountId: SA_ID,
-          requestedScope: ["passwords:read", "passwords:list"],
+          requestedScope: ["vault:status", "grants:read"],
           justification: "Automated incident response",
           expiresInMinutes: 60,
         },
@@ -188,7 +188,7 @@ describe("Scenario 1: Full JIT workflow", () => {
       id: REQUEST_ID,
       tenantId: "a0000000-0000-4000-8000-000000000001",
       serviceAccountId: SA_ID,
-      requestedScope: "passwords:read,passwords:list",
+      requestedScope: "vault:status,grants:read",
       status: "PENDING",
       expiresAt: new Date(Date.now() + MS_PER_HOUR),
       serviceAccount: { isActive: true },
@@ -204,7 +204,7 @@ describe("Scenario 1: Full JIT workflow", () => {
       tokenHash: "hashed-token",
       prefix: "sa_abcd",
       name: `JIT-${REQUEST_ID.slice(0, 8)}`,
-      scope: "passwords:read,passwords:list",
+      scope: "vault:status,grants:read",
       expiresAt,
     });
     mockAccessRequestUpdateMany.mockResolvedValue({ count: 1 });
@@ -304,7 +304,7 @@ describe("Scenario 3: Double approval prevention", () => {
       id: REQUEST_ID,
       tenantId: "a0000000-0000-4000-8000-000000000001",
       serviceAccountId: SA_ID,
-      requestedScope: "passwords:read",
+      requestedScope: "vault:status",
       status: "PENDING",
       expiresAt: new Date(Date.now() + MS_PER_HOUR),
       serviceAccount: { isActive: true },
@@ -321,7 +321,7 @@ describe("Scenario 3: Double approval prevention", () => {
       tokenHash: "hashed-token",
       prefix: "sa_abcd",
       name: `JIT-${REQUEST_ID.slice(0, 8)}`,
-      scope: "passwords:read",
+      scope: "vault:status",
       expiresAt,
     });
     mockAccessRequestUpdate.mockResolvedValue({});
@@ -367,7 +367,7 @@ describe("Scenario 4: Inactive SA JIT rejection", () => {
     const req = createRequest("POST", "http://localhost/api/tenant/access-requests", {
       body: {
         serviceAccountId: SA_ID,
-        requestedScope: ["passwords:read"],
+        requestedScope: ["vault:status"],
       },
     });
     const res = await createAccessRequest(req);
@@ -386,7 +386,7 @@ describe("Scenario 4: Inactive SA JIT rejection", () => {
       id: REQUEST_ID,
       tenantId: "a0000000-0000-4000-8000-000000000001",
       serviceAccountId: SA_ID,
-      requestedScope: "passwords:read",
+      requestedScope: "vault:status",
       status: "PENDING",
       expiresAt: new Date(Date.now() + MS_PER_HOUR),
       serviceAccount: { isActive: false },
@@ -419,7 +419,7 @@ describe("Scenario 5: Expired access request rejection (regression)", () => {
       id: REQUEST_ID,
       tenantId: "a0000000-0000-4000-8000-000000000001",
       serviceAccountId: SA_ID,
-      requestedScope: "passwords:read",
+      requestedScope: "vault:status",
       status: "PENDING",
       // Expired 1 minute ago — must be rejected even though status is PENDING.
       expiresAt: new Date(Date.now() - 60_000),
@@ -450,7 +450,7 @@ describe("Scenario 5: Expired access request rejection (regression)", () => {
       id: REQUEST_ID,
       tenantId: "a0000000-0000-4000-8000-000000000001",
       serviceAccountId: SA_ID,
-      requestedScope: "passwords:read",
+      requestedScope: "vault:status",
       status: "PENDING",
       expiresAt: new Date(now), // exactly now
       serviceAccount: { isActive: true },

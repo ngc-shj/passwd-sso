@@ -18,12 +18,25 @@ export const SA_TOKEN_SCOPE = {
   TEAM_PASSWORDS_READ: "team:passwords:read",
   TEAM_PASSWORDS_WRITE: "team:passwords:write",
   ACCESS_REQUEST_CREATE: "access-request:create",
+  GRANTS_READ: "grants:read",
 } as const;
 
 export type SaTokenScope =
   (typeof SA_TOKEN_SCOPE)[keyof typeof SA_TOKEN_SCOPE];
 
 export const SA_TOKEN_SCOPES = Object.values(SA_TOKEN_SCOPE);
+
+/**
+ * Scopes that new tokens and JIT requests may carry. The remaining
+ * SA_TOKEN_SCOPES values authorise no route for a service account (the /api/v1
+ * routes refuse a null userId), so they stay parseable for stored tokens but
+ * are no longer issued.
+ */
+export const SA_TOKEN_ISSUABLE_SCOPES = [
+  SA_TOKEN_SCOPE.VAULT_STATUS,
+  SA_TOKEN_SCOPE.ACCESS_REQUEST_CREATE,
+  SA_TOKEN_SCOPE.GRANTS_READ,
+] as const;
 
 /** Scopes that must never be issued on a service account token */
 export const SA_TOKEN_FORBIDDEN_SCOPES = [

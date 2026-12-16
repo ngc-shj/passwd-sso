@@ -217,6 +217,7 @@ const NOT_CONTAINABLE: NotContainable = {
   AccessRequest: "the issued token goes to the approver, not the requester's creator relation",
   MasterKeyRotation: "operator-driven master-key rotation; not a member's foothold",
   TeamWebhook: "team domain: paused at delivery once its creator lost team authority, #1043",
+  ServiceAccountEntryGrant: "a grant binds a service account to a team entry and is read through that SA's token, not through its creator; createdById / refreshedById are provenance (service-account-entry-grants plan C9: not a departure foothold)",
 };
 
 /**
@@ -233,6 +234,7 @@ const FK_LESS_UUID: Readonly<Record<string, string>> = {
   "McpRefreshToken.familyId": "rotation family id grouping one token's refresh chain; names no user",
   "TeamPasswordEntry.itemKeyId": "id of the item key that wraps the entry; a key reference, not a user",
   "TeamPasswordEntryHistory.itemKeyId": "id of the item key that wraps the history row; a key reference, not a user",
+  "ServiceAccountEntryGrant.itemKeyId": "id of the item key the grant wraps; a key reference, not a user",
   "Attachment.cekItemKeyId": "id of the item key that wraps the attachment key; a key reference, not a user",
   "AuditLog.userId": "the actor recorded for provenance; the row is a record, not a credential that acts",
   "AuditLog.outboxId": "id of the outbox row the log was drained from; names no user",

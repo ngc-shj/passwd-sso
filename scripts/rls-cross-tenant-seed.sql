@@ -271,6 +271,26 @@ INSERT INTO team_password_entries (id, tenant_id, team_id, created_by_id, update
   ('00000000-0000-0000-0000-0000000000A7', '00000000-0000-0000-0000-0000000000A0', '00000000-0000-0000-0000-0000000000A2', '00000000-0000-0000-0000-0000000000A1', '00000000-0000-0000-0000-0000000000A1', 'tb-a', 'aabbccddeeff00112233aabb', 'aabbccddeeff00112233aabbccddeeff', 'tov-a', 'aabbccddeeff00112233aabb', 'aabbccddeeff00112233aabbccddeeff', NOW()),
   ('00000000-0000-0000-0000-0000000000B7', '00000000-0000-0000-0000-0000000000B0', '00000000-0000-0000-0000-0000000000B2', '00000000-0000-0000-0000-0000000000B1', '00000000-0000-0000-0000-0000000000B1', 'tb-b', 'aabbccddeeff00112233aabb', 'aabbccddeeff00112233aabbccddeeff', 'tov-b', 'aabbccddeeff00112233aabb', 'aabbccddeeff00112233aabbccddeeff', NOW());
 
+-- A grant is written only for an ItemKey v1+ entry of the SA's own team, and
+-- the SA must hold the key the grant names (sa_entry_grant_guard), so the
+-- parents are brought to that state first.
+UPDATE team_password_entries SET item_key_version = 1, item_key_id = '00000000-0000-0000-0000-0000000000A8' WHERE id = '00000000-0000-0000-0000-0000000000A7';
+UPDATE team_password_entries SET item_key_version = 1, item_key_id = '00000000-0000-0000-0000-0000000000B8' WHERE id = '00000000-0000-0000-0000-0000000000B7';
+UPDATE service_accounts SET team_id = '00000000-0000-0000-0000-0000000000A2',
+  ecdh_public_key = '{"crv":"P-256","kty":"EC","x":"rls-x-a","y":"seed"}',
+  ecdh_public_key_fingerprint = encode(sha256(convert_to('{"crv":"P-256","kty":"EC","x":"rls-x-a","y":"seed"}', 'UTF8')), 'hex'),
+  ecdh_public_key_registered_at = NOW()
+  WHERE id = '00000000-0000-0000-0000-0000000000A3';
+UPDATE service_accounts SET team_id = '00000000-0000-0000-0000-0000000000B2',
+  ecdh_public_key = '{"crv":"P-256","kty":"EC","x":"rls-x-b","y":"seed"}',
+  ecdh_public_key_fingerprint = encode(sha256(convert_to('{"crv":"P-256","kty":"EC","x":"rls-x-b","y":"seed"}', 'UTF8')), 'hex'),
+  ecdh_public_key_registered_at = NOW()
+  WHERE id = '00000000-0000-0000-0000-0000000000B3';
+
+INSERT INTO service_account_entry_grants (id, tenant_id, team_id, service_account_id, entry_id, item_key_id, recipient_key_fingerprint, ephemeral_public_key, hkdf_salt, encrypted_item_key, item_key_iv, item_key_auth_tag, wrap_version, created_by_id, updated_at) VALUES
+  (gen_random_uuid(), '00000000-0000-0000-0000-0000000000A0', '00000000-0000-0000-0000-0000000000A2', '00000000-0000-0000-0000-0000000000A3', '00000000-0000-0000-0000-0000000000A7', '00000000-0000-0000-0000-0000000000A8', encode(sha256(convert_to('{"crv":"P-256","kty":"EC","x":"rls-x-a","y":"seed"}', 'UTF8')), 'hex'), 'eph-a', 'aabbccddeeff00112233aabbccddeeff00112233aabbccddeeff00112233aabb', 'eik-a', 'aabbccddeeff00112233aabb', 'aabbccddeeff00112233aabbccddeeff', 1, '00000000-0000-0000-0000-0000000000A1', NOW()),
+  (gen_random_uuid(), '00000000-0000-0000-0000-0000000000B0', '00000000-0000-0000-0000-0000000000B2', '00000000-0000-0000-0000-0000000000B3', '00000000-0000-0000-0000-0000000000B7', '00000000-0000-0000-0000-0000000000B8', encode(sha256(convert_to('{"crv":"P-256","kty":"EC","x":"rls-x-b","y":"seed"}', 'UTF8')), 'hex'), 'eph-b', 'aabbccddeeff00112233aabbccddeeff00112233aabbccddeeff00112233aabb', 'eik-b', 'aabbccddeeff00112233aabb', 'aabbccddeeff00112233aabbccddeeff', 1, '00000000-0000-0000-0000-0000000000B1', NOW());
+
 -- ---------------------------------------------------------------------------
 -- Level 5: depend on password_entries / team_password_entries
 -- ---------------------------------------------------------------------------

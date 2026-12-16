@@ -234,3 +234,33 @@ Planning closed after Round 5 by the user's decision (2026-12-17). The three Min
   - Cost to fix: none now; Phase 2 writes the cells.
 - **What settles it**: the three approve cells green, each clause red-proved.
 - **Orchestrator sign-off**: acceptable-risk exception satisfied.
+
+## Implementation Checklist
+
+Derived in Phase 2 Step 2-1 from the contracts and the review rounds' code reads.
+
+Files to add
+- `prisma/migrations/<ts>_service_account_entry_grants/migration.sql` (C1: columns, table, enum, I3, I4, RLS, grants, repair)
+- `src/lib/crypto/crypto-sa-grant.ts` (+ test), `cli/src/lib/crypto-sa-grant.ts` (+ test), `cli/src/__tests__/fixtures/sa-grant-vectors.json`, `scripts/generate-sa-grant-vectors.mjs`, `src/__tests__/sa-grant-parity.test.ts`, `scripts/__tests__/sa-grant-vectors-ci-filter.test.mjs`
+- `src/lib/team/sa-grant-status.ts` (`classifySaGrant`, + test)
+- Routes: `src/app/api/tenant/service-accounts/[id]/public-key/route.ts`, `src/app/api/teams/[teamId]/service-accounts/route.ts`, `src/app/api/teams/[teamId]/sa-grants/route.ts`, `src/app/api/teams/[teamId]/passwords/[id]/sa-grants/route.ts`, `.../sa-grants/[grantId]/route.ts`, `src/app/api/v1/sa/grants/route.ts`, `src/app/api/v1/sa/grants/[entryId]/route.ts` (each + test)
+- `cli/src/lib/secret-store.ts`, `cli/src/commands/sa.ts` (+ tests)
+- Integration tests under `src/__tests__/db-integration/` (grant guard/invalidation, races, repair migration, SA fetch audit failure)
+- UI components for SA public-key panel, machine-access panel, grant/refresh dialogs (+ component tests)
+
+Files to modify
+- `prisma/schema.prisma`; `src/lib/crypto/crypto-team.ts` (`deriveEcdhAesKey`) + KAT in `crypto-team.test.ts`; `src/lib/crypto/crypto-aad.ts`; `cli/src/lib/crypto-aad.ts`
+- `src/lib/auth/session/v1-auth.ts` (+ `v1-auth.test.ts`); `src/lib/constants/auth/service-account.ts` (`GRANTS_READ`, `SA_TOKEN_ISSUABLE_SCOPES`); `src/lib/validations/service-account.ts`; `src/app/api/tenant/access-requests/route.ts`; `src/app/api/tenant/access-requests/[id]/approve/route.ts`; `src/app/api/tenant/service-accounts/route.ts` (team check) and `[id]/route.ts` (key fields)
+- `src/lib/constants/audit/audit.ts`; `messages/{en,ja}/AuditLog.json` and feature message files; API error codes + i18n; `src/lib/openapi-spec.ts`; `CLAUDE.md` endpoint tables
+- UI: `service-account-card.tsx`, `access-request-card.tsx`, team entry detail, team settings, rotation dialog, member removal
+- CLI: `cli/src/lib/secrets-config.ts`, `cli/src/commands/run.ts`, `cli/src/commands/env.ts`, `cli/src/index.ts`
+- Gates/manifests: `scripts/rls-cross-tenant-tables.manifest`, `scripts/rls-cross-tenant-verify.sql`, `scripts/checks/{db-grants-manifest.json,app-role-denied-privileges.json,aad-scope-manifest.json,aad-golden-vectors.json,route-policy-manifest.json,bearer-passkey-gate-manifest.json,fail-closed-manifest.txt,stepup-route-paths.json,check-cli-shell-safety.mjs}`, `docs/security/crypto-domain-ledger.md`, grant-evidence baseline, `.github/workflows/ci.yml` app filter
+
+Shared utilities to reuse (not reimplement)
+- Crypto: `generateECDHKeyPair` / `importPublicKey` / `exportPublicKey` (`crypto-emergency.ts`), `deriveItemEncryptionKey`, `buildTeamEntryAAD`, `itemKeyIdsMatch` (`src/lib/team/team-item-key`)
+- Auth/HTTP: `validateV1Auth`, `authOrToken`, `requireTeamPermission`, `requireRecentCurrentAuthMethod`, `enforceAccessRestriction`, `withRequestLog`, `parseBody`, `errorResponse`/`notFound`/`rateLimited`, `withTeamTenantRls`/`withTenantRls`
+- Audit: `logAuditInTx`, `enqueueAuditInTx`, `teamAuditBase`
+- Rate limiting: `src/lib/security/rate-limiters.ts` pattern; CLI `secure-file.ts`, `redirect-refusal.ts`, `blocked-keys.ts`
+- Tests: `team-key-recipient-binding.integration.test.ts` conventions, `withFailingAudit` (from `departed-member-followups.integration.test.ts`), `redProofOverride` (from `session-revocation-residue-migration.integration.test.ts`)
+
+CI gate parity (Step 2-1 item 7): CI runs 25 extracted gates (`extract-ci-checks.sh`); the `npm run check:*`, lint, typecheck and `typecheck:test` gates are run locally in Step 2-4 alongside `scripts/pre-pr.sh`. Terraform, license and npm-audit gates are unaffected by this diff (no infra or dependency change).

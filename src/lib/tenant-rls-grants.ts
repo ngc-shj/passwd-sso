@@ -54,6 +54,7 @@ export const MODEL_TABLE = {
   adminVaultReset: "admin_vault_resets",
   masterKeyRotation: "master_key_rotations",
   serviceAccount: "service_accounts",
+  serviceAccountEntryGrant: "service_account_entry_grants",
   serviceAccountToken: "service_account_tokens",
   operatorToken: "operator_tokens",
   tenantClaim: "tenant_claims",

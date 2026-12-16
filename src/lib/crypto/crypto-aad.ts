@@ -20,6 +20,7 @@
  *   "EM" — Emergency escrow wrap  (grantId, ownerId, granteeId, keyVersion, wrapVersion)
  *   "WH" — Webhook secret         (tableName, vN, webhookId, tenantId, [teamId])
  *   "AC" — Account OAuth token    (userId, provider, providerAccountId)
+ *   "SG" — Service-account entry grant wrap (teamId, entryId, serviceAccountId, itemKeyId, wrapVersion)
  *
  * This module is the single registry for AAD construction: buildAADBytes is
  * module-private, so every AAD value in the codebase originates from a named
@@ -40,6 +41,7 @@ const SCOPE_ADMIN_RESET = "AR";
 const SCOPE_EMERGENCY = "EM";
 const SCOPE_WEBHOOK = "WH";
 const SCOPE_ACCOUNT_TOKEN = "AC";
+const SCOPE_SA_GRANT = "SG";
 
 /**
  * Vault entry sub-blob selector used by Personal (PV) and Team (OV) AAD
@@ -345,6 +347,31 @@ export function buildAccountTokenAAD(aad: AccountTokenAad): Uint8Array {
     aad.userId,
     aad.provider,
     aad.providerAccountId,
+  ]);
+}
+
+/**
+ * Build AAD for a service-account entry grant wrap (scope "SG"): an ItemKey
+ * wrapped to a service account's ECDH key.
+ *
+ * Binds the wrap to its team, entry, service account and the ItemKey it
+ * carries, so a grant cannot be transplanted to another entry, service
+ * account or ItemKey. wrapVersion enables a later algorithm migration.
+ */
+export interface SaGrantWrapContext {
+  teamId: string;
+  entryId: string;
+  serviceAccountId: string;
+  itemKeyId: string;
+  wrapVersion: number;
+}
+export function buildSaGrantWrapAAD(ctx: SaGrantWrapContext): Uint8Array {
+  return buildAADBytes(SCOPE_SA_GRANT, 5, [
+    ctx.teamId,
+    ctx.entryId,
+    ctx.serviceAccountId,
+    ctx.itemKeyId,
+    String(ctx.wrapVersion),
   ]);
 }
 

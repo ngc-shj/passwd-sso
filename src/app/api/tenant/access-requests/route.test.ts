@@ -94,7 +94,7 @@ vi.mock("@/lib/auth/policy/access-restriction", () => ({
 import { GET, POST } from "@/app/api/tenant/access-requests/route";
 import { TenantAuthError } from "@/lib/auth/access/tenant-auth";
 import { MS_PER_HOUR } from "@/lib/constants/time";
-import { SA_TOKEN_SCOPES } from "@/lib/constants/auth/service-account";
+import { SA_TOKEN_ISSUABLE_SCOPES } from "@/lib/constants/auth/service-account";
 
 // Module-scope snapshot (route.ts:23 `const accessRequestCreateLimiter =
 // createRateLimiter(...)` runs at import time, above). See fail-closed.ts
@@ -110,7 +110,7 @@ const SA_ID = "00000000-0000-4000-a000-000000000001";
 const makeAccessRequest = (overrides: Record<string, unknown> = {}) => ({
   id: "req-1",
   serviceAccountId: SA_ID,
-  requestedScope: "passwords:read",
+  requestedScope: "vault:status",
   justification: "Incident response",
   status: "PENDING",
   approvedById: null,
@@ -216,7 +216,7 @@ describe("POST /api/tenant/access-requests", () => {
     const created = {
       id: "req-new",
       serviceAccountId: SA_ID,
-      requestedScope: "passwords:read",
+      requestedScope: "vault:status",
       justification: "Incident response",
       status: "PENDING",
       expiresAt: new Date(Date.now() + MS_PER_HOUR),
@@ -227,7 +227,7 @@ describe("POST /api/tenant/access-requests", () => {
     const req = createRequest("POST", "http://localhost/api/tenant/access-requests", {
       body: {
         serviceAccountId: SA_ID,
-        requestedScope: ["passwords:read"],
+        requestedScope: ["vault:status"],
         justification: "Incident response",
       },
     });
@@ -244,7 +244,7 @@ describe("POST /api/tenant/access-requests", () => {
     );
   });
 
-  it("rejects invalid scope values not in SA_TOKEN_SCOPES", async () => {
+  it("rejects invalid scope values not in SA_TOKEN_ISSUABLE_SCOPES", async () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockAuthOrToken.mockResolvedValue({ type: "session", userId: DEFAULT_SESSION.user.id });
     mockRequireTenantPermission.mockResolvedValue(ACTOR);
@@ -261,6 +261,82 @@ describe("POST /api/tenant/access-requests", () => {
     expect(status).toBe(400);
   });
 
+  describe("issuable scopes", () => {
+    const UNBACKED = [
+      "passwords:read",
+      "passwords:write",
+      "passwords:list",
+      "tags:read",
+      "folders:read",
+      "folders:write",
+      "team:passwords:read",
+      "team:passwords:write",
+    ];
+
+    const arrangeAdmin = () => {
+      mockAuth.mockResolvedValue(DEFAULT_SESSION);
+      mockAuthOrToken.mockResolvedValue({ type: "session", userId: DEFAULT_SESSION.user.id });
+      mockRequireTenantPermission.mockResolvedValue(ACTOR);
+      mockServiceAccountFindUnique.mockResolvedValue({ id: SA_ID, tenantId: "tenant-1", isActive: true });
+      mockAccessRequestCreate.mockResolvedValue({
+        id: "req-new",
+        serviceAccountId: SA_ID,
+        requestedScope: "grants:read",
+        status: "PENDING",
+        expiresAt: new Date(Date.now() + MS_PER_HOUR),
+        createdAt: new Date(),
+      });
+    };
+
+    it.each(UNBACKED)("admin path: refuses %s with 400 and creates nothing", async (scope) => {
+      arrangeAdmin();
+      const res = await POST(
+        createRequest("POST", "http://localhost/api/tenant/access-requests", {
+          body: { serviceAccountId: SA_ID, requestedScope: [scope] },
+        }),
+      );
+      expect(res.status).toBe(400);
+      expect(mockAccessRequestCreate).not.toHaveBeenCalled();
+      expect(mockLogAudit).not.toHaveBeenCalled();
+    });
+
+    it.each(UNBACKED)("SA path: refuses %s with 400 and creates nothing", async (scope) => {
+      mockAuthOrToken.mockResolvedValue({
+        type: "service_account",
+        serviceAccountId: SA_ID,
+        tenantId: "tenant-1",
+        tokenId: "tok-unbacked",
+        scopes: ["access-request:create"],
+      });
+      const res = await POST(
+        createRequest("POST", "http://localhost/api/tenant/access-requests", {
+          headers: { Authorization: "Bearer sa_sometoken" },
+          body: { requestedScope: [scope] },
+        }),
+      );
+      expect(res.status).toBe(400);
+      expect(mockAccessRequestCreate).not.toHaveBeenCalled();
+    });
+
+    it.each(["vault:status", "access-request:create", "grants:read"])(
+      "admin path: accepts %s with 201",
+      async (scope) => {
+        arrangeAdmin();
+        const res = await POST(
+          createRequest("POST", "http://localhost/api/tenant/access-requests", {
+            body: { serviceAccountId: SA_ID, requestedScope: [scope] },
+          }),
+        );
+        expect(res.status).toBe(201);
+        expect(mockAccessRequestCreate).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({ requestedScope: scope }),
+          }),
+        );
+      },
+    );
+  });
+
   it("admin path: dedups requestedScope — N distinct plus one duplicate stored once", async () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockAuthOrToken.mockResolvedValue({ type: "session", userId: DEFAULT_SESSION.user.id });
@@ -273,7 +349,7 @@ describe("POST /api/tenant/access-requests", () => {
     mockAccessRequestCreate.mockResolvedValue({
       id: "req-dedup",
       serviceAccountId: SA_ID,
-      requestedScope: SA_TOKEN_SCOPES.join(","),
+      requestedScope: SA_TOKEN_ISSUABLE_SCOPES.join(","),
       status: "PENDING",
       expiresAt: new Date(Date.now() + MS_PER_HOUR),
       createdAt: new Date(),
@@ -282,7 +358,7 @@ describe("POST /api/tenant/access-requests", () => {
     const req = createRequest("POST", "http://localhost/api/tenant/access-requests", {
       body: {
         serviceAccountId: SA_ID,
-        requestedScope: [...SA_TOKEN_SCOPES, SA_TOKEN_SCOPES[0]],
+        requestedScope: [...SA_TOKEN_ISSUABLE_SCOPES, SA_TOKEN_ISSUABLE_SCOPES[0]],
       },
     });
     const res = await POST(req);
@@ -291,12 +367,12 @@ describe("POST /api/tenant/access-requests", () => {
     expect(status).toBe(201);
     expect(mockAccessRequestCreate).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ requestedScope: SA_TOKEN_SCOPES.join(",") }),
+        data: expect.objectContaining({ requestedScope: SA_TOKEN_ISSUABLE_SCOPES.join(",") }),
       }),
     );
   });
 
-  it("admin path: accepts the full SA_TOKEN_SCOPES set", async () => {
+  it("admin path: accepts the full SA_TOKEN_ISSUABLE_SCOPES set", async () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockAuthOrToken.mockResolvedValue({ type: "session", userId: DEFAULT_SESSION.user.id });
     mockRequireTenantPermission.mockResolvedValue(ACTOR);
@@ -308,7 +384,7 @@ describe("POST /api/tenant/access-requests", () => {
     mockAccessRequestCreate.mockResolvedValue({
       id: "req-full",
       serviceAccountId: SA_ID,
-      requestedScope: SA_TOKEN_SCOPES.join(","),
+      requestedScope: SA_TOKEN_ISSUABLE_SCOPES.join(","),
       status: "PENDING",
       expiresAt: new Date(Date.now() + MS_PER_HOUR),
       createdAt: new Date(),
@@ -317,7 +393,7 @@ describe("POST /api/tenant/access-requests", () => {
     const req = createRequest("POST", "http://localhost/api/tenant/access-requests", {
       body: {
         serviceAccountId: SA_ID,
-        requestedScope: [...SA_TOKEN_SCOPES],
+        requestedScope: [...SA_TOKEN_ISSUABLE_SCOPES],
       },
     });
     const res = await POST(req);
@@ -335,7 +411,7 @@ describe("POST /api/tenant/access-requests", () => {
     const req = createRequest("POST", "http://localhost/api/tenant/access-requests", {
       body: {
         serviceAccountId: SA_ID,
-        requestedScope: ["passwords:read"],
+        requestedScope: ["vault:status"],
       },
     });
     const res = await POST(req);
@@ -358,7 +434,7 @@ describe("POST /api/tenant/access-requests", () => {
     const req = createRequest("POST", "http://localhost/api/tenant/access-requests", {
       body: {
         serviceAccountId: SA_ID,
-        requestedScope: ["passwords:read"],
+        requestedScope: ["vault:status"],
       },
     });
     const res = await POST(req);
@@ -375,7 +451,7 @@ describe("POST /api/tenant/access-requests", () => {
     const req = createRequest("POST", "http://localhost/api/tenant/access-requests", {
       body: {
         serviceAccountId: SA_ID,
-        requestedScope: ["passwords:read"],
+        requestedScope: ["vault:status"],
       },
     });
     const res = await POST(req);
@@ -401,7 +477,7 @@ describe("POST /api/tenant/access-requests", () => {
       headers: { Authorization: `Bearer ${prefix}` },
       body: {
         serviceAccountId: SA_ID,
-        requestedScope: ["passwords:read"],
+        requestedScope: ["vault:status"],
       },
     });
     const res = await POST(req);
@@ -418,7 +494,7 @@ describe("POST /api/tenant/access-requests", () => {
     const req = createRequest("POST", "http://localhost/api/tenant/access-requests", {
       body: {
         serviceAccountId: SA_ID,
-        requestedScope: ["passwords:read"],
+        requestedScope: ["vault:status"],
       },
     });
     const res = await POST(req);
@@ -443,7 +519,7 @@ describe("POST /api/tenant/access-requests", () => {
     const created = {
       id: "req-sa-1",
       serviceAccountId: SA_ID,
-      requestedScope: "passwords:read",
+      requestedScope: "vault:status",
       justification: "Automated request",
       status: "PENDING",
       expiresAt: new Date(Date.now() + MS_PER_HOUR),
@@ -455,7 +531,7 @@ describe("POST /api/tenant/access-requests", () => {
       headers: { Authorization: "Bearer sa_sometoken" },
       body: {
         serviceAccountId: SA_ID,
-        requestedScope: ["passwords:read"],
+        requestedScope: ["vault:status"],
         justification: "Automated request",
       },
     });
@@ -482,7 +558,7 @@ describe("POST /api/tenant/access-requests", () => {
     mockAccessRequestCreate.mockResolvedValue({
       id: "req-sa-dedup",
       serviceAccountId: SA_ID,
-      requestedScope: SA_TOKEN_SCOPES.join(","),
+      requestedScope: SA_TOKEN_ISSUABLE_SCOPES.join(","),
       status: "PENDING",
       expiresAt: new Date(Date.now() + MS_PER_HOUR),
       createdAt: new Date(),
@@ -490,7 +566,7 @@ describe("POST /api/tenant/access-requests", () => {
 
     const req = createRequest("POST", "http://localhost/api/tenant/access-requests", {
       headers: { Authorization: "Bearer sa_sometoken" },
-      body: { requestedScope: [...SA_TOKEN_SCOPES, SA_TOKEN_SCOPES[0]] },
+      body: { requestedScope: [...SA_TOKEN_ISSUABLE_SCOPES, SA_TOKEN_ISSUABLE_SCOPES[0]] },
     });
     const res = await POST(req);
     const { status } = await parseResponse(res);
@@ -498,12 +574,12 @@ describe("POST /api/tenant/access-requests", () => {
     expect(status).toBe(201);
     expect(mockAccessRequestCreate).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ requestedScope: SA_TOKEN_SCOPES.join(",") }),
+        data: expect.objectContaining({ requestedScope: SA_TOKEN_ISSUABLE_SCOPES.join(",") }),
       }),
     );
   });
 
-  it("SA self-service: rejects invalid scope values not in SA_TOKEN_SCOPES", async () => {
+  it("SA self-service: rejects invalid scope values not in SA_TOKEN_ISSUABLE_SCOPES", async () => {
     mockAuthOrToken.mockResolvedValue({
       type: "service_account",
       serviceAccountId: SA_ID,
@@ -541,7 +617,7 @@ describe("POST /api/tenant/access-requests", () => {
 
     const req = createRequest("POST", "http://localhost/api/tenant/access-requests", {
       headers: { Authorization: "Bearer sa_sometoken" },
-      body: { requestedScope: ["passwords:read"] },
+      body: { requestedScope: ["vault:status"] },
     });
     const res = await POST(req);
     const { status, json } = await parseResponse(res);
@@ -572,7 +648,7 @@ describe("POST /api/tenant/access-requests", () => {
 
     const req = createRequest("POST", "http://localhost/api/tenant/access-requests", {
       headers: { Authorization: "Bearer sa_sometoken" },
-      body: { requestedScope: ["passwords:read"] },
+      body: { requestedScope: ["vault:status"] },
     });
     const res = await POST(req);
 
@@ -587,7 +663,7 @@ describe("POST /api/tenant/access-requests", () => {
     const req = createRequest("POST", "http://localhost/api/tenant/access-requests", {
       headers: { Authorization: "Bearer sa_sometoken" },
       body: {
-        requestedScope: ["passwords:read"],
+        requestedScope: ["vault:status"],
       },
     });
     const res = await POST(req);
@@ -615,7 +691,7 @@ describe("POST /api/tenant/access-requests", () => {
         POST(
           createRequest("POST", "http://localhost/api/tenant/access-requests", {
             headers: { Authorization: "Bearer sa_sometoken" },
-            body: { requestedScope: ["passwords:read"] },
+            body: { requestedScope: ["vault:status"] },
           }),
         ),
       limiter: accessRequestCreateLimiter,
@@ -642,7 +718,7 @@ describe("POST /api/tenant/access-requests", () => {
           createRequest("POST", "http://localhost/api/tenant/access-requests", {
             body: {
               serviceAccountId: SA_ID,
-              requestedScope: ["passwords:read"],
+              requestedScope: ["vault:status"],
             },
           }),
         ),
@@ -670,7 +746,7 @@ describe("POST /api/tenant/access-requests", () => {
     const created = {
       id: "req-sa-infer",
       serviceAccountId: SA_ID,
-      requestedScope: "passwords:read",
+      requestedScope: "vault:status",
       justification: null,
       status: "PENDING",
       expiresAt: new Date(Date.now() + MS_PER_HOUR),
@@ -682,7 +758,7 @@ describe("POST /api/tenant/access-requests", () => {
     const req = createRequest("POST", "http://localhost/api/tenant/access-requests", {
       headers: { Authorization: "Bearer sa_sometoken" },
       body: {
-        requestedScope: ["passwords:read"],
+        requestedScope: ["vault:status"],
       },
     });
     const res = await POST(req);

@@ -38,7 +38,11 @@ describe("ci.yml path filters and the audit-anchor vector file", () => {
   });
 
   it("no other app entry already covers a cli/ path (the entry is what runs the server suite)", () => {
-    const others = pathFilters().app.filter((p) => p !== VECTORS);
+    // The SA-grant vector file is a sibling entry of the same kind
+    // (sa-grant-vectors-ci-filter.test.mjs pins it).
+    const others = pathFilters().app.filter(
+      (p) => p !== VECTORS && p !== "cli/src/__tests__/fixtures/sa-grant-vectors.json",
+    );
     expect(others.filter((p) => p.startsWith("cli/") || p === "**")).toEqual([]);
   });
 });

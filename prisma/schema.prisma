@@ -198,6 +198,8 @@ model User {
   breakGlassRequested    PersonalLogAccessGrant[]   @relation("BreakGlassRequester")
   breakGlassTargeted     PersonalLogAccessGrant[]   @relation("BreakGlassTarget")
   createdServiceAccounts ServiceAccount[]           @relation("serviceAccountCreator")
+  createdSaEntryGrants   ServiceAccountEntryGrant[] @relation("saEntryGrantCreator")
+  refreshedSaEntryGrants ServiceAccountEntryGrant[] @relation("saEntryGrantRefresher")
   createdServiceAccountTokens ServiceAccountToken[] @relation("serviceAccountTokenCreator")
   approvedAccessRequests AccessRequest[]           @relation("AccessRequestApprovedBy")
   requestedAccessRequests AccessRequest[]          @relation("AccessRequestRequester")
@@ -495,6 +497,7 @@ model Team {
   webhooks          TeamWebhook[]
   adminVaultResets  AdminVaultReset[]
   serviceAccounts   ServiceAccount[]
+  saEntryGrants     ServiceAccountEntryGrant[]
   tenant            Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
   @@unique([tenantId, slug])
@@ -811,6 +814,7 @@ model TeamPasswordEntry {
   shares      PasswordShare[]            @relation("teamShares")
   attachments Attachment[]
   histories   TeamPasswordEntryHistory[]
+  saGrants    ServiceAccountEntryGrant[]
 
   @@index([teamId, deletedAt])
   @@index([tenantId])
@@ -1106,6 +1110,13 @@ enum AuditAction {
   SERVICE_ACCOUNT_DELETE
   SERVICE_ACCOUNT_TOKEN_CREATE
   SERVICE_ACCOUNT_TOKEN_REVOKE
+  SERVICE_ACCOUNT_KEY_REGISTER
+  SERVICE_ACCOUNT_KEY_CLEAR
+  SA_ENTRY_GRANT_CREATE
+  SA_ENTRY_GRANT_REFRESH
+  SA_ENTRY_GRANT_REVOKE
+  SA_ENTRY_GRANT_ACCESS
+  SA_ENTRY_GRANT_ACCESS_REFUSED
   ACCESS_REQUEST_CREATE
   ACCESS_REQUEST_APPROVE
   ACCESS_REQUEST_DENY
@@ -1835,6 +1846,13 @@ model ServiceAccount {
   createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  // ECDH P-256 public key grants are wrapped to: canonical JWK text, its
+  // SHA-256 hex fingerprint and when it was registered. NULL together
+  // (CHECK service_accounts_ecdh_key_columns_together).
+  ecdhPublicKey             String?   @map("ecdh_public_key") @db.Text
+  ecdhPublicKeyFingerprint  String?   @map("ecdh_public_key_fingerprint") @db.VarChar(64)
+  ecdhPublicKeyRegisteredAt DateTime? @map("ecdh_public_key_registered_at") @db.Timestamptz(3)
+
   tenant         Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   team           Team?                 @relation(fields: [teamId], references: [id], onDelete: SetNull)
   createdBy      User                  @relation("serviceAccountCreator", fields: [createdById], references: [id], onDelete: Restrict)
@@ -1842,6 +1860,7 @@ model ServiceAccount {
   accessRequests          AccessRequest[]
   selfServiceAccessRequests AccessRequest[]      @relation("AccessRequestSelfService")
   auditLogs               AuditLog[]
+  entryGrants             ServiceAccountEntryGrant[]
 
   @@unique([tenantId, name])
   // Referenced by ServiceAccountToken's composite FK so a token's tenantId is
@@ -1879,6 +1898,51 @@ model ServiceAccountToken {
   @@index([tenantId])
   @@index([expiresAt])
   @@map("service_account_tokens")
+}
+
+enum SaGrantInvalidReason {
+  ITEM_KEY_CHANGED
+  SA_KEY_CHANGED
+}
+
+// A team entry's ItemKey wrapped to a service account's ECDH public key.
+// Written only by the grant routes; the BEFORE guard sa_entry_grant_guard
+// judges every INSERT and every refresh, and two triggers (on
+// team_password_entries.item_key_id and service_accounts' key fingerprint)
+// invalidate grants whose subject changed. Only a refresh clears invalidation.
+model ServiceAccountEntryGrant {
+  id                      String                @id @default(uuid(4)) @db.Uuid
+  tenantId                String                @map("tenant_id") @db.Uuid
+  teamId                  String                @map("team_id") @db.Uuid
+  serviceAccountId        String                @map("service_account_id") @db.Uuid
+  entryId                 String                @map("entry_id") @db.Uuid
+  itemKeyId               String                @map("item_key_id") @db.Uuid
+  recipientKeyFingerprint String                @map("recipient_key_fingerprint") @db.VarChar(64)
+  ephemeralPublicKey      String                @map("ephemeral_public_key") @db.Text
+  hkdfSalt                String                @map("hkdf_salt") @db.VarChar(64)
+  encryptedItemKey        String                @map("encrypted_item_key") @db.Text
+  itemKeyIv               String                @map("item_key_iv") @db.VarChar(24)
+  itemKeyAuthTag          String                @map("item_key_auth_tag") @db.VarChar(32)
+  wrapVersion             Int                   @map("wrap_version")
+  invalidatedAt           DateTime?             @map("invalidated_at") @db.Timestamptz(3)
+  invalidatedReason       SaGrantInvalidReason? @map("invalidated_reason")
+  createdById             String                @map("created_by_id") @db.Uuid
+  refreshedById           String?               @map("refreshed_by_id") @db.Uuid
+  createdAt               DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+  refreshedAt             DateTime?             @map("refreshed_at") @db.Timestamptz(3)
+
+  // Composite FK: a grant's tenantId is the SA's tenantId at the DB level.
+  serviceAccount ServiceAccount    @relation(fields: [serviceAccountId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  entry          TeamPasswordEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  team           Team              @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  createdBy      User              @relation("saEntryGrantCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  refreshedBy    User?             @relation("saEntryGrantRefresher", fields: [refreshedById], references: [id], onDelete: SetNull)
+
+  @@unique([serviceAccountId, entryId])
+  @@index([entryId])
+  @@index([teamId])
+  @@map("service_account_entry_grants")
 }
 
 // ─── Operator Token Models ───────────────────────────────────

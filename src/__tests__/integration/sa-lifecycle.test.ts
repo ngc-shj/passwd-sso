@@ -191,7 +191,7 @@ const BASE_TOKEN = {
   tokenHash: "hashed-token",
   prefix: "sa_abcd",
   name: "deploy-token",
-  scope: "passwords:read",
+  scope: "vault:status",
   expiresAt: new Date(Date.now() + 90 * 24 * 3600 * 1000),
   createdAt: new Date(),
   revokedAt: null,
@@ -315,7 +315,7 @@ describe("Scenario 2: SA token issuance and authentication", () => {
     const req = createRequest(
       "POST",
       `http://localhost/api/tenant/service-accounts/${SA_ID}/tokens`,
-      { body: { name: "deploy-token", scope: ["passwords:read"], expiresAt } },
+      { body: { name: "deploy-token", scope: ["vault:status"], expiresAt } },
     );
     const res = await createToken(req, createParams({ id: SA_ID }));
     const { status, json } = await parseResponse(res);
@@ -356,7 +356,7 @@ describe("Scenario 2: SA token issuance and authentication", () => {
       expect(result.data.serviceAccountId).toBe(SA_ID);
       expect(result.data.tenantId).toBe("a0000000-0000-4000-8000-000000000001");
       expect(result.data.tokenId).toBe(TOKEN_ID);
-      expect(result.data.scopes).toEqual(["passwords:read"]);
+      expect(result.data.scopes).toEqual(["vault:status"]);
     }
     // hashToken was called with the plaintext
     expect(mockHashToken).toHaveBeenCalledWith("sa_plaintexttoken123");

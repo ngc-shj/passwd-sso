@@ -101,6 +101,7 @@ export const NON_PRODUCTION_SCRIPTS = [
   "scripts/check-blame-ignore-revs.mjs",
   "scripts/check-codeowners-drift.mjs",
   "scripts/coverage-diff.mjs",
+  "scripts/generate-sa-grant-vectors.mjs",
   "scripts/generate-team-key-fixture.ts",
   "scripts/generate-vault-unlock-fixture.mjs",
   "scripts/lib/hex-leak-scan.mjs",

@@ -5,6 +5,8 @@
 
 const AAD_VERSION = 1;
 const SCOPE_PERSONAL = "PV";
+const SCOPE_TEAM = "OV";
+const SCOPE_SA_GRANT = "SG";
 
 function buildAADBytes(
   scope: string,
@@ -70,4 +72,39 @@ export function buildPersonalEntryAAD(
   vaultType: VaultType,
 ): Uint8Array {
   return buildAADBytes(SCOPE_PERSONAL, 3, [userId, entryId, vaultType]);
+}
+
+// Mirror of buildTeamEntryAAD in src/lib/crypto/crypto-aad.ts.
+export function buildTeamEntryAAD(
+  teamId: string,
+  entryId: string,
+  vaultType: VaultType,
+  itemKeyVersion: number,
+): Uint8Array {
+  return buildAADBytes(SCOPE_TEAM, 4, [
+    teamId,
+    entryId,
+    vaultType,
+    String(itemKeyVersion),
+  ]);
+}
+
+// Mirror of SaGrantWrapContext / buildSaGrantWrapAAD in
+// src/lib/crypto/crypto-aad.ts.
+export interface SaGrantWrapContext {
+  teamId: string;
+  entryId: string;
+  serviceAccountId: string;
+  itemKeyId: string;
+  wrapVersion: number;
+}
+
+export function buildSaGrantWrapAAD(ctx: SaGrantWrapContext): Uint8Array {
+  return buildAADBytes(SCOPE_SA_GRANT, 5, [
+    ctx.teamId,
+    ctx.entryId,
+    ctx.serviceAccountId,
+    ctx.itemKeyId,
+    String(ctx.wrapVersion),
+  ]);
 }
