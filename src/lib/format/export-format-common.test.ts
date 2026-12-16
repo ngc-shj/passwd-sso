@@ -80,6 +80,90 @@ describe("export-format-common", () => {
     expect(parsed.entries[0].passwdSso).toBeUndefined();
   });
 
+  const sampleSshKeyEntry: ExportEntry = {
+    ...sampleLoginEntry,
+    entryType: ENTRY_TYPE.SSH_KEY,
+    title: "deploy key",
+    password: "legacy-password-field",
+    privateKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nstored\n-----END OPENSSH PRIVATE KEY-----",
+    publicKey: "ssh-ed25519 AAAAC3Nza deploy",
+    keyType: "ed25519",
+    sshPassphrase: "stored-passphrase",
+  };
+
+  it("exports null privateKey for an OpenSSH entry in compatible JSON", () => {
+    const parsed = JSON.parse(
+      formatExportJson([sampleSshKeyEntry], "compatible", PERSONAL_EXPORT_OPTIONS.json)
+    );
+    expect(parsed.entries[0].sshKey.privateKey).toBeNull();
+  });
+
+  it("exports the stored privateKey for an OpenSSH entry in passwd-sso JSON", () => {
+    const parsed = JSON.parse(
+      formatExportJson([sampleSshKeyEntry], "passwd-sso", PERSONAL_EXPORT_OPTIONS.json)
+    );
+    expect(parsed.entries[0].sshKey.privateKey).toBe(sampleSshKeyEntry.privateKey);
+  });
+
+  it("exports the stored passphrase for an OpenSSH entry in passwd-sso JSON", () => {
+    const parsed = JSON.parse(
+      formatExportJson([sampleSshKeyEntry], "passwd-sso", PERSONAL_EXPORT_OPTIONS.json)
+    );
+    expect(parsed.entries[0].sshKey.passphrase).toBe("stored-passphrase");
+  });
+
+  it("exports null passphrase for an OpenSSH entry in compatible JSON", () => {
+    const parsed = JSON.parse(
+      formatExportJson([sampleSshKeyEntry], "compatible", PERSONAL_EXPORT_OPTIONS.json)
+    );
+    expect(parsed.entries[0].sshKey.passphrase).toBeNull();
+  });
+
+  it("keeps an OpenSSH entry in compatible CSV without adding a private-key column", () => {
+    const csv = formatExportCsv(
+      [sampleSshKeyEntry],
+      "compatible",
+      PERSONAL_EXPORT_OPTIONS.csv
+    );
+    const [header, row] = csv.split("\n");
+    expect(row).toContain("deploy key");
+    expect(header.toLowerCase()).not.toContain("private");
+    expect(csv).not.toContain("stored");
+  });
+
+  const sampleAgeEntry: ExportEntry = {
+    ...sampleSshKeyEntry,
+    title: "age identity",
+    privateKey: "AGE-SECRET-KEY-1STOREDTESTVALUE",
+    publicKey: "age1storedtestvalue",
+    keyType: "age",
+    keySize: null,
+    fingerprint: null,
+    sshPassphrase: null,
+  };
+
+  it("exports an age entry with keyType age and its privateKey in passwd-sso JSON", () => {
+    const parsed = JSON.parse(
+      formatExportJson([sampleAgeEntry], "passwd-sso", PERSONAL_EXPORT_OPTIONS.json)
+    );
+    expect(parsed.entries[0].sshKey).toMatchObject({
+      keyType: "age",
+      privateKey: sampleAgeEntry.privateKey,
+      publicKey: sampleAgeEntry.publicKey,
+    });
+  });
+
+  it("exports an age entry with keyType age and its privateKey in passwd-sso CSV", () => {
+    const csv = formatExportCsv([sampleAgeEntry], "passwd-sso", PERSONAL_EXPORT_OPTIONS.csv);
+    const [header, row] = csv.split("\n");
+    const psIdx = header.split(",").indexOf("passwd_sso");
+    const rawPayload = row.split(",").slice(psIdx).join(",").replace(/^"/, "").replace(/"$/, "").replace(/""/g, '"');
+    expect(JSON.parse(rawPayload)).toMatchObject({
+      keyType: "age",
+      privateKey: sampleAgeEntry.privateKey,
+    });
+  });
+
   it("exports compatible profile CSV header without passwd_sso column", () => {
     const csv = formatExportCsv(
       [sampleLoginEntry],

@@ -76,6 +76,7 @@ vi.mock("@/components/layout/page-title-card", () => ({
 
 vi.mock("@/components/passwords/export/export-options-panel", () => ({
   ExportOptionsPanel: ({
+    onExportProfileChange,
     onExport,
     passwordError,
     exportPassword,
@@ -85,6 +86,7 @@ vi.mock("@/components/passwords/export/export-options-panel", () => ({
     passwordProtect,
     onPasswordProtectChange,
   }: {
+    onExportProfileChange: (p: "compatible" | "passwd-sso") => void;
     onExport: (format: "csv" | "json") => void;
     passwordError: string;
     exportPassword: string;
@@ -95,6 +97,9 @@ vi.mock("@/components/passwords/export/export-options-panel", () => ({
     onPasswordProtectChange: (v: boolean) => void;
   }) => (
     <div>
+      <button type="button" data-testid="profile-passwd-sso" onClick={() => onExportProfileChange("passwd-sso")}>
+        profile
+      </button>
       <input
         data-testid="exp-pw"
         value={exportPassword}
@@ -114,6 +119,9 @@ vi.mock("@/components/passwords/export/export-options-panel", () => ({
       {passwordError && <span data-testid="error">{passwordError}</span>}
       <button onClick={() => onExport("json")} data-testid="export-json">
         export
+      </button>
+      <button onClick={() => onExport("csv")} data-testid="export-csv">
+        export csv
       </button>
     </div>
   ),
@@ -260,6 +268,109 @@ describe("TeamExportPagePanel", () => {
 
     expect(vi.mocked(decryptData)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(formatExportContent).mock.calls[0]?.[0]).toHaveLength(exported);
+  });
+
+  describe("SSH key entries", () => {
+    const OPENSSH_KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nstored\n-----END OPENSSH PRIVATE KEY-----";
+
+    async function exportSshContent(
+      blobs: Record<string, unknown>[],
+      profile: "compatible" | "passwd-sso",
+      format: "json" | "csv",
+    ): Promise<string> {
+      const actual = await vi.importActual<typeof import("@/lib/format/export-format-common")>(
+        "@/lib/format/export-format-common",
+      );
+      vi.mocked(formatExportContent).mockImplementationOnce((entries, format, exportProfile) =>
+        actual.formatExportContent(entries, format, exportProfile, actual.TEAM_EXPORT_OPTIONS),
+      );
+      URL.createObjectURL = vi.fn(() => "blob:x");
+      URL.revokeObjectURL = vi.fn();
+      mockFetch.mockImplementation(async (url: string) => {
+        const m = url.match(/\/passwords\/(e\d)$/);
+        if (m) {
+          return {
+            ok: true,
+            json: async () => ({ id: m[1], entryType: "SSH_KEY", encryptedBlob: "blob", blobIv: "iv", blobAuthTag: "tag", aadVersion: 1, itemKeyVersion: 0 }),
+          };
+        }
+        if (url.includes("/passwords")) {
+          return { ok: true, json: async () => blobs.map((_, i) => ({ id: `e${i}`, entryType: "SSH_KEY" })) };
+        }
+        return { ok: true, json: async () => [] };
+      });
+      for (const blob of blobs) {
+        vi.mocked(decryptData).mockImplementationOnce(async () => JSON.stringify(blob));
+      }
+
+      render(<TeamExportPagePanel teamId="team-1" />);
+      if (profile === "passwd-sso") fireEvent.click(screen.getByTestId("profile-passwd-sso"));
+      fireEvent.change(screen.getByTestId("exp-pw"), { target: { value: "longpassword1" } });
+      fireEvent.change(screen.getByTestId("exp-confirm"), { target: { value: "longpassword1" } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId(`export-${format}`));
+      });
+      const content = encryptExportMock.mock.calls[0]?.[0];
+      expect(content).toBeDefined();
+      return content ?? "";
+    }
+
+    async function exportSshEntries(
+      blobs: Record<string, unknown>[],
+      profile: "compatible" | "passwd-sso",
+    ) {
+      return JSON.parse(await exportSshContent(blobs, profile, "json"));
+    }
+
+    const opensshBlob = { title: "ssh", privateKey: OPENSSH_KEY, publicKey: "ssh-ed25519 AAAA", keyType: "ed25519" };
+    const ageBlob = { title: "age", privateKey: "AGE-SECRET-KEY-1ABC", publicKey: "age1abc", keyType: "age" };
+
+    it("exports the stored privateKey for a team OpenSSH entry in passwd-sso JSON", async () => {
+      const parsed = await exportSshEntries([opensshBlob], "passwd-sso");
+      expect(parsed.entries[0].sshKey.privateKey).toBe(OPENSSH_KEY);
+    });
+
+    it("exports null privateKey for a team OpenSSH entry in compatible JSON", async () => {
+      const parsed = await exportSshEntries([opensshBlob], "compatible");
+      expect(parsed.entries[0].sshKey.privateKey).toBeNull();
+    });
+
+    it("excludes the age entry from a compatible team export and shows the exportAgeExcluded toast", async () => {
+      const parsed = await exportSshEntries([ageBlob, opensshBlob], "compatible");
+      expect(parsed.entries.map((e: { name: string }) => e.name)).toEqual(["ssh"]);
+      expect(mockToast.warning).toHaveBeenCalledWith('exportAgeExcluded:{"count":"1"}');
+      expect(mockToast.warning).not.toHaveBeenCalledWith(expect.stringContaining("exportSkipped"));
+    });
+
+    it("counts every excluded age entry in the team exportAgeExcluded toast", async () => {
+      const parsed = await exportSshEntries([ageBlob, { ...ageBlob, title: "age 2" }, opensshBlob], "compatible");
+      expect(parsed.entries.map((e: { name: string }) => e.name)).toEqual(["ssh"]);
+      expect(mockToast.warning).toHaveBeenCalledWith('exportAgeExcluded:{"count":"2"}');
+    });
+
+    it("keeps the age entry in a passwd-sso team export and shows no age toast", async () => {
+      const parsed = await exportSshEntries([ageBlob, opensshBlob], "passwd-sso");
+      expect(parsed.entries.map((e: { name: string }) => e.name)).toEqual(["age", "ssh"]);
+      expect(parsed.entries[0].sshKey).toMatchObject({ keyType: "age", privateKey: ageBlob.privateKey });
+      expect(mockToast.warning).not.toHaveBeenCalledWith(expect.stringContaining("exportAgeExcluded"));
+    });
+
+    it("excludes the age entry from a compatible team CSV export", async () => {
+      const csv = await exportSshContent([ageBlob, opensshBlob], "compatible", "csv");
+      const [written, format] = vi.mocked(formatExportContent).mock.calls[0] ?? [];
+      expect(format).toBe("csv");
+      expect((written as { title: string }[]).map((e) => e.title)).toEqual(["ssh"]);
+      expect(csv).not.toContain(ageBlob.privateKey);
+      expect(mockToast.warning).toHaveBeenCalledWith('exportAgeExcluded:{"count":"1"}');
+    });
+
+    it("reports the written entry count in the team audit log", async () => {
+      await exportSshEntries([ageBlob, opensshBlob], "compatible");
+      const auditCall = mockFetch.mock.calls.find(
+        (call) => (call[1] as RequestInit | undefined)?.method === "POST",
+      );
+      expect(JSON.parse((auditCall?.[1] as RequestInit).body as string).entryCount).toBe(1);
+    });
   });
 
   // §Sec-3: cross-tenant rendering does not crash

@@ -164,8 +164,16 @@ function ExportPanelContent() {
         }
       }
 
+      const written =
+        exportProfile === "compatible"
+          ? entries.filter(
+              (e) => !(e.entryType === ENTRY_TYPE.SSH_KEY && e.keyType === "age")
+            )
+          : entries;
+      const ageExcludedCount = entries.length - written.length;
+
       const content = formatExportContentShared(
-        entries,
+        written,
         format,
         exportProfile,
         PERSONAL_EXPORT_OPTIONS
@@ -200,7 +208,7 @@ function ExportPanelContent() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          entryCount: entries.length,
+          entryCount: written.length,
           format,
           filename,
           encrypted: passwordProtect,
@@ -210,6 +218,10 @@ function ExportPanelContent() {
 
       if (skippedCount > 0) {
         toast.warning(t("exportSkipped", { count: String(skippedCount) }));
+      }
+
+      if (ageExcludedCount > 0) {
+        toast.warning(t("exportAgeExcluded", { count: String(ageExcludedCount) }));
       }
 
       resetState();

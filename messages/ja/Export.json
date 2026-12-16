@@ -4,7 +4,7 @@
   "profileLabel": "エクスポートプロファイル",
   "profileCompatible": "互換（Bitwarden形式）",
   "profilePasswdSso": "passwd-sso（完全復元向け）",
-  "profileCompatibleDesc": "他アプリへの取り込み向け。passwd-sso 固有項目は一部省略されます。",
+  "profileCompatibleDesc": "他アプリへの取り込み向け。SSH秘密鍵とそのパスフレーズ、age 鍵エントリなど、passwd-sso 固有項目は一部省略されます。",
   "profilePasswdSsoDesc": "passwd-sso 固有項目を含めて、passwd-sso でロスなく復元できます。",
   "warning": "パスワード保護をオフにすると、エクスポートファイルには平文でデータが含まれます。安全に保管し、不要になったら削除してください。",
   "exportCsv": "CSV でエクスポート",
@@ -19,5 +19,6 @@
   "includeOrgs": "組織のエントリーを含める",
   "includeOrgsDesc": "所属する組織のパスワードもエクスポートします",
   "exportSkipped": "{count} 件のエントリをエクスポートできませんでした（スキップ）。",
+  "exportAgeExcluded": "{count} 件の age 鍵エントリは互換形式のエクスポートに含まれませんでした。保持するには passwd-sso 形式を使用してください。",
   "exportFailed": "エクスポートに失敗しました。もう一度お試しください。"
 }

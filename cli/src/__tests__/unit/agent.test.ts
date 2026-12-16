@@ -76,10 +76,11 @@ vi.mock("../../lib/output.js", () => ({
 const { spawn } = await import("node:child_process");
 const { decryptAgentCommand } = await import("../../commands/agent-decrypt.js");
 const { autoUnlockIfNeeded, readPassphrase } = await import("../../commands/unlock.js");
-const { getEncryptionKey, getUserId, getSecretKeyBytes } = await import("../../lib/vault-state.js");
+const { getEncryptionKey, getUserId, getSecretKeyBytes, isUnlocked } = await import("../../lib/vault-state.js");
 const { apiRequest, assertLoggedIn } = await import("../../lib/api-client.js");
 const { decryptData } = await import("../../lib/crypto.js");
 const { loadKey } = await import("../../lib/ssh-key-agent.js");
+const { startAgent } = await import("../../lib/ssh-agent-socket.js");
 const output = await import("../../lib/output.js");
 
 const { agentCommand, foregroundHintLines } = await import("../../commands/agent.js");
@@ -231,6 +232,135 @@ describe("agentCommand", () => {
     expect(output.error).toHaveBeenCalledWith(
       expect.stringContaining("No valid SSH keys could be loaded"),
     );
+  });
+
+  describe("age key guard in loadSshKeys (C4)", () => {
+    const FAKE_AGE_MARKER = "AGE-SECRET-KEY-1";
+    const OPENSSH_PUBLIC_KEY = `ssh-ed25519 ${Buffer.from("openssh-test-blob").toString("base64")}`;
+
+    function mockVaultWithBlobs(blobs: Record<string, unknown>[]) {
+      vi.mocked(autoUnlockIfNeeded).mockResolvedValue(true);
+      vi.mocked(getEncryptionKey).mockReturnValue({ type: "secret" } as unknown as CryptoKey);
+      vi.mocked(getUserId).mockReturnValue("user-1");
+      vi.mocked(apiRequest).mockResolvedValue({
+        ok: true,
+        status: 200,
+        data: blobs.map((_, i) => ({
+          id: `entry-${i}`,
+          entryType: "SSH_KEY",
+          encryptedBlob: { ciphertext: "aa", iv: "bb", authTag: "cc" },
+          // aadVersion 0 skips buildPersonalEntryAAD, whose VAULT_TYPE the crypto-aad mock does not export
+          aadVersion: 0,
+        })),
+      });
+      for (const blob of blobs) {
+        vi.mocked(decryptData).mockResolvedValueOnce(JSON.stringify(blob));
+      }
+    }
+
+    async function expectNothingLoaded(blob: Record<string, unknown>) {
+      mockVaultWithBlobs([blob]);
+      // If the guard regresses, a loaded key reaches startAgent and the foreground
+      // loop would await forever; fail there at once instead of by test timeout.
+      vi.mocked(startAgent).mockImplementation(() => {
+        throw new Error("reached startAgent: an age entry was loaded");
+      });
+      vi.spyOn(globalThis, "setInterval").mockReturnValue(0 as unknown as NodeJS.Timeout);
+
+      try {
+        await expect(agentCommand({})).rejects.toThrow("process.exit(1)");
+      } finally {
+        vi.mocked(startAgent).mockImplementation(() => "/tmp/test-ssh.sock");
+      }
+
+      expect(loadKey).not.toHaveBeenCalled();
+      expect(exitCode).toBe(1);
+    }
+
+    it("does not load an age entry whose publicKey has a second base64 token that parsePublicKeyBlob would accept", async () => {
+      await expectNothingLoaded({
+        keyType: "age",
+        privateKey: `${FAKE_AGE_MARKER}NOT-A-REAL-KEY`,
+        publicKey: "age1notarealrecipient AAAA",
+      });
+    });
+
+    it("does not load an entry with keyType age even when its privateKey has no age marker", async () => {
+      // keyType alone decides here: a passwd-sso JSON import can carry keyType "age"
+      // with arbitrary privateKey text.
+      await expectNothingLoaded({
+        keyType: "age",
+        privateKey: "opaque-imported-key-text",
+        publicKey: "age1notarealrecipient AAAA",
+      });
+    });
+
+    it("does not load an entry with null keyType whose privateKey is a multi-line age-keygen file", async () => {
+      await expectNothingLoaded({
+        keyType: null,
+        privateKey: `# created: 1970-01-01T00:00:00Z\n# public key: age1notarealrecipient\n${FAKE_AGE_MARKER}NOT-A-REAL-KEY\n`,
+        publicKey: "age1notarealrecipient AAAA",
+      });
+    });
+
+    it("does not load an entry whose privateKey holds the lowercase age marker", async () => {
+      await expectNothingLoaded({
+        privateKey: `${FAKE_AGE_MARKER.toLowerCase()}not-a-real-key`,
+        publicKey: "age1notarealrecipient AAAA",
+      });
+    });
+
+    it("does not load an entry whose privateKey holds a post-quantum age secret", async () => {
+      await expectNothingLoaded({
+        privateKey: `AGE-SECRET-KEY-PQ-1${"NOT-A-REAL-KEY"}`,
+        publicKey: "age1notarealrecipient AAAA",
+      });
+    });
+
+    it("does not load an entry whose privateKey upper-cases to the age marker via a non-ASCII character", async () => {
+      // "\u017f" (long s) upper-cases to "S"
+      const marker = "AGE-\u017fECRET-KEY-1";
+      expect(marker.toUpperCase()).toContain(FAKE_AGE_MARKER);
+      await expectNothingLoaded({
+        privateKey: `${marker}NOT-A-REAL-KEY`,
+        publicKey: "age1notarealrecipient AAAA",
+      });
+    });
+
+    it("still loads an OpenSSH entry in the same run as an age entry", async () => {
+      vi.mocked(isUnlocked).mockReturnValue(true);
+      // Foreground mode never resolves once keys are loaded; keep its lock-poll interval from leaking.
+      vi.spyOn(globalThis, "setInterval").mockReturnValue(0 as unknown as NodeJS.Timeout);
+      mockVaultWithBlobs([
+        { keyType: "age", privateKey: `${FAKE_AGE_MARKER}NOT-A-REAL-KEY`, publicKey: "age1notarealrecipient AAAA" },
+        { keyType: "ed25519", privateKey: "openssh-private-key-text", publicKey: OPENSSH_PUBLIC_KEY, comment: "c" },
+      ]);
+
+      void agentCommand({});
+      // vi.waitFor polls with setInterval, which is stubbed above; yield to the event loop instead.
+      for (let i = 0; i < 10 && vi.mocked(loadKey).mock.calls.length === 0; i++) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      expect(loadKey).toHaveBeenCalledTimes(1);
+
+      expect(loadKey).toHaveBeenCalledWith(
+        "entry-1",
+        "openssh-private-key-text",
+        expect.any(Buffer),
+        "c",
+        undefined,
+        undefined,
+      );
+    });
+
+    it("reports no loadable keys and exits 1 for an age-only vault", async () => {
+      await expectNothingLoaded({
+        keyType: "age",
+        privateKey: `${FAKE_AGE_MARKER}NOT-A-REAL-KEY`,
+        publicKey: "age1notarealrecipient AAAA",
+      });
+      expect(output.error).toHaveBeenCalledWith("No valid SSH keys could be loaded.");
+    });
   });
 
   it("in eval mode, forks a detached daemon and prints SSH_AUTH_SOCK on the child's socketPath", async () => {

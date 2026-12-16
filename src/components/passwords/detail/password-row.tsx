@@ -263,6 +263,7 @@ export function PasswordRow({
           onCopyAccountNumber={onCopyAccountNumber}
           onCopyLicenseKey={onCopyLicenseKey}
           onCopyFingerprint={onCopyFingerprint}
+          hasFingerprint={Boolean(fingerprint)}
           onCopyPublicKey={onCopyPublicKey}
           onCopyIdNumber={onCopyIdNumber}
           onOpenUrl={onOpenUrl}

@@ -44,6 +44,7 @@ interface SshKeyFieldsProps {
   };
   autoDetectedLabel?: string;
   privateKeyWarning?: string;
+  publicKeyWarning?: string;
   onPrivateKeyBlur?: () => void;
   idPrefix?: string;
 }
@@ -75,6 +76,7 @@ export function SshKeyFields({
   labels,
   autoDetectedLabel,
   privateKeyWarning,
+  publicKeyWarning,
   onPrivateKeyBlur,
   idPrefix = "",
 }: SshKeyFieldsProps) {
@@ -161,6 +163,12 @@ export function SshKeyFields({
           maxLength={PUBLIC_KEY_MAX}
           className="font-mono text-xs"
         />
+        {publicKeyWarning && (
+          <div className="flex items-start gap-1.5 text-destructive">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <p className="text-xs">{publicKeyWarning}</p>
+          </div>
+        )}
       </div>
 
       <TwoColumnFields

@@ -506,6 +506,7 @@ export function PasswordCard({
             onCopyAccountNumber={handleCopyAccountNumber}
             onCopyLicenseKey={handleCopyLicenseKey}
             onCopyFingerprint={handleCopyFingerprint}
+            hasFingerprint={Boolean(fingerprint)}
             onCopyPublicKey={handleCopyPublicKey}
             onCopyIdNumber={handleCopyIdNumber}
             onOpenUrl={handleOpenUrl}

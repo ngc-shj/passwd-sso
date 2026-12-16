@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,6 +27,15 @@ import { usePersonalBaseFormModel } from "@/hooks/personal/use-personal-base-for
 import { useBeforeUnloadGuard } from "@/hooks/form/use-before-unload-guard";
 import { useEntryHasChanges } from "@/hooks/form/use-entry-has-changes";
 import { parseSshPrivateKey } from "@/lib/format/ssh-key";
+import { containsAgeSecretKeyText, isAgeSecretKeyText, parseAgeSecretKey } from "@/lib/crypto/age-key";
+
+interface ParsedKeyFields {
+  publicKey: string;
+  keyType: string;
+  keySize: number;
+  fingerprint: string;
+  comment: string;
+}
 
 interface SshKeyFormProps {
   mode: "create" | "edit";
@@ -95,28 +104,40 @@ export function SshKeyForm({
   const [travelSafe, setTravelSafe] = useState(initialData?.travelSafe ?? true);
   const [privateKeyWarning, setPrivateKeyWarning] = useState("");
 
-  const applyParsedPrivateKey = useCallback((pem: string) =>
-    parseSshPrivateKey(pem)
-      .then((parsed) => {
-        if (parsed) {
-          setPublicKey(parsed.publicKey);
-          setKeyType(parsed.keyType);
-          setKeySize(parsed.keySize);
-          setFingerprint(parsed.fingerprint);
-          if (parsed.comment) setComment(parsed.comment);
-          setPrivateKeyWarning("");
-        } else {
-          setPrivateKeyWarning(t("privateKeyFormatWarning"));
-        }
-      })
-      .catch(() => {
-        setPrivateKeyWarning(t("privateKeyFormatWarning"));
-      }), [t]);
+  // Parses settle out of order (OpenSSH waits on crypto.subtle, age does not);
+  // only the latest one may write state.
+  const parseSeqRef = useRef(0);
+
+  const applyParsedPrivateKey = useCallback((pem: string) => {
+    const seq = ++parseSeqRef.current;
+    const settle = (parsed: ParsedKeyFields | null) => {
+      if (seq !== parseSeqRef.current) return;
+      if (parsed) {
+        setPublicKey(parsed.publicKey);
+        setKeyType(parsed.keyType);
+        setKeySize(parsed.keySize);
+        setFingerprint(parsed.fingerprint);
+        if (parsed.comment) setComment(parsed.comment);
+        setPrivateKeyWarning("");
+      } else {
+        setPrivateKeyWarning(t("privateKeyFormatWarningWithAge"));
+      }
+    };
+    const parse: Promise<ParsedKeyFields | null> = isAgeSecretKeyText(pem)
+      ? parseAgeSecretKey(pem).then((parsed) =>
+          parsed
+            ? { publicKey: parsed.publicKey, keyType: "age", keySize: 0, fingerprint: "", comment: "" }
+            : null,
+        )
+      : parseSshPrivateKey(pem);
+    return parse.then(settle, () => settle(null));
+  }, [t]);
 
   // Auto-parse SSH key and show warning on failure
   const handlePrivateKeyChange = useCallback(async (pem: string) => {
     setPrivateKey(pem);
     if (!pem.trim()) {
+      parseSeqRef.current++;
       setPublicKey("");
       setKeyType("");
       setKeySize(0);
@@ -126,6 +147,20 @@ export function SshKeyForm({
     }
     await applyParsedPrivateKey(pem);
   }, [applyParsedPrivateKey]);
+
+  // A public key field holding private-key text would put the secret in the overview
+  // blob and behind "copy public key", outside the reprompt that guards privateKey.
+  // A best-effort guard against a mis-paste, matching markers only private keys carry:
+  // BEGIN/END armor after its dashes (a comment on an ssh-* line may say "private key"),
+  // PuTTY's file header and private section, and the starts of unencrypted key bodies
+  // pasted without armor: OpenSSH's "openssh-key-v1" magic, and a DER SEQUENCE that
+  // opens with a version INTEGER (PKCS#1 RSA, SEC1 EC, PKCS#8), with its length in
+  // long form (MII), one-byte long form (MIG/MIH) or short form. SPKI public keys open
+  // with a nested SEQUENCE instead and do not match.
+  const publicKeyHoldsSecret =
+    containsAgeSecretKeyText(publicKey) ||
+    /-{4} ?(?:BEGIN|END) [A-Z0-9 ]*PRIVATE KEY/i.test(publicKey) ||
+    /PuTTY-User-Key-File-|Private-Lines:|b3BlbnNzaC1rZXktdjE|MII[A-Za-z0-9+/]{2}[AQgw]IBA|MI[GH][A-Za-z0-9+/]AgE[AB]|M[A-H][A-Za-z0-9+/]CAQ[AE]/.test(publicKey);
 
   // Parse on initial load
   useEffect(() => {
@@ -176,6 +211,7 @@ export function SshKeyForm({
     expirationDescription: tPw("expirationDescription"),
     hasChanges,
     submitting: base.submitting,
+    submitDisabled: publicKeyHoldsSecret,
     saveLabel: mode === "create" ? tc("save") : tc("update"),
     cancelLabel: tc("cancel"),
     statusUnsavedLabel: tPw("statusUnsaved"),
@@ -205,6 +241,7 @@ export function SshKeyForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (publicKeyHoldsSecret) return;
     const tags = toTagPayload(base.selectedTags);
 
     await base.submitEntry({
@@ -252,7 +289,7 @@ export function SshKeyForm({
         <SshKeyFields
           privateKey={privateKey}
           onPrivateKeyChange={handlePrivateKeyChange}
-          privateKeyPlaceholder={t("privateKeyPlaceholder")}
+          privateKeyPlaceholder={t("privateKeyPlaceholderWithAge")}
           showPrivateKey={showPrivateKey}
           onTogglePrivateKey={() => setShowPrivateKey(!showPrivateKey)}
           publicKey={publicKey}
@@ -275,6 +312,7 @@ export function SshKeyForm({
           notesPlaceholder={t("notesPlaceholder")}
           autoDetectedLabel={t("autoDetected")}
           privateKeyWarning={privateKeyWarning}
+          publicKeyWarning={publicKeyHoldsSecret ? t("publicKeyHoldsSecretWarning") : ""}
           labels={{
             privateKey: t("privateKey"),
             publicKey: t("publicKey"),
