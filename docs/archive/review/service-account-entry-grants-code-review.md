@@ -481,3 +481,9 @@ No findings. S4, T5, T6 and N3 tests each have a positive control; T7/T8 accurat
 - Functionality: R2/R3 → F11 (the N2 class had three more members); N1 map equivalence and N3 states checked.
 - Security: R3 value-reemission re-checked; no new surface.
 - Testing: RT1, RT5, RT7, RT10, RT11 checked.
+
+## Round 4 (closing check)
+The `review(3)` diff is three en message strings and review-doc wording. Checked by the orchestrator instead of a fourth agent round: each string rendered with `intl-messageformat` for counts 1 and 2 reads correctly; ja strings use `{count} 件` and need no plural form; full `vitest`, `eslint`, `next build` and the citation gate pass. No findings — review complete.
+
+### Outstanding (not a review finding)
+Manual checks E1/E2 (macOS Keychain, LaunchAgent) remain blocked-deferred as recorded in the deviation log; they need a macOS host and are listed in `service-account-entry-grants-manual-test.md`.
