@@ -84,8 +84,13 @@ async function makeJwk(): Promise<{ publicJwk: string; privateJwk: string; canon
 const put = (body: unknown) => PUT(createRequest("PUT", URL_, { body }), createParams({ id: SA_ID }));
 const del = () => DELETE(createRequest("DELETE", URL_), createParams({ id: SA_ID }));
 
-function lockedRow(fp: string | null, at: Date | null = fp ? new Date("2026-12-01T00:00:00Z") : null) {
-  mockQueryRaw.mockResolvedValue([{ ecdh_public_key_fingerprint: fp, ecdh_public_key_registered_at: at }]);
+/** The locked account row, and `live` grants returned by the live-grant lock. */
+function lockedRow(fp: string | null, at: Date | null = fp ? new Date("2026-12-01T00:00:00Z") : null, live = 0) {
+  mockQueryRaw.mockImplementation(async (strings: TemplateStringsArray) =>
+    strings.join("").includes("service_account_entry_grants")
+      ? Array.from({ length: live }, (_, i) => ({ id: `grant-${i}` }))
+      : [{ ecdh_public_key_fingerprint: fp, ecdh_public_key_registered_at: at }],
+  );
 }
 
 describe("service account public key routes", () => {
@@ -192,8 +197,8 @@ describe("service account public key routes", () => {
   describe("PUT", () => {
     it("registers a new key: stores canonical form + fingerprint and audits with the moved grant count", async () => {
       const k = await makeJwk();
-      lockedRow(null);
-      mockGrantCount.mockResolvedValueOnce(3).mockResolvedValueOnce(0);
+      lockedRow(null, null, 3);
+      mockGrantCount.mockResolvedValue(0);
 
       const res = await put({ publicKeyJwk: k.publicJwk });
       const { status, json } = await parseResponse(res);
@@ -222,13 +227,17 @@ describe("service account public key routes", () => {
       );
     });
 
-    it("counts only grants that were not already invalidated (before minus after)", async () => {
+    it("counts the live grants it locked minus those still live after the change", async () => {
       const k = await makeJwk();
-      lockedRow("b".repeat(64));
-      // 2 live before; the trigger leaves none live.
-      mockGrantCount.mockResolvedValueOnce(2).mockResolvedValueOnce(0);
+      // 2 live grants locked; the trigger leaves none live.
+      lockedRow("b".repeat(64), undefined, 2);
+      mockGrantCount.mockResolvedValue(0);
       await put({ publicKeyJwk: k.publicJwk });
-      expect(mockGrantCount).toHaveBeenNthCalledWith(1, { where: { serviceAccountId: SA_ID, invalidatedAt: null } });
+      const liveLock = mockQueryRaw.mock.calls
+        .map((c) => (c[0] as TemplateStringsArray).join("?"))
+        .find((sql) => sql.includes("service_account_entry_grants"));
+      expect(liveLock).toMatch(/invalidated_at IS NULL\s+FOR UPDATE/);
+      expect(mockGrantCount).toHaveBeenCalledWith({ where: { serviceAccountId: SA_ID, invalidatedAt: null } });
       expect(mockLogAuditInTx.mock.calls[0][2].metadata.invalidatedGrantCount).toBe(2);
     });
 
@@ -286,8 +295,8 @@ describe("service account public key routes", () => {
 
   describe("DELETE", () => {
     it("clears the key and audits the previous fingerprint with the moved grant count", async () => {
-      lockedRow("c".repeat(64));
-      mockGrantCount.mockResolvedValueOnce(4).mockResolvedValueOnce(0);
+      lockedRow("c".repeat(64), undefined, 4);
+      mockGrantCount.mockResolvedValue(0);
 
       const res = await del();
       expect(res.status).toBe(200);

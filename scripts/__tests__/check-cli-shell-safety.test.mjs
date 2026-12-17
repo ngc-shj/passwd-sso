@@ -277,6 +277,45 @@ export function c(hex: string) {
       expect(stderr).toContain("Rule D");
     });
 
+    it("FAILS when the argv reaches spawn through a helper's parameter", () => {
+      writeCli(
+        "lib/store.ts",
+        `import { spawn } from "node:child_process";
+function runSecurity(args: string[]) {
+  return spawn("/usr/bin/security", args);
+}
+export function save(hex: string) {
+  return runSecurity(["add-generic-password", "-s", "svc", "-a", "passwd-sso", "-X", hex]);
+}
+`,
+      );
+      const { exitCode, stderr } = runGuard();
+      expect(exitCode).toBe(1);
+      expect(stderr).toContain("lib/store.ts:6");
+      expect(stderr).toContain("Rule D");
+    });
+
+    it("passes the correct form through the same helper: the add line on stdin of -i, the read with a trailing -w", () => {
+      writeCli(
+        "lib/store.ts",
+        `import { spawn } from "node:child_process";
+function runSecurity(args: string[], stdin?: string) {
+  const child = spawn("/usr/bin/security", args);
+  if (stdin) child.stdin.end(stdin);
+  return child;
+}
+export function save(service: string, hex: string) {
+  return runSecurity(["-i"], \`add-generic-password -s \${service} -a passwd-sso -X \${hex}\\n\`);
+}
+export function load(service: string) {
+  return runSecurity(["find-generic-password", "-s", service, "-a", "passwd-sso", "-w"]);
+}
+`,
+      );
+      const { exitCode, stdout } = runGuard();
+      expect(exitCode, stdout).toBe(0);
+    });
+
     it("passes the correct form: the add line goes on stdin, the read uses a trailing -w", () => {
       writeCli(
         "lib/store.ts",

@@ -59,6 +59,16 @@ async function handleDELETE(req: NextRequest, { params }: RouteContext) {
     if (!role || !hasTeamPermission(role, TEAM_PERMISSION.TEAM_UPDATE)) {
       return { refused: API_ERROR.ACTOR_NOT_PERMITTED } as const;
     }
+    // The entry lock first, the order the grant POST takes it: a revoke and a
+    // refresh of the same grant serialise instead of one failing mid-write.
+    const [locked] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id
+        FROM team_password_entries
+       WHERE id = ${entryId}::uuid AND team_id = ${teamId}::uuid
+       FOR UPDATE
+    `;
+    if (!locked) return { refused: API_ERROR.NOT_FOUND } as const;
+
     // Scoped by the entry and the team, not by the grant id alone.
     const grant = await tx.serviceAccountEntryGrant.findFirst({
       where: { id: grantId, entryId, teamId, tenantId },

@@ -187,7 +187,13 @@ export async function unwrapItemKeyAsServiceAccount(
     saPrivateKey,
     256,
   );
-  const hkdfKey = await crypto.subtle.importKey("raw", sharedBits, "HKDF", false, ["deriveKey"]);
+  let hkdfKey: CryptoKey;
+  try {
+    hkdfKey = await crypto.subtle.importKey("raw", sharedBits, "HKDF", false, ["deriveKey"]);
+  } finally {
+    // importKey keeps its own copy; the raw ECDH secret is not needed again.
+    new Uint8Array(sharedBits).fill(0);
+  }
   const wrapKey = await crypto.subtle.deriveKey(
     {
       name: "HKDF",

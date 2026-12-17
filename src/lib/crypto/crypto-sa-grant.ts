@@ -161,11 +161,15 @@ export async function wrapItemKeyForServiceAccount(
     salt,
     HKDF_SA_GRANT_INFO
   );
-  const sealed = await encryptBinary(
-    new Uint8Array(itemKey).buffer,
-    wrapKey,
-    buildSaGrantWrapAAD(ctx)
-  );
+  // A copy with its own ArrayBuffer (itemKey may be a view); zeroed here, as
+  // the caller zeroes only the original.
+  const itemKeyCopy = new Uint8Array(itemKey);
+  let sealed;
+  try {
+    sealed = await encryptBinary(itemKeyCopy.buffer, wrapKey, buildSaGrantWrapAAD(ctx));
+  } finally {
+    itemKeyCopy.fill(0);
+  }
 
   return {
     ephemeralPublicKey,

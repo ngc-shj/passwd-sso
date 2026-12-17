@@ -556,6 +556,28 @@ describe("service-account grant routes — real-DB integration", () => {
       expect(await grantRows(e)).toEqual([]);
     });
 
+    it("a revoke parks behind a writer holding the entry, then deletes the grant", async () => {
+      const f = await fixture();
+      const e = await entry(f);
+      const id = await liveGrant(f, e);
+      as(f.admin);
+
+      // Without the revoke's entry lock it never waits, and a refresh holding
+      // the entry would find its grant deleted mid-write.
+      const res = await race.parkBehind(
+        `SELECT 1 FROM team_password_entries WHERE id = $1::uuid FOR UPDATE`,
+        [e],
+        () =>
+          grantDelete(
+            jsonRequest(`http://localhost/api/teams/${f.teamId}/passwords/${e}/sa-grants/${id}`, "DELETE"),
+            { params: Promise.resolve({ teamId: f.teamId, id: e, grantId: id }) },
+          ),
+      );
+
+      expect(res.status).toBe(204);
+      expect(await grantRows(e)).toEqual([]);
+    });
+
     it("control: without contention the same POST returns 201", async () => {
       const f = await fixture();
       const e = await entry(f);
@@ -610,6 +632,30 @@ describe("service-account grant routes — real-DB integration", () => {
         params: Promise.resolve({ id: f.saId }),
       });
     };
+
+    it("does not count a grant a concurrent rekey invalidates as moved by the key change", async () => {
+      const f = await fixture();
+      const rekeyed = await entry(f);
+      const untouched = await entry(f);
+      await liveGrant(f, rekeyed);
+      await liveGrant(f, untouched);
+      const next = await newKey();
+
+      // The rekey's trigger has invalidated (and holds) the first grant when the
+      // PUT starts; it commits while the PUT waits on that grant.
+      const res = await race.parkBehind(
+        `UPDATE team_password_entries SET item_key_id = '${randomUUID()}'::uuid WHERE id = $1::uuid`,
+        [rekeyed],
+        () => put(f, next.publicJwk),
+      );
+      expect(res.status).toBe(200);
+
+      const [row] = await sql<{ payload: { metadata: { invalidatedGrantCount: number } } }>(
+        `SELECT payload FROM audit_outbox WHERE tenant_id = $1::uuid AND payload->>'action' = 'SERVICE_ACCOUNT_KEY_REGISTER'`,
+        f.t,
+      );
+      expect(row.payload.metadata.invalidatedGrantCount).toBe(1);
+    });
 
     it("counts the live grants the registration invalidated, not the already invalidated ones; a same-key PUT writes no audit row", async () => {
       const f = await fixture();

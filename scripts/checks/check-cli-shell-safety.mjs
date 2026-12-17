@@ -46,13 +46,19 @@
  * literal never spells `NAME=` in the source text the gate reads — there is
  * no static shell form for the rule to match in the first place.
  *
- * **Rule D (secret on argv).** A `spawn`/`spawnSync`/`exec*` call must not put
- * a secret-bearing macOS `security` argument on argv, where `ps` shows it to
- * every local user: a literal `add-generic-password` (the Keychain write
- * belongs on the stdin of `security -i`), a literal `-X` (its value is the
- * secret as hex), or a literal `-w` followed by a value (`-w` at the END of
- * `find-generic-password ... -w` is the read form and has none). The argv array
- * is read from the call or one hop back to a same-file array literal.
+ * **Rule D (secret on argv).** No array literal anywhere in cli/src may hold a
+ * secret-bearing macOS `security` argument, where `ps` would show it to every
+ * local user once it reaches argv: a literal `add-generic-password` (the
+ * Keychain write belongs on the stdin of `security -i`), a literal `-X` (its
+ * value is the secret as hex), or a literal `-w` followed by a value (`-w` at
+ * the END of `find-generic-password ... -w` is the read form and has none).
+ * Every array literal is checked, not only one written at a `spawn` call: the
+ * argv usually reaches `spawn` through a helper's parameter
+ * (`runSecurity(args)` in secret-store.ts), which no call-site lookup can see
+ * through. An `exec*` command string naming `add-generic-password` is also
+ * refused. This is a tripwire over literal spellings, not a boundary: an argv
+ * built from a variable or constant holding the verb, a computed element, or
+ * string concatenation is not seen.
  *
  * **Rule E (shell-free spawn).** The options of a launch call must not set
  * `shell: true`, whatever the arguments are. (Rule A still covers other ways
@@ -228,52 +234,45 @@ function checkRuleA(call) {
 const ARGV_FNS = new Set([...LAUNCH_FNS, "spawnSync"]);
 const SECRET_ARGV_VERB = "add-generic-password";
 
-/** The argv array literal of a launch call: written inline, or one hop back
- * to a same-file `const argv = [...]`. Null when it cannot be seen. */
-function argvArray(node) {
-  if (!node) return null;
-  if (Node.isArrayLiteralExpression(node)) return node;
-  if (Node.isIdentifier(node)) {
-    const decl = node
-      .getSourceFile()
-      .getDescendantsOfKind(SyntaxKind.VariableDeclaration)
-      .find((d) => d.getName() === node.getText());
-    const init = decl?.getInitializer();
-    if (init && Node.isArrayLiteralExpression(init)) return init;
-  }
-  return null;
-}
-
-function checkRuleD(call) {
-  const name = calleeName(call);
-  if (!name || !ARGV_FNS.has(name)) return null;
-  const args = call.getArguments();
-
-  // exec/execSync take one command string.
-  const commandText = args[0] && (stringLiteralText(args[0]) ??
-    (Node.isTemplateExpression(args[0]) ? templateQuasiText(args[0]) : null));
-  if (commandText && commandText.includes(SECRET_ARGV_VERB)) {
-    return { line: call.getStartLineNumber(), reason: `Rule D: ${name}(...) command text names ${SECRET_ARGV_VERB} — secret on argv is visible in ps; write it on stdin of \`security -i\`` };
-  }
-
-  const array = argvArray(args[1]);
-  if (!array) return null;
+/** The first secret-bearing `security` argument among an array literal's elements. */
+function secretArgvElement(array) {
   const elements = array.getElements();
   for (let i = 0; i < elements.length; i++) {
     const text = stringLiteralText(elements[i]);
     if (text === null) continue;
     const next = elements[i + 1];
     const nextIsFlag = next && (stringLiteralText(next) ?? "").startsWith("-");
-    if (
-      text === SECRET_ARGV_VERB ||
-      text === "-X" ||
-      (text === "-w" && next && !nextIsFlag)
-    ) {
-      return {
-        line: call.getStartLineNumber(),
-        reason: `Rule D: ${name}(...) argv carries \`${text}\` — secret on argv is visible in ps; write it on stdin of \`security -i\``,
-      };
+    if (text === SECRET_ARGV_VERB || text === "-X" || (text === "-w" && next && !nextIsFlag)) {
+      return text;
     }
+  }
+  return null;
+}
+
+/** Rule D over array literals: wherever the argv is written, not only at the launch call. */
+function checkRuleDArrays(sf) {
+  const hits = [];
+  for (const array of sf.getDescendantsOfKind(SyntaxKind.ArrayLiteralExpression)) {
+    const text = secretArgvElement(array);
+    if (text !== null) {
+      hits.push({
+        line: array.getStartLineNumber(),
+        reason: `Rule D: an argv array carries \`${text}\` — secret on argv is visible in ps; write it on stdin of \`security -i\``,
+      });
+    }
+  }
+  return hits;
+}
+
+/** Rule D over `exec*` command strings, which carry the whole command line. */
+function checkRuleD(call) {
+  const name = calleeName(call);
+  if (!name || !ARGV_FNS.has(name)) return null;
+  const args = call.getArguments();
+  const commandText = args[0] && (stringLiteralText(args[0]) ??
+    (Node.isTemplateExpression(args[0]) ? templateQuasiText(args[0]) : null));
+  if (commandText && commandText.includes(SECRET_ARGV_VERB)) {
+    return { line: call.getStartLineNumber(), reason: `Rule D: ${name}(...) command text names ${SECRET_ARGV_VERB} — secret on argv is visible in ps; write it on stdin of \`security -i\`` };
   }
   return null;
 }
@@ -428,7 +427,7 @@ function scanRuleAB() {
         if (hit) findings.push({ file: label, line: hit.line, reason: hit.reason });
       }
     }
-    for (const hit of checkRuleB(sf)) {
+    for (const hit of [...checkRuleB(sf), ...checkRuleDArrays(sf)]) {
       findings.push({ file: label, line: hit.line, reason: hit.reason });
     }
   }

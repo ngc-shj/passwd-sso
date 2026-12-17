@@ -6,6 +6,7 @@
 
 import { HEX_IV_LENGTH, HEX_AUTH_TAG_LENGTH } from "@/lib/validations/common";
 import { API_ERROR } from "@/lib/http/api-error-codes";
+import { SA_GRANT_REASON, SA_GRANT_STATUS } from "@/lib/team/sa-grant-status";
 
 export function buildOpenApiSpec(baseUrl: string) {
   return {
@@ -258,6 +259,7 @@ export function buildOpenApiSpec(baseUrl: string) {
       "/api/v1/sa/grants": {
         get: {
           operationId: "listSaGrants",
+          security: [{ saTokenAuth: [] }],
           summary: "List the calling service account's entry grants and their status",
           description: "Service account token with the `grants:read` scope. Every response is `Cache-Control: no-store`.",
           tags: ["Service Account Grants"],
@@ -289,6 +291,7 @@ export function buildOpenApiSpec(baseUrl: string) {
       "/api/v1/sa/grants/{entryId}": {
         get: {
           operationId: "getSaGrant",
+          security: [{ saTokenAuth: [] }],
           summary: "Fetch a granted team entry's ciphertext and the wrapped ItemKey",
           description:
             "Service account token with the `grants:read` scope. A live grant returns the entry blob ciphertext and the ItemKey wrapped to the account's public key; each fetch is durably audited and a failed audit write returns 503 with no ciphertext. A grant that is not live returns 409 `SA_GRANT_NOT_LIVE` with no ciphertext.",
@@ -350,7 +353,7 @@ export function buildOpenApiSpec(baseUrl: string) {
                       details: {
                         type: "object",
                         properties: {
-                          status: { type: "string", enum: ["invalidated", "paused"] },
+                          status: { type: "string", enum: [SA_GRANT_STATUS.INVALIDATED, SA_GRANT_STATUS.PAUSED] },
                           reason: { type: "string" },
                         },
                       },
@@ -372,6 +375,11 @@ export function buildOpenApiSpec(baseUrl: string) {
           scheme: "bearer",
           description: "API key (prefixed with `api_`)",
         },
+        saTokenAuth: {
+          type: "http",
+          scheme: "bearer",
+          description: "Service account token (prefixed with `sa_`)",
+        },
         cookieAuth: {
           type: "apiKey",
           in: "cookie",
@@ -386,20 +394,8 @@ export function buildOpenApiSpec(baseUrl: string) {
           properties: {
             entryId: { type: "string", format: "uuid" },
             teamId: { type: "string", format: "uuid" },
-            status: { type: "string", enum: ["live", "invalidated", "paused"] },
-            reason: {
-              type: ["string", "null"],
-              enum: [
-                "item_key_changed",
-                "sa_key_changed",
-                "item_key_mismatch",
-                "sa_key_mismatch",
-                "sa_key_missing",
-                "sa_inactive",
-                "entry_trashed",
-                null,
-              ],
-            },
+            status: { type: "string", enum: Object.values(SA_GRANT_STATUS) },
+            reason: { type: ["string", "null"], enum: [...Object.values(SA_GRANT_REASON), null] },
           },
         },
         EncryptedField: {

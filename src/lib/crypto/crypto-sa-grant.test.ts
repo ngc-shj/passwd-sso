@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   canonicalEcPublicJwk,
   saPublicKeyFingerprint,
@@ -29,6 +29,34 @@ async function newServiceAccount() {
     JSON.stringify({ kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y }),
   );
   return { privateKey: pair.privateKey, canonical };
+}
+
+/**
+ * Records the raw key material handed to WebCrypto `importKey(raw, ..., HKDF)`:
+ * a live view (to check it was zeroed afterwards) and its bytes at call time.
+ */
+function spyOnHkdfImports() {
+  const seen: { view: Uint8Array; atCall: number[] }[] = [];
+  const importKey = crypto.subtle.importKey.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, "importKey").mockImplementation(((...args: Parameters<SubtleCrypto["importKey"]>) => {
+    const [format, keyData, algorithm] = args;
+    if (format === "raw" && algorithm === "HKDF") {
+      const data = keyData as BufferSource;
+      const view = ArrayBuffer.isView(data)
+        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+        : new Uint8Array(data);
+      seen.push({ view, atCall: Array.from(view) });
+    }
+    return importKey(...args);
+  }) as SubtleCrypto["importKey"]);
+  return seen;
+}
+
+function expectZeroedAfterUse(seen: { view: Uint8Array; atCall: number[] }[]) {
+  expect(seen).toHaveLength(1);
+  // Positive control: it held a real secret when it was used.
+  expect(seen[0].atCall.some((b) => b !== 0)).toBe(true);
+  expect(Array.from(seen[0].view).every((b) => b === 0)).toBe(true);
 }
 
 describe("canonicalEcPublicJwk", () => {
@@ -218,5 +246,39 @@ describe("wrapItemKeyForServiceAccount / unwrapItemKeyAsServiceAccount", () => {
   it("refuses an ItemKey that is not 32 bytes", async () => {
     const sa = await newServiceAccount();
     await expect(wrapItemKeyForServiceAccount(new Uint8Array(16), sa.canonical, CTX)).rejects.toThrow();
+  });
+});
+
+describe("key material hygiene", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("zeroes the ECDH shared secret after deriving the wrap key", async () => {
+    const sa = await newServiceAccount();
+    const seen = spyOnHkdfImports();
+    await wrapItemKeyForServiceAccount(generateItemKey(), sa.canonical, CTX);
+    expectZeroedAfterUse(seen);
+  });
+
+  it("zeroes its own copy of the ItemKey after sealing it and leaves the caller's intact", async () => {
+    const sa = await newServiceAccount();
+    const itemKey = generateItemKey();
+    const original = Array.from(itemKey);
+    const sealed: { view: Uint8Array; atCall: number[] }[] = [];
+    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+    vi.spyOn(crypto.subtle, "encrypt").mockImplementation(((...args: Parameters<SubtleCrypto["encrypt"]>) => {
+      const data = args[2] as BufferSource;
+      const view = ArrayBuffer.isView(data)
+        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+        : new Uint8Array(data);
+      sealed.push({ view, atCall: Array.from(view) });
+      return encrypt(...args);
+    }) as SubtleCrypto["encrypt"]);
+
+    await wrapItemKeyForServiceAccount(itemKey, sa.canonical, CTX);
+
+    expect(sealed).toHaveLength(1);
+    expect(sealed[0].atCall).toEqual(original);
+    expect(Array.from(sealed[0].view).every((b) => b === 0)).toBe(true);
+    expect(Array.from(itemKey)).toEqual(original);
   });
 });

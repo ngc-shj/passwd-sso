@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   generateECDHKeyPair,
   exportPublicKey,
@@ -25,6 +25,34 @@ const TEST_CTX: Omit<WrapContext, "wrapVersion"> = {
 
 function makeWrapCtx(overrides?: Partial<WrapContext>): WrapContext {
   return { ...TEST_CTX, keyVersion: 1, wrapVersion: 1, ...overrides };
+}
+
+/**
+ * Records the raw key material handed to WebCrypto `importKey(raw, ..., HKDF)`:
+ * a live view (to check it was zeroed afterwards) and its bytes at call time.
+ */
+function spyOnHkdfImports() {
+  const seen: { view: Uint8Array; atCall: number[] }[] = [];
+  const importKey = crypto.subtle.importKey.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, "importKey").mockImplementation(((...args: Parameters<SubtleCrypto["importKey"]>) => {
+    const [format, keyData, algorithm] = args;
+    if (format === "raw" && algorithm === "HKDF") {
+      const data = keyData as BufferSource;
+      const view = ArrayBuffer.isView(data)
+        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+        : new Uint8Array(data);
+      seen.push({ view, atCall: Array.from(view) });
+    }
+    return importKey(...args);
+  }) as SubtleCrypto["importKey"]);
+  return seen;
+}
+
+function expectZeroedAfterUse(seen: { view: Uint8Array; atCall: number[] }[]) {
+  expect(seen).toHaveLength(1);
+  // Positive control: it held a real secret when it was used.
+  expect(seen[0].atCall.some((b) => b !== 0)).toBe(true);
+  expect(Array.from(seen[0].view).every((b) => b === 0)).toBe(true);
 }
 
 describe("crypto-emergency", () => {
@@ -477,5 +505,17 @@ describe("crypto-emergency", () => {
         ),
       ).rejects.toThrow();
     });
+  });
+});
+
+describe("deriveSharedKey key material hygiene", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("zeroes the ECDH shared secret once the HKDF key is imported", async () => {
+    const a = await generateECDHKeyPair();
+    const b = await generateECDHKeyPair();
+    const seen = spyOnHkdfImports();
+    await deriveSharedKey(a.privateKey, b.publicKey, crypto.getRandomValues(new Uint8Array(32)));
+    expectZeroedAfterUse(seen);
   });
 });

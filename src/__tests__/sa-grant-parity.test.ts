@@ -26,6 +26,8 @@ import {
   unwrapItemKeyAsServiceAccount as cliUnwrap,
   openGrantedEntryBlob,
 } from "../../cli/src/lib/crypto-sa-grant";
+import { GRANT_NOT_LIVE_REASONS } from "../../cli/src/lib/v1-entry-failure";
+import { SA_GRANT_REASON } from "@/lib/team/sa-grant-status";
 
 // Recurrence guard for the web ↔ CLI desync class on the service-account grant
 // wrap: the CLI cannot import src/, so the two implementations are held to one
@@ -134,5 +136,11 @@ describe("SA grant parity (web ↔ CLI)", () => {
     await expect(
       cliUnwrap(wrap, await importSaPrivateKey(V.recipientPrivateJwk), V.ctx),
     ).rejects.toThrow();
+  });
+});
+
+describe("SA grant reason vocabulary (web ↔ CLI)", () => {
+  it("the CLI's not-live reasons are exactly the adjudicator's", () => {
+    expect([...GRANT_NOT_LIVE_REASONS].sort()).toEqual(Object.values(SA_GRANT_REASON).sort());
   });
 });

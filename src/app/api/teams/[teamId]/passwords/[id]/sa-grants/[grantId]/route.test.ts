@@ -27,6 +27,7 @@ const {
 }));
 
 const txMock = {
+  $queryRaw: vi.fn(),
   teamMember: { findFirst: vi.fn() },
   serviceAccountEntryGrant: { findFirst: vi.fn(), delete: vi.fn() },
 };
@@ -72,6 +73,7 @@ describe("DELETE /api/teams/[teamId]/passwords/[id]/sa-grants/[grantId]", () => 
     mockRequireRecentSession.mockResolvedValue(null);
     mockWriteCheck.mockResolvedValue({ allowed: true });
     mockWithTeamTenantRls.mockImplementation(async (_t: string, fn: (tenantId: string, tx: unknown) => unknown) => fn("tenant-1", txMock));
+    txMock.$queryRaw.mockResolvedValue([{ id: ENTRY }]);
     txMock.teamMember.findFirst.mockResolvedValue({ role: "ADMIN" });
     txMock.serviceAccountEntryGrant.findFirst.mockResolvedValue({
       id: GRANT,
@@ -120,6 +122,13 @@ describe("DELETE /api/teams/[teamId]/passwords/[id]/sa-grants/[grantId]", () => 
     expect(txMock.serviceAccountEntryGrant.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: GRANT, entryId: ENTRY, teamId: TEAM, tenantId: "tenant-1" } }),
     );
+    expectNoWrite();
+  });
+
+  it("returns 404 and writes nothing when the entry is not this team's, without reading the grant", async () => {
+    txMock.$queryRaw.mockResolvedValue([]);
+    expect((await del()).status).toBe(404);
+    expect(txMock.serviceAccountEntryGrant.findFirst).not.toHaveBeenCalled();
     expectNoWrite();
   });
 

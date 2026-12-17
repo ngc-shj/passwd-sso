@@ -13,6 +13,8 @@ import { withNoStore } from "@/lib/http/cache-headers";
 import { API_ERROR } from "@/lib/http/api-error-codes";
 import { errorResponse } from "@/lib/http/api-response";
 import { classifySaGrant } from "@/lib/team/sa-grant-status";
+import { getLogger } from "@/lib/logger";
+import { errorLogFields } from "@/lib/logger/error-fields";
 
 // GET /api/v1/sa/grants — the calling service account's grants and their status
 async function handleGET(req: NextRequest) {
@@ -38,22 +40,28 @@ async function handleGET(req: NextRequest) {
   });
   if (blocked) return withNoStore(blocked);
 
-  const rows = await withTenantRls(prisma, tenantId, async (tx) =>
-    tx.serviceAccountEntryGrant.findMany({
-      where: { serviceAccountId, tenantId },
-      select: {
-        entryId: true,
-        teamId: true,
-        itemKeyId: true,
-        recipientKeyFingerprint: true,
-        invalidatedAt: true,
-        invalidatedReason: true,
-        entry: { select: { itemKeyId: true, deletedAt: true } },
-        serviceAccount: { select: { isActive: true, ecdhPublicKeyFingerprint: true } },
-      },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    }),
-  );
+  let rows;
+  try {
+    rows = await withTenantRls(prisma, tenantId, async (tx) =>
+      tx.serviceAccountEntryGrant.findMany({
+        where: { serviceAccountId, tenantId },
+        select: {
+          entryId: true,
+          teamId: true,
+          itemKeyId: true,
+          recipientKeyFingerprint: true,
+          invalidatedAt: true,
+          invalidatedReason: true,
+          entry: { select: { itemKeyId: true, deletedAt: true } },
+          serviceAccount: { select: { isActive: true, ecdhPublicKeyFingerprint: true } },
+        },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      }),
+    );
+  } catch (err) {
+    getLogger().error({ error: errorLogFields(err), serviceAccountId }, "v1.sa_grants.list_failed");
+    return withNoStore(errorResponse(API_ERROR.SERVICE_UNAVAILABLE));
+  }
 
   return withNoStore(
     NextResponse.json({

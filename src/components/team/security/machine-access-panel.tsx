@@ -28,34 +28,23 @@ import { useSaGrantData } from "@/hooks/team/use-sa-grant-data";
 import { handleStepUpError } from "@/lib/http/handle-step-up-error";
 import { toastApiError } from "@/lib/http/toast-api-error";
 import type { SaGrantRow } from "@/lib/team/sa-grant-ui";
-import { SA_GRANT_STATUS } from "@/lib/team/sa-grant-status";
+import { SA_GRANT_REASON, SA_GRANT_STATUS, type SaGrantReason } from "@/lib/team/sa-grant-status";
 
 interface MachineAccessPanelProps {
   teamId: string;
   entryId: string;
 }
 
-/** Message key for a grant's reason; the statuses without a reason have none. */
-function reasonMessageKey(reason: string | null): string | null {
-  switch (reason) {
-    case "item_key_changed":
-      return "saGrantReasonItemKeyChanged";
-    case "sa_key_changed":
-      return "saGrantReasonSaKeyChanged";
-    case "item_key_mismatch":
-      return "saGrantReasonItemKeyMismatch";
-    case "sa_key_mismatch":
-      return "saGrantReasonSaKeyMismatch";
-    case "sa_key_missing":
-      return "saGrantReasonSaKeyMissing";
-    case "sa_inactive":
-      return "saGrantReasonSaInactive";
-    case "entry_trashed":
-      return "saGrantReasonEntryTrashed";
-    default:
-      return null;
-  }
-}
+/** Message key per grant reason; a reason added to the adjudicator without one does not compile. */
+const REASON_MESSAGE_KEY: Record<SaGrantReason, string> = {
+  [SA_GRANT_REASON.ITEM_KEY_CHANGED]: "saGrantReasonItemKeyChanged",
+  [SA_GRANT_REASON.SA_KEY_CHANGED]: "saGrantReasonSaKeyChanged",
+  [SA_GRANT_REASON.ITEM_KEY_MISMATCH]: "saGrantReasonItemKeyMismatch",
+  [SA_GRANT_REASON.SA_KEY_MISMATCH]: "saGrantReasonSaKeyMismatch",
+  [SA_GRANT_REASON.SA_KEY_MISSING]: "saGrantReasonSaKeyMissing",
+  [SA_GRANT_REASON.SA_INACTIVE]: "saGrantReasonSaInactive",
+  [SA_GRANT_REASON.ENTRY_TRASHED]: "saGrantReasonEntryTrashed",
+};
 
 const STATUS_MESSAGE_KEY = {
   live: "saGrantStatusLive",
@@ -152,7 +141,7 @@ export function MachineAccessPanel({ teamId, entryId }: MachineAccessPanelProps)
       ) : (
         <ul className="space-y-2">
           {grants.map((g) => {
-            const reasonKey = reasonMessageKey(g.reason);
+            const reasonKey = g.reason === null ? null : REASON_MESSAGE_KEY[g.reason];
             return (
               <li key={g.id} className="rounded-md border p-2 space-y-1" data-testid="sa-grant-row">
                 <div className="flex items-center justify-between gap-2">

@@ -9,7 +9,8 @@ export async function describeEntryFetchFailure(res: Response, entry: string): P
   return `Failed to fetch entry ${entry}: HTTP ${res.status}`;
 }
 
-const GRANT_NOT_LIVE_REASONS = new Set([
+/** Mirrors SA_GRANT_REASON in src/lib/team/sa-grant-status.ts (pinned by src/__tests__/sa-grant-parity.test.ts). */
+export const GRANT_NOT_LIVE_REASONS: ReadonlySet<string> = new Set([
   "item_key_changed",
   "sa_key_changed",
   "item_key_mismatch",

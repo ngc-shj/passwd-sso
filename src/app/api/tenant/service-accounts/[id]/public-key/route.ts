@@ -42,10 +42,12 @@ type LockedAccountKey = {
 };
 
 /**
- * Lock the account row and count the grants this change is about to
- * invalidate. The lock (FOR UPDATE) is also what makes a concurrent grant
- * write (which holds the row FOR SHARE) either commit before this change or
- * wait for it, so the count and the trigger see the same set.
+ * Lock the account row and the grants this change is about to invalidate. The
+ * account lock (FOR UPDATE) makes a concurrent grant write (which holds it FOR
+ * SHARE) either commit before this change or wait for it. The grant locks do
+ * the same for a concurrent rekey, whose trigger invalidates these grants
+ * without touching the account row: it either commits first (and its grant is
+ * no longer counted here) or waits, so the count is what this change moved.
  */
 async function lockAccount(
   tx: Prisma.TransactionClient,
@@ -59,10 +61,13 @@ async function lockAccount(
      FOR UPDATE
   `;
   if (!row) return null;
-  const liveGrants = await tx.serviceAccountEntryGrant.count({
-    where: { serviceAccountId: id, invalidatedAt: null },
-  });
-  return { key: row, liveGrants };
+  const live = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id
+      FROM service_account_entry_grants
+     WHERE service_account_id = ${id}::uuid AND invalidated_at IS NULL
+     FOR UPDATE
+  `;
+  return { key: row, liveGrants: live.length };
 }
 
 /** Grants the trigger moved from not-invalidated to invalidated in this tx. */

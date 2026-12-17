@@ -131,4 +131,12 @@ describe("GET /api/v1/sa/grants", () => {
     expect(text).not.toContain("wrapped-ik");
     expect(mockEnqueueAuditInTx).not.toHaveBeenCalled();
   });
+
+  it("answers a failed lookup with 503 and no-store, carrying no detail", async () => {
+    mockFindMany.mockRejectedValue(new Error("connection reset"));
+    const res = await get();
+    expect(res.status).toBe(503);
+    expectNoStore(res);
+    expect(await res.text()).not.toContain("connection reset");
+  });
 });

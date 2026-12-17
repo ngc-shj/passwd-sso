@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   canonicalEcPublicJwk,
   saPublicKeyFingerprint,
@@ -42,6 +42,34 @@ const grant: SaGrantResponse = {
   serviceAccountId: V.ctx.serviceAccountId,
   itemKeyId: V.ctx.itemKeyId,
 };
+
+/**
+ * Records the raw key material handed to WebCrypto `importKey(raw, ..., HKDF)`:
+ * a live view (to check it was zeroed afterwards) and its bytes at call time.
+ */
+function spyOnHkdfImports() {
+  const seen: { view: Uint8Array; atCall: number[] }[] = [];
+  const importKey = crypto.subtle.importKey.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, "importKey").mockImplementation(((...args: Parameters<SubtleCrypto["importKey"]>) => {
+    const [format, keyData, algorithm] = args;
+    if (format === "raw" && algorithm === "HKDF") {
+      const data = keyData as BufferSource;
+      const view = ArrayBuffer.isView(data)
+        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+        : new Uint8Array(data);
+      seen.push({ view, atCall: Array.from(view) });
+    }
+    return importKey(...args);
+  }) as SubtleCrypto["importKey"]);
+  return seen;
+}
+
+function expectZeroedAfterUse(seen: { view: Uint8Array; atCall: number[] }[]) {
+  expect(seen).toHaveLength(1);
+  // Positive control: it held a real secret when it was used.
+  expect(seen[0].atCall.some((b) => b !== 0)).toBe(true);
+  expect(Array.from(seen[0].view).every((b) => b === 0)).toBe(true);
+}
 
 describe("crypto-sa-grant (CLI twin) against the shared vectors", () => {
   it("builds the frozen SG and OV AAD bytes", () => {
@@ -165,5 +193,16 @@ describe("canonicalEcPublicJwk (CLI twin)", () => {
       const err = await canonicalEcPublicJwk(input).catch((e: unknown) => e);
       expect((err as Error).message).not.toContain(marker);
     }
+  });
+});
+
+describe("unwrapItemKeyAsServiceAccount key material hygiene", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("zeroes the ECDH shared secret once the HKDF key is imported", async () => {
+    const key = await importSaPrivateKey(V.recipientPrivateJwk);
+    const seen = spyOnHkdfImports();
+    await unwrapItemKeyAsServiceAccount(V.wrap, key, V.ctx);
+    expectZeroedAfterUse(seen);
   });
 });
