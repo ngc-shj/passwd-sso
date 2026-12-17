@@ -232,6 +232,8 @@ export function grantForEntry(entry: RetentionEntry): BypassGrant | null {
   if (gated && entry.globalDelete !== true) return null;
   const tables = [entry.table, "audit_outbox", "tenants"];
   if (entry.kind === "PER_TENANT_TRASH") tables.push("attachments");
+  // audit_log_purge records the chain watermark on the tenant's anchor.
+  if (entry.kind === "PER_TENANT_FN") tables.push("audit_chain_anchors");
   if ((entry.kind === "EXPIRY_GUARDED" || entry.kind === "EXPIRY_AUDIT_PROVENANCE") && entry.guard) {
     tables.push(...GUARD_TABLES[entry.guard]);
   }
@@ -489,6 +491,9 @@ export async function sweepAuditProvenanceEntry(
  * - Deletion is routed through audit_log_purge(uuid, timestamptz), a SECURITY
  *   DEFINER function — the worker role has no direct DELETE grant on audit_logs (S5/F5).
  * - Runs under bypass_rls to read tenants across all tenant-id contexts (INV-C3c).
+ * - audit_log_purge records the tenant's chain watermark itself; the
+ *   AUDIT_LOG_PURGE row that names it is enqueued in the same transaction, so
+ *   audit rows are never deleted without a record of the deletion.
  *
  * @returns Total rows deleted across all enumerated tenants.
  */
@@ -516,7 +521,32 @@ export async function sweepAuditLogs(
     const rows = await tx.$queryRaw<Array<{ rows_deleted: number }>>`
       SELECT audit_log_purge(${tenant.id}::uuid, ${cutoff}::timestamptz) AS rows_deleted
     `;
-    total += rows[0]?.rows_deleted ?? 0;
+    const deleted = rows[0]?.rows_deleted ?? 0;
+    if (deleted > 0) {
+      const anchors = await tx.$queryRaw<Array<{ purged_up_to_seq: bigint }>>`
+        SELECT purged_up_to_seq FROM audit_chain_anchors WHERE tenant_id = ${tenant.id}::uuid
+      `;
+      await enqueueAuditInWorkerTx(tx, tenant.id, {
+        scope: AUDIT_SCOPE.TENANT,
+        action: AUDIT_ACTION.AUDIT_LOG_PURGE,
+        userId: SYSTEM_ACTOR_ID,
+        actorType: ACTOR_TYPE.SYSTEM,
+        serviceAccountId: null,
+        teamId: null,
+        targetType: "audit_logs",
+        targetId: null,
+        metadata: {
+          table: "audit_logs",
+          purgedCount: deleted,
+          purgedUpToSeq: String(anchors[0]?.purged_up_to_seq ?? 0),
+          retentionDays: effectiveDays,
+          triggeredBy: "retention-gc-worker",
+        },
+        ip: null,
+        userAgent: "retention-gc-worker",
+      });
+    }
+    total += deleted;
   }
 
   return total;

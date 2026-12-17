@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   verifyChainRows,
+  chainWalkStart,
   GENESIS_PREV_HASH,
   CHAIN_VERIFY_REASON,
   type ChainVerifyRow,
@@ -257,5 +258,74 @@ describe("verifyChainRows", () => {
     // to see the tamper, not the shortfall it produced.
     expect(out.incomplete).toBe(true);
     expect(out.reason).toBe(CHAIN_VERIFY_REASON.TAMPER_DETECTED);
+  });
+});
+
+describe("chainWalkStart", () => {
+  it("starts at seq 1 from genesis when nothing was purged", () => {
+    expect(chainWalkStart({ seq: 0, hash: null })).toEqual({ fromSeq: 1, seedPrevHash: GENESIS_PREV_HASH });
+  });
+
+  it("starts after the watermark, seeded with the last purged row's hash", () => {
+    const hash = Buffer.alloc(32, 0xab);
+    expect(chainWalkStart({ seq: 7, hash })).toEqual({ fromSeq: 8, seedPrevHash: hash });
+  });
+
+  it("refuses to guess a seed for a watermark without a hash", () => {
+    expect(chainWalkStart({ seq: 7, hash: null })).toBeNull();
+  });
+});
+
+describe("verifyChainRows after a retention purge", () => {
+  /** Walk the retained rows the way both callers do: from the watermark, over the whole retained chain. */
+  function verifyRetained(rows: ChainVerifyRow[], purgedUpTo: number, anchorSeq: number, anchorPrevHash: Buffer) {
+    const start = chainWalkStart({ seq: purgedUpTo, hash: rows[purgedUpTo - 1].event_hash })!;
+    return verifyChainRows({
+      rows: rows.slice(purgedUpTo),
+      seedPrevHash: start.seedPrevHash,
+      fromSeq: start.fromSeq,
+      toSeq: anchorSeq,
+      anchorPrevHash,
+      anchorComparable: true,
+      rowCap: 10_000,
+    });
+  }
+
+  it("verifies the retained chain and still compares the anchor head", () => {
+    const { rows, headHash } = buildChain([1, 2, 3, 4, 5]);
+    const out = verifyRetained(rows, 3, 5, headHash);
+    expect(out.ok).toBe(true);
+    expect(out.totalVerified).toBe(2);
+    expect(out.anchorChecked).toBe(true);
+  });
+
+  it("still catches a rewritten retained chain through the anchor head", () => {
+    const { rows } = buildChain([1, 2, 3, 4, 5]);
+    const out = verifyRetained(rows, 3, 5, Buffer.alloc(32, 0xee));
+    expect(out.ok).toBe(false);
+    expect(out.reason).toBe(CHAIN_VERIFY_REASON.ANCHOR_HASH_MISMATCH);
+  });
+
+  it("accepts an empty retained range when the whole chain was purged and the seed is the head", () => {
+    const { rows, headHash } = buildChain([1, 2, 3]);
+    const out = verifyRetained(rows, 3, 3, headHash);
+    expect(out.ok).toBe(true);
+    expect(out.incomplete).toBe(false);
+    expect(out.anchorChecked).toBe(true);
+  });
+
+  it("rejects an empty retained range whose seed is not the head", () => {
+    const { rows, headHash } = buildChain([1, 2, 3]);
+    const out = verifyChainRows({
+      rows: [],
+      seedPrevHash: Buffer.from(rows[1].event_hash),
+      fromSeq: 4,
+      toSeq: 3,
+      anchorPrevHash: headHash,
+      anchorComparable: true,
+      rowCap: 10_000,
+    });
+    expect(out.ok).toBe(false);
+    expect(out.reason).toBe(CHAIN_VERIFY_REASON.ANCHOR_HASH_MISMATCH);
   });
 });

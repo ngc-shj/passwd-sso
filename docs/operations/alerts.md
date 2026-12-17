@@ -362,14 +362,14 @@ emit "past the transaction" does not clear it.
 > Not `pg_dump`: it has no row predicate, so `--table=audit_logs` would write
 > **every tenant's** audit rows to that file.
 >
-> The retention is safe here only because `__system__` has
-> `audit_chain_enabled = false`: a purge does not renumber `chain_seq`, so on a
-> chained tenant a default `fromSeq=1` verify would report a false TAMPER (see
-> `docs/security/audit-chain-threat-model.md#retention-purge-interaction`). The
-> migration **checks** that flag and refuses rather than assuming it, and the
-> integration suite asserts both the retention and the flag together. Enabling
-> the chain on `__system__` makes the interaction real; see "Enabling the chain
-> on `__system__`" under `audit-chain-verify-heartbeat` before doing so.
+> `__system__` has `audit_chain_enabled = false`; the migration **checks** that
+> flag and refuses rather than assuming it, and the integration suite asserts
+> both the retention and the flag together. A purge of a chained tenant records
+> a watermark that verification resumes from (see
+> `docs/security/audit-chain-threat-model.md#retention-purge-interaction`), so
+> the retention no longer depends on the flag for a clean verify; see "Enabling
+> the chain on `__system__`" under `audit-chain-verify-heartbeat` for what
+> enabling it does cost.
 
 ## `delivery.dead_lettered` / `webhook_delivery.dead_lettered`
 
@@ -572,23 +572,17 @@ default) the sentinel has no anchor and no chained rows and verifies clean.
 A deployment with no tenants besides `__system__` therefore reports
 `tenantCount = 1` with `erroredTenantCount = 0`.
 
-**Enabling the chain on `__system__`.** Keep it off. Until the purge
-watermark exists (the `purged_up_to_seq` TODO in
-`docs/security/audit-chain-threat-model.md#retention-purge-interaction`),
-enabling it is one-way: the sentinel will eventually fail every tick, and
-turning the chain off again does not clear that.
+**Enabling the chain on `__system__`.** Keep it off unless you need it.
 
 - `20260902120000_set_system_tenant_audit_retention` gave the sentinel a
-  365-day retention, and a purge removes rows (`created_at` before the
-  cutoff) without renumbering `chain_seq` or touching the anchor. From the
-  first sweep after the first chained row is 365 days old, the walk reports
-  TAMPER at the first retained row; once every chained row is purged, the
-  anchor remains with nothing to walk and it reports RANGE_INCOMPLETE. Both
-  count in `failedTenantCount`. Clearing the retention instead brings back
-  the unbounded growth that migration exists to stop (unauthenticated
-  callers can create these rows), and trades the false TAMPER for
-  TRUNCATED, below. The same holds for any tenant whose chain was once
-  enabled; the sentinel is simply the one whose retention is already set.
+  365-day retention. The purge removes a prefix of the chain and records on
+  the anchor how far it went (`purged_up_to_seq`); the walk starts after it,
+  so retention alone does not fail the sentinel. Clearing the retention
+  brings back the unbounded growth that migration exists to stop
+  (unauthenticated callers can create these rows).
+- A chain that an earlier purge (before `20261218000000_audit_purge_watermark`)
+  already cut reports TAMPER at the first retained row until its next purge
+  records the watermark, which the retention sweep does on its next run.
 - The sentinel's volume is driven by pre-auth inflow and system events, so
   it is the tenant most likely to pass `AUDIT_CHAIN_VERIFY_MAX_ROWS` and
   report TRUNCATED (counted in `failedTenantCount`). Raise that, and

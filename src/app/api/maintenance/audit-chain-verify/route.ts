@@ -10,16 +10,17 @@
  * is independent — multi-tenant operators mint a token per tenant).
  *
  * See docs/security/audit-chain-threat-model.md#retention-purge-interaction:
- * after a retention purge of the earliest chained rows, the default
- * (fromSeq=1) walk below re-seeds from genesis and reports a FALSE TAMPER at
- * the first retained row.
+ * a retention purge removes a prefix of the chain and records
+ * on the anchor the last seq it removed and that row's hash. The default walk
+ * starts after that watermark, seeded from the recorded hash, so a purged chain
+ * verifies; rows deleted any other way still break the walk (broken link, gap,
+ * coverage shortfall), and chained rows surviving at or below the watermark are
+ * reported as PURGE_WATERMARK_INCONSISTENT.
  *
- * The opposite direction — a walk that covers less than the range it was asked
- * to verify reporting ok:true — is closed here: `incomplete` compares how far
- * the walk actually got against toSeq unconditionally, and a missing anchor is
- * only benign when no chained row survives. Purge-aware verification (telling
- * a legitimate retention purge apart from row deletion) needs the deferred
- * purged_up_to_seq watermark; until it lands, both answer RANGE_INCOMPLETE.
+ * A walk that covers less than the range it was asked to verify never reports
+ * ok:true: `incomplete` compares how far the walk actually got against toSeq
+ * unconditionally, and a missing anchor is only benign when no chained row
+ * survives.
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -39,8 +40,9 @@ import { API_ERROR } from "@/lib/http/api-error-codes";
 import { parseQuery } from "@/lib/http/parse-body";
 import {
   verifyChainRows,
-  GENESIS_PREV_HASH,
+  chainWalkStart,
   CHAIN_VERIFY_REASON,
+  type ChainVerifyReason,
 } from "@/lib/audit/audit-chain-verify";
 import { MS_PER_DAY } from "@/lib/constants/time";
 import { RATE_WINDOW_MS } from "@/lib/validations/common.server";
@@ -108,6 +110,8 @@ interface AnchorRow {
   // value an attacker who rewrites every row and re-hashes the chain from
   // genesis does not get to move by editing audit_logs alone.
   prev_hash: Uint8Array;
+  purged_up_to_seq: string;
+  purged_up_to_hash: Uint8Array | null;
 }
 
 interface SeqBoundRow {
@@ -148,153 +152,216 @@ async function handleGET(req: NextRequest) {
   if (!op.ok) return op.response;
   const membership = op.operator;
 
-  // Read the anchor row to get the snapshot upper bound
-  const anchors = await withBypassRls(
-    prisma,
-    async (tx) =>
-      tx.$queryRawUnsafe<AnchorRow[]>(
-        `SELECT chain_seq, prev_hash FROM audit_chain_anchors WHERE tenant_id = $1`,
-        tenantId,
-      ),
-    BYPASS_GRANT.AUDIT_CHAIN_VERIFY_ANCHOR_READ,
-  );
-
-  if (!anchors.length) {
-    // No anchor is only benign when the tenant has no chained rows at all.
-    // An anchor that vanished while chained rows survive is indistinguishable
-    // from "never anchored" on the anchor read alone, and answering ok:true
-    // there would report VALID having verified nothing.
-    const chainedRows = await withBypassRls(
-      prisma,
-      async (tx) =>
-        tx.$queryRawUnsafe<{ count: bigint }[]>(
-          `SELECT COUNT(*) AS count
-           FROM audit_logs
-           WHERE tenant_id = $1
-             AND chain_seq IS NOT NULL`,
-          tenantId,
-        ),
-      BYPASS_GRANT.AUDIT_LOG_MAINTENANCE_ACCESS,
-    );
-    if (Number(chainedRows[0]?.count ?? 0) > 0) {
-      await logAuditAsync({
-        ...tenantAuditBase(req, auth.subjectUserId, membership.tenantId),
-        actorType: ACTOR_TYPE.HUMAN,
-        action: AUDIT_ACTION.AUDIT_CHAIN_VERIFY,
-        metadata: {
-          tokenSubjectUserId: auth.subjectUserId,
-          tokenId: auth.tokenId,
-          targetTenantId: tenantId,
-          ok: false,
-          reason: CHAIN_VERIFY_REASON.ANCHOR_MISSING,
-          totalVerified: 0,
-        },
-      });
-      return NextResponse.json({
+  // A verdict reached before any walk: audited and answered the same way.
+  const failBeforeWalk = async (reason: ChainVerifyReason) => {
+    await logAuditAsync({
+      ...tenantAuditBase(req, auth.subjectUserId, membership.tenantId),
+      actorType: ACTOR_TYPE.HUMAN,
+      action: AUDIT_ACTION.AUDIT_CHAIN_VERIFY,
+      metadata: {
+        tokenSubjectUserId: auth.subjectUserId,
+        tokenId: auth.tokenId,
+        targetTenantId: tenantId,
         ok: false,
-        reason: "ANCHOR_MISSING",
-        truncated: false,
-        walkedThrough: 0,
-        firstTamperedSeq: null,
-        firstGapAfterSeq: null,
-        firstTimestampViolationSeq: null,
+        reason,
         totalVerified: 0,
-      });
-    }
-    return NextResponse.json({ ok: true, totalVerified: 0 });
-  }
+      },
+    });
+    return NextResponse.json({
+      ok: false,
+      reason,
+      truncated: false,
+      walkedThrough: 0,
+      firstTamperedSeq: null,
+      firstGapAfterSeq: null,
+      firstTimestampViolationSeq: null,
+      totalVerified: 0,
+    });
+  };
 
-  const anchorSeq = Number(anchors[0].chain_seq);
-  const anchorPrevHash = anchors[0].prev_hash;
-
-  // Determine the from_seq boundary
-  let fromSeq = 1;
-  if (from) {
-    const fromRows = await withBypassRls(
+  // Every read the walk depends on. Each runs in its own transaction, so a
+  // retention purge committing between them can leave the anchor read before
+  // the purge and the rows after it; the caller re-reads when the watermark moved.
+  const readWalkInputs = async () => {
+    // Read the anchor row to get the snapshot upper bound
+    const anchors = await withBypassRls(
       prisma,
       async (tx) =>
-        tx.$queryRawUnsafe<SeqBoundRow[]>(
-          `SELECT MIN(chain_seq) AS chain_seq
+        tx.$queryRawUnsafe<AnchorRow[]>(
+          `SELECT chain_seq, prev_hash, purged_up_to_seq, purged_up_to_hash
+           FROM audit_chain_anchors WHERE tenant_id = $1`,
+          tenantId,
+        ),
+      BYPASS_GRANT.AUDIT_CHAIN_VERIFY_ANCHOR_READ,
+    );
+
+    if (!anchors.length) {
+      // No anchor is only benign when the tenant has no chained rows at all.
+      // An anchor that vanished while chained rows survive is indistinguishable
+      // from "never anchored" on the anchor read alone, and answering ok:true
+      // there would report VALID having verified nothing.
+      const chainedRows = await withBypassRls(
+        prisma,
+        async (tx) =>
+          tx.$queryRawUnsafe<{ count: bigint }[]>(
+            `SELECT COUNT(*) AS count
+             FROM audit_logs
+             WHERE tenant_id = $1
+               AND chain_seq IS NOT NULL`,
+            tenantId,
+          ),
+        BYPASS_GRANT.AUDIT_LOG_MAINTENANCE_ACCESS,
+      );
+      if (Number(chainedRows[0]?.count ?? 0) > 0) {
+        return failBeforeWalk(CHAIN_VERIFY_REASON.ANCHOR_MISSING);
+      }
+      return NextResponse.json({ ok: true, totalVerified: 0 });
+    }
+
+    const anchorSeq = Number(anchors[0].chain_seq);
+    const anchorPrevHash = anchors[0].prev_hash;
+    const purgedUpToSeq = Number(anchors[0].purged_up_to_seq);
+
+    // The retained chain starts after the purge watermark. The retention purge
+    // deletes the whole prefix it records, so a chained row at or below the
+    // watermark means the watermark was moved by something else.
+    const start = chainWalkStart({ seq: purgedUpToSeq, hash: anchors[0].purged_up_to_hash });
+    if (start === null) {
+      return failBeforeWalk(CHAIN_VERIFY_REASON.PURGE_WATERMARK_INCONSISTENT);
+    }
+    if (purgedUpToSeq > 0) {
+      const belowWatermark = await withBypassRls(
+        prisma,
+        async (tx) =>
+          tx.$queryRawUnsafe<{ count: bigint }[]>(
+            `SELECT COUNT(*) AS count
+             FROM audit_logs
+             WHERE tenant_id = $1
+               AND chain_seq IS NOT NULL
+               AND chain_seq <= $2`,
+            tenantId,
+            BigInt(purgedUpToSeq),
+          ),
+        BYPASS_GRANT.AUDIT_LOG_MAINTENANCE_ACCESS,
+      );
+      if (Number(belowWatermark[0]?.count ?? 0) > 0) {
+        return failBeforeWalk(CHAIN_VERIFY_REASON.PURGE_WATERMARK_INCONSISTENT);
+      }
+    }
+
+    // Determine the from_seq boundary
+    let fromSeq = start.fromSeq;
+    if (from) {
+      const fromRows = await withBypassRls(
+        prisma,
+        async (tx) =>
+          tx.$queryRawUnsafe<SeqBoundRow[]>(
+            `SELECT MIN(chain_seq) AS chain_seq
+             FROM audit_logs
+             WHERE tenant_id = $1
+               AND chain_seq IS NOT NULL
+               AND created_at >= $2`,
+            tenantId,
+            from,
+          ),
+        BYPASS_GRANT.AUDIT_LOG_MAINTENANCE_ACCESS,
+      );
+      const minSeq = fromRows[0]?.chain_seq;
+      if (minSeq != null) {
+        fromSeq = Math.max(Number(minSeq), start.fromSeq);
+      }
+    }
+
+    // Determine the to_seq boundary
+    let toSeq = anchorSeq;
+    if (to) {
+      const toRows = await withBypassRls(
+        prisma,
+        async (tx) =>
+          tx.$queryRawUnsafe<SeqBoundRow[]>(
+            `SELECT MAX(chain_seq) AS chain_seq
+             FROM audit_logs
+             WHERE tenant_id = $1
+               AND chain_seq IS NOT NULL
+               AND created_at <= $2`,
+            tenantId,
+            to,
+          ),
+        BYPASS_GRANT.AUDIT_LOG_MAINTENANCE_ACCESS,
+      );
+      const maxSeq = toRows[0]?.chain_seq;
+      if (maxSeq != null) {
+        toSeq = Math.min(toSeq, Number(maxSeq));
+      }
+    }
+
+    // Load the prevHash seed for partial walks (a walk starting past the retained
+    // chain's first row needs the hash of seq - 1)
+    let seedPrevHash: Buffer = start.seedPrevHash;
+    if (fromSeq > start.fromSeq) {
+      const seedRows = await withBypassRls(
+        prisma,
+        async (tx) =>
+          tx.$queryRawUnsafe<{ event_hash: Uint8Array }[]>(
+            `SELECT event_hash
+             FROM audit_logs
+             WHERE tenant_id = $1
+               AND chain_seq = $2`,
+            tenantId,
+            BigInt(fromSeq - 1),
+          ),
+        BYPASS_GRANT.AUDIT_LOG_MAINTENANCE_ACCESS,
+      );
+      if (!seedRows[0]?.event_hash) {
+        return errorResponse(API_ERROR.AUDIT_CHAIN_SEED_NOT_FOUND);
+      }
+      seedPrevHash = Buffer.from(seedRows[0].event_hash);
+    }
+
+    const rows = await withBypassRls(
+      prisma,
+      async (tx) =>
+        tx.$queryRawUnsafe<ChainRowRaw[]>(
+          `SELECT id, tenant_id, created_at,
+                  chain_seq, event_hash, chain_prev_hash, metadata
            FROM audit_logs
            WHERE tenant_id = $1
              AND chain_seq IS NOT NULL
-             AND created_at >= $2`,
+             AND chain_seq >= $2
+             AND chain_seq <= $3
+           ORDER BY chain_seq ASC
+           LIMIT $4`,
           tenantId,
-          from,
-        ),
+          BigInt(fromSeq),
+          BigInt(toSeq),
+          MAX_ROWS_PER_REQUEST,
+        ).then((rawRows) => rawRows.map(toChainRow)),
       BYPASS_GRANT.AUDIT_LOG_MAINTENANCE_ACCESS,
     );
-    const minSeq = fromRows[0]?.chain_seq;
-    if (minSeq != null) {
-      fromSeq = Number(minSeq);
-    }
-  }
 
-  // Determine the to_seq boundary
-  let toSeq = anchorSeq;
-  if (to) {
-    const toRows = await withBypassRls(
+    return { anchorSeq, anchorPrevHash, purgedUpToSeq, start, fromSeq, toSeq, seedPrevHash, rows };
+  };
+
+  const readWatermark = async () => {
+    const [row] = await withBypassRls(
       prisma,
       async (tx) =>
-        tx.$queryRawUnsafe<SeqBoundRow[]>(
-          `SELECT MAX(chain_seq) AS chain_seq
-           FROM audit_logs
-           WHERE tenant_id = $1
-             AND chain_seq IS NOT NULL
-             AND created_at <= $2`,
+        tx.$queryRawUnsafe<Array<{ purged_up_to_seq: string }>>(
+          `SELECT purged_up_to_seq FROM audit_chain_anchors WHERE tenant_id = $1`,
           tenantId,
-          to,
         ),
-      BYPASS_GRANT.AUDIT_LOG_MAINTENANCE_ACCESS,
+      BYPASS_GRANT.AUDIT_CHAIN_VERIFY_ANCHOR_READ,
     );
-    const maxSeq = toRows[0]?.chain_seq;
-    if (maxSeq != null) {
-      toSeq = Math.min(toSeq, Number(maxSeq));
-    }
-  }
+    return row === undefined ? undefined : Number(row.purged_up_to_seq);
+  };
 
-  // Load the prevHash seed for partial walks (fromSeq > 1 needs the hash from seq - 1)
-  let seedPrevHash: Buffer = GENESIS_PREV_HASH;
-  if (fromSeq > 1) {
-    const seedRows = await withBypassRls(
-      prisma,
-      async (tx) =>
-        tx.$queryRawUnsafe<{ event_hash: Uint8Array }[]>(
-          `SELECT event_hash
-           FROM audit_logs
-           WHERE tenant_id = $1
-             AND chain_seq = $2`,
-          tenantId,
-          BigInt(fromSeq - 1),
-        ),
-      BYPASS_GRANT.AUDIT_LOG_MAINTENANCE_ACCESS,
-    );
-    if (!seedRows[0]?.event_hash) {
-      return errorResponse(API_ERROR.AUDIT_CHAIN_SEED_NOT_FOUND);
-    }
-    seedPrevHash = Buffer.from(seedRows[0].event_hash);
+  let inputs = await readWalkInputs();
+  for (let reread = 0; !(inputs instanceof Response) && reread < 2; reread++) {
+    if ((await readWatermark()) === inputs.purgedUpToSeq) break;
+    inputs = await readWalkInputs();
   }
-
-  const rows = await withBypassRls(
-    prisma,
-    async (tx) =>
-      tx.$queryRawUnsafe<ChainRowRaw[]>(
-        `SELECT id, tenant_id, created_at,
-                chain_seq, event_hash, chain_prev_hash, metadata
-         FROM audit_logs
-         WHERE tenant_id = $1
-           AND chain_seq IS NOT NULL
-           AND chain_seq >= $2
-           AND chain_seq <= $3
-         ORDER BY chain_seq ASC
-         LIMIT $4`,
-        tenantId,
-        BigInt(fromSeq),
-        BigInt(toSeq),
-        MAX_ROWS_PER_REQUEST,
-      ).then((rawRows) => rawRows.map(toChainRow)),
-    BYPASS_GRANT.AUDIT_LOG_MAINTENANCE_ACCESS,
-  );
+  if (inputs instanceof Response) return inputs;
+  const { anchorSeq, anchorPrevHash, purgedUpToSeq, start, fromSeq, toSeq, seedPrevHash, rows } = inputs;
 
   // The walk lives in @/lib/audit/audit-chain-verify so the periodic worker
   // reaches the same verdict from the same code. One predicate with two
@@ -317,9 +384,9 @@ async function handleGET(req: NextRequest) {
     fromSeq,
     toSeq,
     anchorPrevHash,
-    // The anchor's head hash attests to seq 1..anchorSeq, so only a walk
-    // spanning exactly that range is expected to end on it.
-    anchorComparable: fromSeq === 1 && toSeq === anchorSeq,
+    // The anchor's head hash attests to the retained chain up to anchorSeq, so
+    // only a walk spanning exactly that range is expected to end on it.
+    anchorComparable: fromSeq === start.fromSeq && toSeq === anchorSeq,
     rowCap: MAX_ROWS_PER_REQUEST,
   });
 
@@ -342,6 +409,7 @@ async function handleGET(req: NextRequest) {
       firstTimestampViolationSeq,
       firstBrokenLinkSeq,
       anchorChecked,
+      purgedUpToSeq,
     },
   });
 
@@ -359,6 +427,8 @@ async function handleGET(req: NextRequest) {
     // partial range cannot end on the anchor, so a green result from one says
     // less than a green result from a full walk.
     anchorChecked,
+    // Rows up to here were removed by retention; the walk starts after them.
+    purgedUpToSeq,
     totalVerified,
   });
 }

@@ -223,7 +223,7 @@ populating the secret keys below before apply.
 | `*-audit-chain-verify-worker` | `node dist/audit-chain-verify-worker.js` | `AUDIT_CHAIN_VERIFY_DATABASE_URL` (`passwd_audit_chain_verifier`) |
 
 The verify worker connects as `passwd_audit_chain_verifier`, which holds
-column-level `SELECT` on the eleven columns its statements name (`tenants`,
+column-level `SELECT` on the thirteen columns its statements name (`tenants`,
 `audit_chain_anchors`, `audit_logs`) and nothing else. In production it has no
 `DATABASE_URL` fallback. It has no task role, so it holds no AWS
 credentials.

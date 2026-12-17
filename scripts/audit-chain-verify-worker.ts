@@ -11,7 +11,7 @@
  * Process lifecycle: long-running (sleep TICK_INTERVAL_MS between rounds).
  * Run as `npm run worker:audit-chain-verify` (ECS and Kubernetes run the bundled
  * worker, docker-compose.workers.yml has a service for it). Connects as passwd_audit_chain_verifier (#947), which
- * holds column-level SELECT on the eleven columns these statements name and
+ * holds column-level SELECT on the thirteen columns these statements name and
  * nothing else: no table write, no other column or table. In production
  * AUDIT_CHAIN_VERIFY_DATABASE_URL is required with no DATABASE_URL fallback — a
  * fallback would silently reinstate passwd_app. A query naming another column
@@ -51,7 +51,7 @@ import { config } from "dotenv";
 import { resolve } from "node:path";
 import {
   verifyChainRows,
-  GENESIS_PREV_HASH,
+  chainWalkStart,
   CHAIN_VERIFY_REASON,
   type ChainVerifyReason,
 } from "@/lib/audit/audit-chain-verify";
@@ -113,6 +113,8 @@ interface AnchorRow {
   tenant_id: string;
   chain_seq: string;
   prev_hash: Uint8Array;
+  purged_up_to_seq: string;
+  purged_up_to_hash: Uint8Array | null;
 }
 
 export interface VerifyDeps {
@@ -141,20 +143,36 @@ class ChainVerifyPreconditionError extends Error {
 
 type ChainRead =
   | { kind: "no-anchor"; chainedRows: number }
-  | { kind: "walk"; anchorSeq: number; anchorPrevHash: Uint8Array; rows: ChainRowRaw[] };
+  | { kind: "watermark-inconsistent" }
+  | {
+      kind: "walk";
+      anchorSeq: number;
+      anchorPrevHash: Uint8Array;
+      start: { fromSeq: number; seedPrevHash: Buffer };
+      rows: ChainRowRaw[];
+    };
 
 /**
  * The reads both paths share. `checkScope` is the bypass path's: there the
  * policy admits every tenant's rows, so the rows that come back are checked
  * against the tenant being verified rather than trusted to the WHERE alone.
  */
-async function readChain(tx: Prisma.TransactionClient, tenantId: string, checkScope: boolean): Promise<ChainRead> {
+/** Re-reads when a retention purge moved the watermark mid-read; past this, the walk reports what it saw. */
+const WATERMARK_REREADS = 2;
+
+async function readChain(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  checkScope: boolean,
+  rereads = WATERMARK_REREADS,
+): Promise<ChainRead> {
   // The anchor is read first and for the same reason the endpoint reads it:
   // without it, a tenant whose rows were all deleted walks zero rows, finds
   // nothing wrong, and reports healthy — which is precisely the state periodic
   // monitoring exists to notice.
   const anchors = await tx.$queryRawUnsafe<AnchorRow[]>(
-    `SELECT tenant_id, chain_seq, prev_hash FROM audit_chain_anchors WHERE tenant_id = $1`,
+    `SELECT tenant_id, chain_seq, prev_hash, purged_up_to_seq, purged_up_to_hash
+       FROM audit_chain_anchors WHERE tenant_id = $1`,
     tenantId,
   );
   if (checkScope) {
@@ -182,6 +200,25 @@ async function readChain(tx: Prisma.TransactionClient, tenantId: string, checkSc
 
   const anchorSeq = Number(anchors[0].chain_seq);
 
+  // The retained chain starts after the purge watermark (the endpoint's rule).
+  // The retention purge deletes the whole prefix it records, so a chained row at or
+  // below the watermark means something else moved it.
+  const purgedUpToSeq = Number(anchors[0].purged_up_to_seq);
+  const start = chainWalkStart({ seq: purgedUpToSeq, hash: anchors[0].purged_up_to_hash });
+  if (start === null) return { kind: "watermark-inconsistent" };
+  if (purgedUpToSeq > 0) {
+    const below = await tx.$queryRawUnsafe<{ count: bigint }[]>(
+      `SELECT COUNT(*) AS count
+         FROM audit_logs
+         WHERE tenant_id = $1
+           AND chain_seq IS NOT NULL
+           AND chain_seq <= $2`,
+      tenantId,
+      BigInt(purgedUpToSeq),
+    );
+    if (Number(below[0]?.count ?? 0) > 0) return { kind: "watermark-inconsistent" };
+  }
+
   // Bounded by the anchor's seq, matching the endpoint's query. The anchor is
   // read first, so on a tenant still writing audit rows the walk would
   // otherwise pick up rows appended after it — ending on a hash later than the
@@ -195,10 +232,12 @@ async function readChain(tx: Prisma.TransactionClient, tenantId: string, checkSc
        FROM audit_logs
        WHERE tenant_id = $1
          AND chain_seq IS NOT NULL
-         AND chain_seq <= $2
+         AND chain_seq >= $2
+         AND chain_seq <= $3
        ORDER BY chain_seq ASC
-       LIMIT $3`,
+       LIMIT $4`,
     tenantId,
+    BigInt(start.fromSeq),
     BigInt(anchorSeq),
     MAX_ROWS_PER_TENANT,
   );
@@ -207,7 +246,21 @@ async function readChain(tx: Prisma.TransactionClient, tenantId: string, checkSc
     if (foreign) throw scopeViolation(tenantId, foreign.tenant_id, "audit_logs");
   }
 
-  return { kind: "walk", anchorSeq, anchorPrevHash: anchors[0].prev_hash, rows };
+  // Each statement reads its own snapshot (READ COMMITTED). A retention purge
+  // that committed after the anchor read has deleted rows from the range the
+  // walk now expects, which would read as a gap. Its watermark moved, so read
+  // again rather than alert on a healthy chain.
+  if (rereads > 0) {
+    const [now] = await tx.$queryRawUnsafe<Array<{ purged_up_to_seq: string }>>(
+      `SELECT purged_up_to_seq FROM audit_chain_anchors WHERE tenant_id = $1`,
+      tenantId,
+    );
+    if (now !== undefined && Number(now.purged_up_to_seq) !== purgedUpToSeq) {
+      return readChain(tx, tenantId, checkScope, rereads - 1);
+    }
+  }
+
+  return { kind: "walk", anchorSeq, anchorPrevHash: anchors[0].prev_hash, start, rows };
 }
 
 /** Carries tenant ids only — never a row id or metadata; it reaches stderr. */
@@ -220,6 +273,20 @@ function scopeViolation(expected: string, offending: string, table: string): Err
 }
 
 function resultOf(tenantId: string, fetched: ChainRead): VerifyResult {
+  if (fetched.kind === "watermark-inconsistent") {
+    return {
+      tenantId,
+      ok: false,
+      reason: CHAIN_VERIFY_REASON.PURGE_WATERMARK_INCONSISTENT,
+      totalVerified: 0,
+      walkedThrough: 0,
+      firstTamperedSeq: null,
+      firstGapAfterSeq: null,
+      firstTimestampViolationSeq: null,
+      firstBrokenLinkSeq: null,
+      anchorChecked: false,
+    };
+  }
   if (fetched.kind === "no-anchor") {
     return {
       tenantId,
@@ -241,12 +308,12 @@ function resultOf(tenantId: string, fetched: ChainRead): VerifyResult {
   // Outside the transaction: pure computation over rows already read.
   const outcome = verifyChainRows({
     rows: fetched.rows,
-    seedPrevHash: GENESIS_PREV_HASH,
-    fromSeq: 1,
+    seedPrevHash: fetched.start.seedPrevHash,
+    fromSeq: fetched.start.fromSeq,
     toSeq: fetched.anchorSeq,
     anchorPrevHash: fetched.anchorPrevHash,
-    // The worker always walks the whole chain, so the head hash is always
-    // comparable — this is the only caller that can catch a full rewrite.
+    // The worker always walks the whole retained chain, so the head hash is
+    // always comparable — this is the only caller that can catch a full rewrite.
     anchorComparable: true,
     rowCap: MAX_ROWS_PER_TENANT,
   });

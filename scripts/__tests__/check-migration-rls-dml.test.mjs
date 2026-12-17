@@ -997,6 +997,7 @@ describe("check-migration-rls-dml: real tree", () => {
     "20261019000000_rls_bypass_admits_report_mode": 4,
     "20261023010000_retire_dcr_cleanup_worker_role": 7,
     "20261114000400_audit_chain_verifier_role": 2,
+    "20261218000000_audit_purge_watermark": 2,
   };
 
   const baselineDirs = () =>
@@ -1047,7 +1048,7 @@ describe("check-migration-rls-dml: real tree", () => {
       .split("\n")
       .filter((l) => l.trim() !== "" && !l.trim().startsWith("#"));
 
-    expect(entries.length).toBe(23);
+    expect(entries.length).toBe(24);
     for (const e of entries) expect(e.slice(e.indexOf("#") + 1).trim().length).toBeGreaterThanOrEqual(10);
   });
 

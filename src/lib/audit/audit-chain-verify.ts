@@ -34,10 +34,36 @@ export const CHAIN_VERIFY_REASON = {
   TRUNCATED: "TRUNCATED",
   /** Covered less than the requested range for any other reason. */
   RANGE_INCOMPLETE: "RANGE_INCOMPLETE",
+  /**
+   * The anchor's purge watermark disagrees with the rows: chained rows survive
+   * at or below it, or it names a seq without the hash to resume from. Only
+   * the retention purge moves the watermark, and it deletes that whole prefix.
+   */
+  PURGE_WATERMARK_INCONSISTENT: "PURGE_WATERMARK_INCONSISTENT",
 } as const;
 
 export type ChainVerifyReason =
   (typeof CHAIN_VERIFY_REASON)[keyof typeof CHAIN_VERIFY_REASON];
+
+/** The anchor's record of the chain prefix the retention purge removed. */
+export interface PurgeWatermark {
+  /** Highest purged chain_seq; 0 when nothing was purged. */
+  seq: number;
+  /** event_hash of the row at `seq`; null when nothing was purged. */
+  hash: Uint8Array | null;
+}
+
+/**
+ * Where a walk of the retained chain starts: the row after the watermark,
+ * seeded from the last purged row's hash (genesis when nothing was purged).
+ * Null when the watermark names a seq without a hash — the caller must report
+ * PURGE_WATERMARK_INCONSISTENT rather than guess a seed.
+ */
+export function chainWalkStart(watermark: PurgeWatermark): { fromSeq: number; seedPrevHash: Buffer } | null {
+  if (watermark.seq === 0) return { fromSeq: 1, seedPrevHash: GENESIS_PREV_HASH };
+  if (watermark.hash === null) return null;
+  return { fromSeq: watermark.seq + 1, seedPrevHash: Buffer.from(watermark.hash) };
+}
 
 export interface ChainVerifyRow {
   id: string;
@@ -63,8 +89,11 @@ export interface ChainVerifyInput {
    */
   anchorPrevHash?: Uint8Array | null;
   /**
-   * True when [fromSeq, toSeq] is the entire chain the anchor attests to, so
-   * the final hash is expected to equal anchorPrevHash.
+   * True when [fromSeq, toSeq] is the entire retained chain the anchor attests
+   * to (from the row after the purge watermark to the anchor's seq), so the
+   * final hash is expected to equal anchorPrevHash. When retention purged the
+   * whole chain the range is empty (fromSeq = toSeq + 1) and the seed itself
+   * must equal the anchor's head.
    */
   anchorComparable: boolean;
   /** Row cap the caller's query used, to tell truncation from deletion. */
@@ -165,7 +194,8 @@ export function verifyChainRows(input: ChainVerifyInput): ChainVerifyOutcome {
   }
 
   const coveredUpToSeq = prevSeq !== null ? prevSeq : fromSeq - 1;
-  const incomplete = fromSeq > toSeq || coveredUpToSeq < toSeq;
+  const wholeChainPurged = anchorComparable && fromSeq === toSeq + 1;
+  const incomplete = !wholeChainPurged && (fromSeq > toSeq || coveredUpToSeq < toSeq);
   const truncated = rows.length >= rowCap && incomplete;
 
   // The anchor's head hash is the only thing that survives a rewrite of every

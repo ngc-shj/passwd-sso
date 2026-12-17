@@ -144,8 +144,8 @@ describe("grantForEntry derives each entry's bypass tables (C2)", () => {
     );
   });
 
-  it("names audit_logs for the PER_TENANT_FN entry", () => {
-    expect(grantForEntry(AUDIT_LOGS)?.tables).toBe("audit_logs,audit_outbox,tenants");
+  it("names audit_logs and the anchor its purge watermark is written to for the PER_TENANT_FN entry", () => {
+    expect(grantForEntry(AUDIT_LOGS)?.tables).toBe("audit_chain_anchors,audit_logs,audit_outbox,tenants");
   });
 
   it("returns null for an entry without globalDelete", () => {

@@ -1144,7 +1144,8 @@ export const descriptions: Record<
     description:
       "PostgreSQL connection URL for the audit-chain verify worker role\n" +
       "(passwd_audit_chain_verifier). Least privilege: column-level SELECT on\n" +
-      "tenants (id), audit_chain_anchors (tenant_id, chain_seq, prev_hash) and\n" +
+      "tenants (id), audit_chain_anchors (tenant_id, chain_seq, prev_hash,\n" +
+      "purged_up_to_seq, purged_up_to_hash) and\n" +
       "audit_logs (id, tenant_id, created_at, chain_seq, event_hash,\n" +
       "chain_prev_hash, metadata); no write to any application table or sequence.\n" +
       "Required by the worker in production (no DATABASE_URL fallback);\n" +

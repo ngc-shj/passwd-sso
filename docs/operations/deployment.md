@@ -1493,7 +1493,7 @@ The application uses these database roles with separated privileges:
 | `passwd_outbox_worker` (or equivalent) | NOSUPERUSER NOBYPASSRLS; SELECT/UPDATE/DELETE on `audit_outbox`, INSERT on `audit_logs`, SELECT on `tenants` | Audit outbox drain worker (least privilege) |
 | `passwd_retention_gc_worker` (or equivalent) | NOSUPERUSER NOBYPASSRLS; scoped DELETE/SELECT on the retention-swept tables | Retention GC worker (least privilege) |
 | `passwd_anchor_publisher` | NOSUPERUSER NOBYPASSRLS; SELECT + column-scoped UPDATE on `audit_chain_anchors`, INSERT on `audit_outbox`, SELECT/INSERT/UPDATE on `system_settings`, SELECT on `tenants` | Audit-anchor publisher (least privilege) |
-| `passwd_audit_chain_verifier` | NOSUPERUSER NOBYPASSRLS; column-level SELECT on eleven columns of `tenants` (`id`), `audit_chain_anchors` and `audit_logs`, EXECUTE on the two `rls_bypass_*` functions, connection limit 10; no write to any application table or sequence (migration `20261114000400`) | Audit-chain verify worker (read-only) |
+| `passwd_audit_chain_verifier` | NOSUPERUSER NOBYPASSRLS; column-level SELECT on thirteen columns of `tenants` (`id`), `audit_chain_anchors` and `audit_logs`, EXECUTE on the two `rls_bypass_*` functions, connection limit 10; no write to any application table or sequence (migrations `20261114000400`, `20261218000000`) | Audit-chain verify worker (read-only) |
 | `passwd_dcr_cleanup_worker` | **Retired** — NOLOGIN, no password, nothing beyond `PUBLIC` (migration `20261023010000`) | None. Kept only so older dumps that name it still restore; the grant audit asserts the retired state |
 
 > **`rds_superuser` is a role MEMBERSHIP, not a role ATTRIBUTE.** On RDS the

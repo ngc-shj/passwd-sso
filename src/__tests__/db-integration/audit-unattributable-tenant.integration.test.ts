@@ -96,8 +96,8 @@ describe("unattributable audit events", () => {
       // Read BEFORE the reclaim below removes the outbox row: this is the
       // detector for a run that shared the database with a live worker. It is
       // read-only on purpose — an `audit_logs` row carries a chain_seq, and
-      // deleting one renumbers nothing, so a later chain verify would report a
-      // false TAMPER at the first retained row.
+      // deleting one outside audit_log_purge records no watermark, so a later
+      // chain verify would report a TAMPER at the first retained row.
       const drained = await ctx.su.prisma.$transaction(async (tx) => {
         await setBypassRlsGucs(tx);
         return tx.$queryRawUnsafe<{ n: bigint }[]>(
@@ -573,13 +573,13 @@ describe("unattributable audit events", () => {
   it("the sentinel tenant's audit rows are bounded by a retention, and the value is a decision", async () => {
     // This assertion used to pin NULL, on a decision whose recorded rationale
     // was half wrong. It said a retention would incur the chain-verify
-    // interaction — audit_log_purge does not renumber chain_seq, so a default
-    // fromSeq=1 verify reports a false TAMPER at the first retained row
+    // interaction — before 20261218000000_audit_purge_watermark a purge left a
+    // default verify reporting a false TAMPER at the first retained row; the
+    // purge now records a watermark the walk resumes from
     // (docs/security/audit-chain-threat-model.md #retention-purge-interaction).
-    // That interaction is real and does NOT apply to this tenant: the sentinel's
-    // audit_chain_enabled is false, the schema default, never flipped for it.
-    // Asserted below rather than trusted — it is what makes the retention safe,
-    // so if it ever becomes true, this case is where that surfaces.
+    // The sentinel's audit_chain_enabled is still false, the schema default,
+    // never flipped for it; asserted below rather than trusted, so a change to
+    // it surfaces here.
     //
     // What NULL cost: sweepAuditLogs enumerates only tenants with
     // auditLogRetentionDays IS NOT NULL, so the sentinel was excluded from

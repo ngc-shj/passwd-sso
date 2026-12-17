@@ -15,7 +15,7 @@
  * and reports what a tick covered as counts on the heartbeat line.
  *
  * The role matters: these cases run as `passwd_audit_chain_verifier` (#947), the
- * worker's own NOBYPASSRLS role, which holds column-level SELECT on the eleven
+ * worker's own NOBYPASSRLS role, which holds column-level SELECT on the thirteen
  * columns its statements name and nothing else. A superuser client bypasses RLS
  * outright and passes against the unfixed code, and passwd_app would hide a
  * column or table the worker no longer has. The denial cells below pair each
@@ -121,7 +121,11 @@ describe("audit-chain verify worker RLS context", () => {
   });
 
   /** Seed a valid chain of `count` rows for `tenantId` plus a matching anchor. */
-  async function insertChainedRows(tenantId: string, count: number): Promise<string[]> {
+  async function insertChainedRows(
+    tenantId: string,
+    count: number,
+    createdAtFor: (i: number) => Date = (i) => new Date(Date.now() + i * 1000),
+  ): Promise<string[]> {
     const userId = await ctx.createUser(tenantId);
     const ids: string[] = [];
     let prevHash: Buffer = Buffer.from([0x00]);
@@ -138,7 +142,7 @@ describe("audit-chain verify worker RLS context", () => {
       for (let i = 1; i <= count; i++) {
         const id = randomUUID();
         const outboxId = randomUUID();
-        const createdAt = new Date(Date.now() + i * 1000);
+        const createdAt = createdAtFor(i);
         const seq = BigInt(i);
         const metadata = { index: i, verify: true };
 
@@ -248,6 +252,37 @@ describe("audit-chain verify worker RLS context", () => {
     expect(result.ok).toBe(true);
     expect(result.anchorChecked).toBe(true);
     expect(result.totalVerified).toBe(CHAIN_LENGTH);
+  });
+
+  it("verifies a chain whose head was purged by audit_log_purge as the verifier role, from the watermark", async () => {
+    // Reads the watermark columns and the below-watermark count under the
+    // role's column grants; the walk then covers only the retained rows.
+    const purgedTenantId = await ctx.createTenant();
+    const DAY = 86_400_000;
+    try {
+      // Rows 1-2 are past the 30-day retention; row 3 is recent.
+      await insertChainedRows(purgedTenantId, 3, (i) => new Date(i <= 2 ? Date.now() - 40 * DAY + i * 1000 : Date.now() + i * 1000));
+      await ctx.su.prisma.$transaction(async (tx) => {
+        await setBypassRlsGucs(tx);
+        await tx.$executeRawUnsafe(`UPDATE tenants SET audit_log_retention_days = 30 WHERE id = $1::uuid`, purgedTenantId);
+        await tx.$queryRawUnsafe(
+          `SELECT audit_log_purge($1::uuid, $2::timestamptz)`,
+          purgedTenantId,
+          new Date(Date.now() - 30 * DAY),
+        );
+      });
+
+      const result = await verifyTenantChain(purgedTenantId, {
+        prisma: verifier.prisma,
+        logger,
+      });
+
+      expect(result.ok).toBe(true);
+      expect(result.anchorChecked).toBe(true);
+      expect(result.totalVerified).toBe(1);
+    } finally {
+      await ctx.deleteTestData(purgedTenantId);
+    }
   });
 
   it("detects a tampered row as the verifier role", async () => {
@@ -594,11 +629,11 @@ describe("audit-chain verify worker boots as the verifier role", () => {
 
 /**
  * The migration's convergence block, between its CONVERGE markers: what the
- * role holds is exactly the eleven columns of the grant and what PUBLIC holds,
+ * role holds is exactly the thirteen columns of the grant and what PUBLIC holds,
  * and replaying the block returns an over-granted role to that state.
  */
 describe("role passwd_audit_chain_verifier: effective privileges", () => {
-  const MIGRATION = "20261114000400_audit_chain_verifier_role";
+  const MIGRATION = "20261218000000_audit_purge_watermark";
   const PRIVILEGE_COLUMNS = ["SELECT", "INSERT", "UPDATE", "REFERENCES"];
   const PRIVILEGE_TABLES = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"];
   // D2 of the plan, as keys of the shape snapshot() returns.
@@ -607,6 +642,8 @@ describe("role passwd_audit_chain_verifier: effective privileges", () => {
     "COLUMN public.audit_chain_anchors.tenant_id SELECT",
     "COLUMN public.audit_chain_anchors.chain_seq SELECT",
     "COLUMN public.audit_chain_anchors.prev_hash SELECT",
+    "COLUMN public.audit_chain_anchors.purged_up_to_seq SELECT",
+    "COLUMN public.audit_chain_anchors.purged_up_to_hash SELECT",
     "COLUMN public.audit_logs.id SELECT",
     "COLUMN public.audit_logs.tenant_id SELECT",
     "COLUMN public.audit_logs.created_at SELECT",
@@ -690,7 +727,7 @@ describe("role passwd_audit_chain_verifier: effective privileges", () => {
     return snapshot(client, probe);
   }
 
-  it("holds exactly the eleven granted columns, the two function EXECUTEs and what PUBLIC holds", async () => {
+  it("holds exactly the thirteen granted columns, the two function EXECUTEs and what PUBLIC holds", async () => {
     const client = await ctx.su.pool.connect();
     try {
       await client.query("BEGIN");
@@ -700,7 +737,7 @@ describe("role passwd_audit_chain_verifier: effective privileges", () => {
       expect(expected.filter((k) => !actual.includes(k)), "granted but not held").toEqual([]);
       // Anti-vacuity: the enumeration saw the granted columns at all.
       expect(actual).toContain("COLUMN public.audit_logs.metadata SELECT");
-      expect(actual.filter((k) => k.startsWith("COLUMN "))).toHaveLength(11);
+      expect(actual.filter((k) => k.startsWith("COLUMN "))).toHaveLength(13);
     } finally {
       await client.query("ROLLBACK");
       client.release();

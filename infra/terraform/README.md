@@ -426,7 +426,7 @@ userinfo of that URL — the secret is its only copy.
 | `SMTP_USER` | SMTP username for magic-link email. Read only when `smtp_host` is set and `smtp_auth_enabled = true`; an empty string means an unauthenticated relay (ECS refuses a missing key). |
 | `SMTP_PASS` | SMTP password, under the same conditions as `SMTP_USER`. |
 | `AUDIT_ANCHOR_PUBLISHER_DATABASE_URL` | Least-privilege DB URL for the audit-anchor publisher ECS service (`passwd_anchor_publisher` role). `bootstrap-rds-roles.mjs` gives the role `LOGIN` with this password; the secret is its only copy. |
-| `AUDIT_CHAIN_VERIFY_DATABASE_URL` | Read-only DB URL for the audit-chain verify worker ECS service (`passwd_audit_chain_verifier` role: column-level `SELECT` on eleven columns, no write). Required: the worker refuses to start in production without it, and the task's secret reference fails to resolve when the key is absent, so the previous task keeps running. `bootstrap-rds-roles.mjs` gives the role `LOGIN` with this password; the secret is its only copy. |
+| `AUDIT_CHAIN_VERIFY_DATABASE_URL` | Read-only DB URL for the audit-chain verify worker ECS service (`passwd_audit_chain_verifier` role: column-level `SELECT` on thirteen columns, no write). Required: the worker refuses to start in production without it, and the task's secret reference fails to resolve when the key is absent, so the previous task keeps running. `bootstrap-rds-roles.mjs` gives the role `LOGIN` with this password; the secret is its only copy. |
 | `AUDIT_ANCHOR_SIGNING_KEY` | Ed25519 seed the publisher signs manifests with (32-byte hex). Mapped into the publisher task only. Generate with `npm run generate:audit-anchor-signing-key`. |
 | `AUDIT_ANCHOR_TAG_SECRET` | HMAC secret for tenant tags in manifests (32-byte hex). Mapped into the publisher task only. Generate with `npm run generate:audit-anchor-tag-secret`. |
 | `DEPLOYMENT_ID` | UUID naming this deployment in every manifest; the publisher refuses to boot when it differs from the one stored on its first boot. Generate once per deployment; reuse a stored value only for a successor of the same deployment whose predecessor is gone — a clone or a restored copy gets a new one. Mapped into the publisher task, and into the retention-gc worker while `retention_gc_blob_sweep_mode` is not `off` (the orphan sweep's bucket marker holds it). |
@@ -552,9 +552,9 @@ created without Object Lock needs an in-place step before the next plan — see
   `/ecs/<name_prefix>/audit-anchor-publisher`.
 - Verify worker: no task role (it calls no AWS API); its only secret is the app
   secret's `AUDIT_CHAIN_VERIFY_DATABASE_URL` key. That URL names
-  `passwd_audit_chain_verifier`, which holds column-level `SELECT` on eleven
+  `passwd_audit_chain_verifier`, which holds column-level `SELECT` on thirteen
   columns of `tenants`, `audit_chain_anchors` and `audit_logs` and nothing else
-  (migration `20261114000400_audit_chain_verifier_role`; its connection limit is
+  (migrations `20261114000400_audit_chain_verifier_role` and `20261218000000_audit_purge_watermark`; its connection limit is
   10 and the worker's pool holds 2). The bootstrap takes that role's password
   from the URL's userinfo, so the two cannot differ. The worker refuses to start
   in production without the key (no `DATABASE_URL` fallback). Log group `/ecs/<name_prefix>/audit-chain-verify-worker`.

@@ -401,7 +401,7 @@ describe("committed manifest and role lists", () => {
     expect(manifest.grants).toContain("ROLEATTR:passwd_dcr_cleanup_worker\trolcanlogin\tfalse");
   });
 
-  it("records the audit-chain verifier as LOGIN, connection-limited, holding exactly its eleven columns", () => {
+  it("records the audit-chain verifier as LOGIN, connection-limited, holding exactly its thirteen columns", () => {
     const rows = manifest.grants.filter((k) => k.includes("passwd_audit_chain_verifier"));
     expect(manifest.grants).toContain("ROLEATTR:passwd_audit_chain_verifier\trolcanlogin\ttrue");
     expect(manifest.grants).toContain("ROLEATTR:passwd_audit_chain_verifier\trolconnlimit\t10");
@@ -409,6 +409,8 @@ describe("committed manifest and role lists", () => {
       [
         "public.audit_chain_anchors.chain_seq",
         "public.audit_chain_anchors.prev_hash",
+        "public.audit_chain_anchors.purged_up_to_hash",
+        "public.audit_chain_anchors.purged_up_to_seq",
         "public.audit_chain_anchors.tenant_id",
         "public.audit_logs.chain_prev_hash",
         "public.audit_logs.chain_seq",

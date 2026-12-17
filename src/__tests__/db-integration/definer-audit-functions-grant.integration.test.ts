@@ -3,7 +3,8 @@
  * grant before touching audit_logs, as the application role.
  *
  * - Outside a bypass: refused (42501, AUDIT_DEFINER_REQUIRES_BYPASS).
- * - Bypass with a grant naming audit_logs: runs, no report.
+ * - Bypass with the caller's production grant (naming audit_logs, and for the
+ *   purge also the anchor its watermark is written to): runs, no report.
  * - Bypass with a grant that does not name audit_logs: refused (42501,
  *   RLS_BYPASS_NOT_GRANTED) and reported.
  *
@@ -28,6 +29,8 @@ import { BYPASS_GRANT, defineGrant, setBypassGucs, type BypassGrant } from "@/li
 import { BYPASS_PURPOSE } from "@/lib/tenant-rls-purpose";
 
 const AUDIT_LOGS = BYPASS_GRANT.AUDIT_LOG_MAINTENANCE_ACCESS;
+// The purge also records its watermark on the tenant's anchor.
+const PURGE = BYPASS_GRANT.AUDIT_LOG_PURGE;
 const USERS_ONLY = defineGrant(BYPASS_PURPOSE.SYSTEM_MAINTENANCE, ["user"]);
 const LONG_AGO = "2000-01-01T00:00:00Z";
 // The purge deletes rows strictly older than its cutoff.
@@ -45,6 +48,11 @@ describe("SECURITY DEFINER audit functions check the caller's bypass grant (#922
     tenantId = await ctx.createTenant();
     otherTenantId = await ctx.createTenant();
     userId = await ctx.createUser(tenantId);
+    // audit_log_purge refuses a tenant that keeps audit logs indefinitely.
+    await ctx.su.prisma.$executeRawUnsafe(
+      `UPDATE tenants SET audit_log_retention_days = 30 WHERE id = $1::uuid`,
+      tenantId,
+    );
   });
 
   afterAll(async () => {
@@ -74,11 +82,11 @@ describe("SECURITY DEFINER audit functions check the caller's bypass grant (#922
   });
 
   it.each([
-    ["audit_log_purge", purge],
-    ["audit_log_tenant_migrate", migrate],
-  ] as const)("runs %s under a grant naming audit_logs, with no report", async (_name, call) => {
+    ["audit_log_purge", purge, PURGE],
+    ["audit_log_tenant_migrate", migrate, AUDIT_LOGS],
+  ] as const)("runs %s under its production grant, with no report", async (_name, call, grant) => {
     const notices = await expectBypassNotices(async () => {
-      await asApp(AUDIT_LOGS, call);
+      await asApp(grant, call);
     });
     expect(notices).toEqual([]);
   });
@@ -113,7 +121,7 @@ describe("SECURITY DEFINER audit functions check the caller's bypass grant (#922
        VALUES ($1::uuid, $2::uuid, 'PERSONAL', 'AUTH_LOGIN', 'SYSTEM', $3::uuid, '{}'::jsonb, $4::timestamptz)`,
       marker, tenantId, userId, LONG_AGO,
     );
-    const rows = (await asApp(AUDIT_LOGS, (tx) =>
+    const rows = (await asApp(PURGE, (tx) =>
       tx.$queryRawUnsafe(`SELECT audit_log_purge($1::uuid, '2001-01-01'::timestamptz) AS n`, tenantId),
     )) as Array<{ n: number }>;
     expect(Number(rows[0].n)).toBeGreaterThanOrEqual(1);
@@ -143,6 +151,7 @@ describe("SECURITY DEFINER audit functions check the caller's bypass grant (#922
         alter: (owner: string) => `ALTER FUNCTION public.audit_log_purge(uuid, timestamptz) OWNER TO "${owner}"`,
         signature: "public.audit_log_purge(uuid, timestamptz)",
         call: (c: Client) => c.query(`SELECT audit_log_purge($1::uuid, $2::timestamptz)`, [tenantId, AFTER_SEED]),
+        grant: PURGE,
         // Deleted by the purge.
         expectWritten: (rows: Array<{ tenant_id: string }>) => expect(rows).toEqual([]),
       },
@@ -153,6 +162,7 @@ describe("SECURITY DEFINER audit functions check the caller's bypass grant (#922
         signature: "public.audit_log_tenant_migrate(uuid, uuid, uuid)",
         call: (c: Client) =>
           c.query(`CALL audit_log_tenant_migrate($1::uuid, $2::uuid, $3::uuid)`, [userId, tenantId, otherTenantId]),
+        grant: AUDIT_LOGS,
         // Moved to the other tenant.
         expectWritten: (rows: Array<{ tenant_id: string }>) => expect(rows).toEqual([{ tenant_id: otherTenantId }]),
       },
@@ -194,7 +204,7 @@ describe("SECURITY DEFINER audit functions check the caller's bypass grant (#922
           await c.query(
             `SELECT set_config('app.bypass_rls', 'on', true), set_config('app.bypass_purpose', $1, true),
                     set_config('app.tenant_id', $2, true), set_config('app.bypass_tables', $3, true)`,
-            [AUDIT_LOGS.purpose, NIL_UUID, AUDIT_LOGS.tables],
+            [routine.grant.purpose, NIL_UUID, routine.grant.tables],
           );
           await routine.call(c);
           await c.query("RESET ROLE");

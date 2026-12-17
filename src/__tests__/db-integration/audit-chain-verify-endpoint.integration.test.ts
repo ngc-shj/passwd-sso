@@ -1,7 +1,7 @@
 /**
  * Drives GET /api/maintenance/audit-chain-verify end-to-end against real DB
  * rows: valid chain, tampered chain, empty chain, timestamp violation, and the
- * post-purge characterization.
+ * chain after a retention purge versus after the same rows deleted otherwise.
  *
  * This file used to re-implement the endpoint's walk in a local `walkChain()`
  * and assert against that. The copy drifted — it had no bail-on-first-tamper,
@@ -426,31 +426,16 @@ describe("audit-chain verify endpoint logic", () => {
     expect(body.reason).toBe("TIMESTAMP_VIOLATION");
   });
 
-  // T5 (A1 diagnostic): characterization test pinning the CURRENT semantics of
-  // chain-verify with the default fromSeq=1 after the earliest rows have been
-  // purged via audit_log_purge(). See TODO(route-policy-sql-security) A1.
-  //
-  // OBSERVED (not the review doc's a-priori guess of ok:true/totalVerified:0):
-  // fromSeq stays 1 (no `from` query param), so the seed-lookup branch
-  // (`if (fromSeq > 1)`) is skipped and the walk seeds with the GENESIS
-  // prevHash (0x00) — not row 3's real event_hash. The query's `chain_seq >= 1`
-  // is a range bound, not an equality check, so it still returns the surviving
-  // rows 4-5. Re-hashing row 4 against the wrong (genesis) seed does not match
-  // its stored event_hash (which was chained from row 3), so the walk reports
-  // firstTamperedSeq=4 / ok:false — a FALSE tamper signal on an untampered
-  // chain, not a graceful "verified from the retained start". This is the A1
-  // finding this test pins: purging the chain head produces a misleading
-  // FAILURE report (not a misleading success) at the default fromSeq. A
-  // watermark (purged_up_to_seq) is the planned fix; this test exists so a
-  // future fix can diff its behavior against today's deliberately.
-  it("A1: after purging the earliest chained rows, default fromSeq=1 verify reports a false tamper at the first retained row (characterization)", async () => {
-    // Deliver 5 chained rows through the REAL deliverRowWithChain (not the
-    // hand-rolled insertChainedRows helper) so the chain bookkeeping this test
-    // observes is the worker's own.
-    const rowIds: string[] = [];
-    for (let i = 0; i < 5; i++) {
+  /**
+   * Deliver `count` chained rows through the REAL deliverRowWithChain (not the
+   * hand-rolled insertChainedRows helper) so the chain bookkeeping a purge
+   * acts on is the worker's own. Row i is created i seconds after `base`, which
+   * is older than the 30-day retention the purge cases give the tenant.
+   */
+  async function deliverChainedRows(count: number, base = Date.now() - 40 * 86_400_000): Promise<void> {
+    for (let i = 0; i < count; i++) {
       const outboxId = randomUUID();
-      const createdAt = new Date(Date.now() + i * 1000);
+      const createdAt = new Date(base + i * 1000);
       await ctx.su.prisma.$transaction(async (tx) => {
         await setBypassRlsGucs(tx);
         await tx.$executeRawUnsafe(
@@ -489,27 +474,20 @@ describe("audit-chain verify endpoint logic", () => {
         userAgent: null,
       };
       await deliverRowWithChain(ctx.su.prisma, row, payload);
-      const inserted = await ctx.su.prisma.$transaction(async (tx) => {
-        await setBypassRlsGucs(tx);
-        return tx.$queryRawUnsafe<{ id: string }[]>(
-          `SELECT id FROM audit_logs WHERE outbox_id = $1::uuid`,
-          outboxId,
-        );
-      });
-      rowIds.push(inserted[0].id);
     }
+  }
 
-    // Sanity: full chain (seq 1..5) verifies cleanly before any purge.
-    const rowsBeforePurge = await fetchChainRows();
-    expect(rowsBeforePurge).toHaveLength(5);
-    const beforePurge = await verifyChain();
-    expect(beforePurge.ok).toBe(true);
-    expect(beforePurge.totalVerified).toBe(5);
+  /** Give the tenant a 30-day retention, which audit_log_purge requires and enforces. */
+  async function setRetention30(): Promise<void> {
+    await ctx.su.prisma.$transaction(async (tx) => {
+      await setBypassRlsGucs(tx);
+      await tx.$executeRawUnsafe(`UPDATE tenants SET audit_log_retention_days = 30 WHERE id = $1::uuid`, tenantId);
+    });
+  }
 
-    // Purge the earliest 3 rows via the real SECURITY DEFINER function — cutoff
-    // set so only rows 1-3 (created earliest) fall before it.
-    const cutoff = new Date(Date.now() + 2500); // between row index 2 and 3 (0-based)
-    const purged = await ctx.su.prisma.$transaction(async (tx) => {
+  /** Purge as the retention floor allows, with `cutoff`. */
+  async function purge(cutoff: Date): Promise<number> {
+    const rows = await ctx.su.prisma.$transaction(async (tx) => {
       await setBypassRlsGucs(tx);
       return tx.$queryRawUnsafe<{ rows_deleted: number }[]>(
         `SELECT audit_log_purge($1::uuid, $2::timestamptz) AS rows_deleted`,
@@ -517,30 +495,78 @@ describe("audit-chain verify endpoint logic", () => {
         cutoff,
       );
     });
-    expect(purged[0].rows_deleted).toBe(3);
+    return rows[0].rows_deleted;
+  }
 
-    // Remaining rows are seq 4 and 5 — chain_seq is NOT renumbered by the purge.
-    const rowsAfterPurge = await fetchChainRows();
-    expect(rowsAfterPurge).toHaveLength(2);
-    expect(rowsAfterPurge.map((r) => Number(r.chain_seq))).toEqual([4, 5]);
+  // A1: a retention purge used to leave the default walk re-seeding from
+  // genesis, so the first retained row read as tampered. The purge now records
+  // a watermark and the walk resumes from it.
+  it("A1: after audit_log_purge removes the earliest chained rows, the retained chain verifies from the watermark", async () => {
+    await setRetention30();
+    // Rows 1-3 are past retention; rows 4-5 are recent.
+    await deliverChainedRows(3);
+    await deliverChainedRows(2, Date.now() - 86_400_000);
+    const beforePurge = await verifyChain();
+    expect(beforePurge.ok).toBe(true);
+    expect(beforePurge.totalVerified).toBe(5);
 
-    // Default fromSeq=1 (no `from` query param): the verify endpoint's query
-    // is `chain_seq >= 1 AND chain_seq <= toSeq`, seeded with prevHash = 0x00
-    // (the genesis seed, since fromSeq=1 <= 1 skips the seed-lookup branch).
-    // OBSERVED characterization: the walk finds rows 4-5, but re-derives their
-    // hash starting from the GENESIS prevHash (0x00) instead of row 3's actual
-    // event_hash — row 4's stored hash was chained from row 3, not genesis, so
-    // this is expected to report tamper/mismatch (NOT a clean ok:true skip).
-    // This is the A1 finding: default fromSeq=1 after a purge does not
-    // gracefully report "verified from the retained start" — it misinterprets
-    // the retained range against the wrong seed.
+    expect(await purge(new Date(Date.now() - 30 * 86_400_000))).toBe(3);
+    // chain_seq is NOT renumbered by the purge.
+    expect((await fetchChainRows()).map((r) => Number(r.chain_seq))).toEqual([4, 5]);
+
+    const body = (await verifyChain()) as VerifyBody & { purgedUpToSeq: number; anchorChecked: boolean };
+    expect(body.ok).toBe(true);
+    expect(body.reason).toBeUndefined();
+    expect(body.totalVerified).toBe(2);
+    expect(body.purgedUpToSeq).toBe(3);
+    expect(body.anchorChecked).toBe(true);
+  });
+
+  it("a chain purged entirely by retention verifies against the anchor head", async () => {
+    await setRetention30();
+    await deliverChainedRows(3);
+
+    expect(await purge(new Date(Date.now() - 30 * 86_400_000))).toBe(3);
+    expect(await fetchChainRows()).toHaveLength(0);
+
+    const body = (await verifyChain()) as VerifyBody & { purgedUpToSeq: number; anchorChecked: boolean };
+    expect(body.ok).toBe(true);
+    expect(body.purgedUpToSeq).toBe(3);
+    expect(body.anchorChecked).toBe(true);
+  });
+
+  it("the same rows deleted outside audit_log_purge still read as a tamper at the first retained row", async () => {
+    await deliverChainedRows(5);
+
+    await ctx.su.prisma.$transaction(async (tx) => {
+      await setBypassRlsGucs(tx);
+      await tx.$executeRawUnsafe(
+        `DELETE FROM audit_logs WHERE tenant_id = $1::uuid AND chain_seq <= 3`,
+        tenantId,
+      );
+    });
+
     const body = await verifyChain();
-    expect(body.firstTamperedSeq).toBe(4);
     expect(body.ok).toBe(false);
-    // Tamper outranks the coverage shortfall in the reason ladder: the bail at
-    // seq 4 is also why the walk never reaches toSeq, but the misleading signal
-    // an operator sees is the false tamper — which is the point of A1.
     expect(body.reason).toBe("TAMPER_DETECTED");
     expect(body.totalVerified).toBe(0);
+  });
+
+  it("a watermark moved without deleting the rows below it is reported as inconsistent", async () => {
+    await deliverChainedRows(5);
+    const rows = await fetchChainRows();
+
+    await ctx.su.prisma.$transaction(async (tx) => {
+      await setBypassRlsGucs(tx);
+      await tx.$executeRawUnsafe(
+        `UPDATE audit_chain_anchors SET purged_up_to_seq = 3, purged_up_to_hash = $1 WHERE tenant_id = $2::uuid`,
+        Buffer.from(rows[2].event_hash),
+        tenantId,
+      );
+    });
+
+    const body = await verifyChain();
+    expect(body.ok).toBe(false);
+    expect(body.reason).toBe("PURGE_WATERMARK_INCONSISTENT");
   });
 });
