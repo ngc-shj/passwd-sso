@@ -259,6 +259,20 @@ export function ServiceAccountCard() {
     }
   };
 
+  // Paused grants a reactivation resumes; the generic note stays if this fails.
+  const loadResumableCount = async (saId: string) => {
+    try {
+      const res = await fetchApi(apiPath.tenantServiceAccountById(saId));
+      if (!res.ok) return;
+      const data = (await res.json()) as { resumableGrantCount?: unknown };
+      if (editSaIdRef.current === saId && typeof data.resumableGrantCount === "number") {
+        setEditResumableCount(data.resumableGrantCount);
+      }
+    } catch {
+      // The count is advisory.
+    }
+  };
+
   const openEdit = (sa: ServiceAccount) => {
     const desc = sa.description ?? "";
     setEditSa(sa);
@@ -270,17 +284,7 @@ export function ServiceAccountCard() {
     setEditResumableCount(null);
     editSaIdRef.current = sa.id;
     setEditOpen(true);
-    if (!sa.isActive) {
-      fetchApi(apiPath.tenantServiceAccountById(sa.id))
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data: { resumableGrantCount?: unknown } | null) => {
-          if (editSaIdRef.current === sa.id && typeof data?.resumableGrantCount === "number") {
-            setEditResumableCount(data.resumableGrantCount);
-          }
-        })
-        // The generic note stays; the count is advisory.
-        .catch(() => {});
-    }
+    if (!sa.isActive) void loadResumableCount(sa.id);
   };
 
   const handleEdit = async () => {
