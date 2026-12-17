@@ -156,6 +156,15 @@ async function withDnsTimeout<T>(p: Promise<T>, hostname: string): Promise<T> {
 }
 
 /**
+ * Node's URL parser keeps the brackets on an IPv6 literal (`[::1]`); every
+ * consumer of an address — the IP checks, the socket, the TLS identity check —
+ * needs it without them.
+ */
+function unbracketHost(hostname: string): string {
+  return hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
+}
+
+/**
  * Resolve hostname and reject private/reserved IPs to prevent SSRF.
  * Returns the list of validated public IPs for use in IP pinning.
  */
@@ -181,16 +190,14 @@ export async function resolveAndValidateIps(url: string): Promise<string[]> {
   // permissive. Loose `/^[\d.]+$/` would have been a false sense of
   // safety; net.isIP() is the authoritative check.
   //
-  // Note on bracketed IPv6: Node's URL parser keeps the surrounding
-  // brackets on hostname for `[::1]`-style literals; strip them before
-  // net.isIP() so we still recognize the form.
-  const ipForCheck = hostname.startsWith("[") && hostname.endsWith("]")
-    ? hostname.slice(1, -1)
-    : hostname;
+  // Bracketed IPv6 (`[::1]`) is unbracketed before net.isIP() so the form is
+  // recognized, and the pinned address is returned unbracketed: it is handed
+  // to the socket as-is.
+  const ipForCheck = unbracketHost(hostname);
   const ipVersion = netIsIP(ipForCheck);
   if (ipVersion !== 0) {
     if (isPrivateIp(ipForCheck)) throw new Error(`Private IP rejected: ${hostname}`);
-    return [hostname];
+    return [ipForCheck];
   }
   if (/^[\d.]+$/.test(hostname)) {
     // Hostname looks like an IPv4 literal but failed net.isIP() — octal,
@@ -239,10 +246,13 @@ export async function resolveAndValidateIps(url: string): Promise<string[]> {
  */
 export function createPinnedDispatcher(hostname: string, validatedIps: string[]): UndiciAgent {
   let index = 0;
+  const host = unbracketHost(hostname);
   return new UndiciAgent({
     connect: {
-      // Preserve TLS certificate validation via SNI
-      servername: hostname,
+      // Preserve TLS certificate validation via SNI. An IP literal sends no SNI
+      // (RFC 6066 forbids it and Node refuses it); the certificate is then
+      // checked against the URL's IP instead.
+      servername: netIsIP(host) === 0 ? host : undefined,
       lookup: (_origin, _opts, cb) => {
         const ip = validatedIps[index % validatedIps.length];
         index++;
