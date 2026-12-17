@@ -73,7 +73,7 @@ describe("submitSaGrant", () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it("computes no wrap when nothing was pasted, even for a refresh onto the grant's own key", async () => {
+  it("computes no wrap and sends nothing when the paste is empty", async () => {
     const { args } = await input("");
     await expect(submitSaGrant(args)).rejects.toMatchObject({
       failure: SA_GRANT_CLIENT_FAILURE.FINGERPRINT_MISMATCH,

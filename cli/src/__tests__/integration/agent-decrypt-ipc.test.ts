@@ -13,9 +13,10 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { EventEmitter } from "node:events";
-import { hexEncode, deriveEncryptionKey } from "../../lib/crypto.js";
+import { hexEncode, deriveEncryptionKey, encryptData } from "../../lib/crypto.js";
 import { handleConnection, MAX_BUFFER_SIZE } from "../../commands/agent-decrypt.js";
 import { apiRequest } from "../../lib/api-client.js";
+import { getEncryptionKey } from "../../lib/vault-state.js";
 
 // ─── Mock Socket ─────────────────────────────────────────────────────────────
 
@@ -247,6 +248,28 @@ describe("handleConnection socket protocol", () => {
     // Reached the entry-fetch stage (not "Not authorized").
     expect(res.error).toMatch(/[Ff]ailed to fetch entry/);
     expect(res.error).not.toMatch(/[Nn]ot authorized/);
+  });
+
+  it("answers a decrypted entry that is not JSON without echoing any of its text", async () => {
+    // The response goes to the socket client, so the error must not carry the
+    // parser's message, which quotes the plaintext.
+    const key = await deriveEncryptionKey(makeSecretKey());
+    const encryptedBlob = await encryptData('{"password":S3cr3t-Passw0rd-VeryLong}', key);
+    vi.mocked(getEncryptionKey).mockReturnValueOnce(key);
+    vi.mocked(apiRequest)
+      .mockResolvedValueOnce({ ok: true, status: 200, data: { authorized: true } })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { id: "entry_abc123", aadVersion: 0, encryptedBlob },
+      });
+    const req = JSON.stringify({
+      entryId: "entry_abc123",
+      clientId: "mcpc_test",
+      field: "password",
+    });
+    const res = await sendAndReceive(req + "\n");
+    expect(res).toEqual({ ok: false, error: "Decrypt failed: The entry is not valid JSON." });
   });
 
   it("ignores empty lines between messages", async () => {

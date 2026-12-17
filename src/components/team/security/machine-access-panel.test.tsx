@@ -81,6 +81,15 @@ describe("MachineAccessPanel", () => {
     expect(screen.getByText("saGrantReasonItemKeyChanged")).toBeInTheDocument();
   });
 
+  it("shows each grant's recipient fingerprint only shortened, never the full value a paste accepts", async () => {
+    routeFetch();
+    render(<MachineAccessPanel teamId="t1" entryId="e1" />);
+    await screen.findAllByTestId("sa-grant-row");
+    expect(document.body.textContent).toContain(`${"a".repeat(8)}…${"a".repeat(8)}`);
+    expect(document.body.textContent).not.toContain("a".repeat(64));
+    expect(document.body.textContent).not.toContain("b".repeat(64));
+  });
+
   it("renders nothing and requests nothing for a plain member", async () => {
     mockActiveVault.mockReturnValue({ type: "team", teamId: "t1", teamRole: "MEMBER" });
     routeFetch();

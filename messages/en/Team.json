@@ -281,7 +281,7 @@
   "saGrantListDesc": "Team entries granted to service accounts.",
   "saGrantListEmpty": "No entries are granted to service accounts.",
   "saGrantListEntry": "Entry {id}",
-  "saGrantBulkRefresh": "Refresh {count} grants",
+  "saGrantBulkRefresh": "Refresh {count, plural, one {# grant} other {# grants}}",
   "saGrantBulkHelp": "Grants invalidated by a re-key, grouped by service account. Paste the fingerprint printed on each host once to refresh all of its grants. A grant whose service account key changed is refreshed one at a time from the entry.",
   "saGrantBulkDone": "Refreshed {done} of {total} grants",
   "saGrantLiveNotice": "This team has {count} live machine-access grants. Rotating the team key does not invalidate them. Re-keying the entries afterwards does, and each grant then needs a refresh.",

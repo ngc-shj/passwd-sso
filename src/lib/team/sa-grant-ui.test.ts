@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { makeSaPublicKey } from "@/__tests__/helpers/sa-public-key-fixtures";
 import {
   canonicalizePastedJwk,
+  displayFingerprint,
   fingerprintPasteMatches,
   selectBulkRefreshGroups,
   type SaGrantRow,
@@ -37,6 +38,16 @@ function account(over: Partial<TeamServiceAccount>): TeamServiceAccount {
     ...over,
   };
 }
+
+describe("displayFingerprint", () => {
+  it("shows the first and last 8 hex of a full fingerprint, lowercased", () => {
+    expect(displayFingerprint(` ${FP_A.toUpperCase()} `)).toBe(`${"a".repeat(8)}…${"a".repeat(8)}`);
+  });
+
+  it("is never accepted as a paste of the fingerprint it shows", () => {
+    expect(fingerprintPasteMatches(displayFingerprint(FP_A), FP_A)).toBe(false);
+  });
+});
 
 describe("fingerprintPasteMatches", () => {
   it("accepts the full fingerprint in any case with surrounding whitespace", () => {

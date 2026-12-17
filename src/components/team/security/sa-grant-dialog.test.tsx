@@ -232,7 +232,8 @@ describe("SaGrantDialog (refresh)", () => {
     const { key } = await setup({ grantFingerprint: oldFingerprint });
     const input = await screen.findByLabelText("saGrantPasteLabel");
     await new Promise((r) => setTimeout(r, 30));
-    expect(document.body.textContent).toContain(oldFingerprint);
+    expect(document.body.textContent).toContain(`${"9".repeat(8)}…${"9".repeat(8)}`);
+    expect(document.body.textContent).not.toContain(oldFingerprint);
     expect(document.body.textContent).not.toContain(key.fingerprint);
     expect(confirmButton("saGrantRefreshConfirm")).toBeDisabled();
 

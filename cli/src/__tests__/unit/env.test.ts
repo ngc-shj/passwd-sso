@@ -135,8 +135,6 @@ describe("envCommand", () => {
     );
   });
 
-  // Tokens go only to the server that issued them; an apiKey uses the
-  // secrets-config server as before.
   it("fails on a decrypted blob that is not JSON without surfacing any of its text", async () => {
     vi.mocked(loadSecretsConfig).mockReturnValue({
       secrets: { FOO: { entry: "entry-1", field: "password" } },
@@ -160,6 +158,8 @@ describe("envCommand", () => {
     expect(String((err as Error).message)).not.toContain("S3cr3t");
   });
 
+  // Tokens go only to the server that issued them; an apiKey uses the
+  // secrets-config server as before.
   it("fetches from the credential server when using a login token", async () => {
     vi.mocked(loadSecretsConfig).mockReturnValue({
       secrets: { FOO: { entry: "entry-1", field: "password" } },

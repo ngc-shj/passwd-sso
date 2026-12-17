@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { ScrollText, ShieldAlert, Users, X } from "lucide-react";
 import { ACTION_ICONS, DEFAULT_AUDIT_ICON } from "@/components/audit/audit-action-icons";
 import {
-  AUDIT_ACTION_GROUP,
+  AUDIT_ACTION_GROUP_LABEL,
   AUDIT_ACTION_GROUPS_TENANT,
   AUDIT_ACTION_GROUPS_TEAM,
   type AuditActionValue,
@@ -77,29 +77,6 @@ function buildActionGroups(scope: "ALL" | "TENANT" | "TEAM") {
     ([value, actions]) => ({ label: value, value, actions: actions as AuditActionValue[] })
   );
 }
-
-const GROUP_LABEL_MAP: Record<string, string> = {
-  [AUDIT_ACTION_GROUP.ADMIN]: "groupAdmin",
-  [AUDIT_ACTION_GROUP.SCIM]: "groupScim",
-  [AUDIT_ACTION_GROUP.DIRECTORY_SYNC]: "groupDirectorySync",
-  [AUDIT_ACTION_GROUP.BREAKGLASS]: "groupBreakglass",
-  [AUDIT_ACTION_GROUP.ENTRY]: "groupEntry",
-  [AUDIT_ACTION_GROUP.BULK]: "groupBulk",
-  [AUDIT_ACTION_GROUP.TRANSFER]: "groupTransfer",
-  [AUDIT_ACTION_GROUP.ATTACHMENT]: "groupAttachment",
-  [AUDIT_ACTION_GROUP.FOLDER]: "groupFolder",
-  [AUDIT_ACTION_GROUP.HISTORY]: "groupHistory",
-  [AUDIT_ACTION_GROUP.TEAM]: "groupTeam",
-  [AUDIT_ACTION_GROUP.SHARE]: "groupShare",
-  [AUDIT_ACTION_GROUP.SEND]: "groupSend",
-  [AUDIT_ACTION_GROUP.WEBHOOK]: "groupWebhook",
-  [AUDIT_ACTION_GROUP.SERVICE_ACCOUNT]: "groupServiceAccount",
-  [AUDIT_ACTION_GROUP.MCP_CLIENT]: "groupMcpClient",
-  [AUDIT_ACTION_GROUP.DELEGATION]: "groupDelegation",
-  [AUDIT_ACTION_GROUP.TENANT_WEBHOOK]: "groupTenantWebhook",
-  [AUDIT_ACTION_GROUP.MAINTENANCE]: "groupMaintenance",
-  [AUDIT_ACTION_GROUP.AUDIT_DELIVERY_TARGET]: "groupAuditDeliveryTarget",
-};
 
 interface TenantAuditLogCardProps {
   variant: "logs" | "breakglass";
@@ -348,7 +325,7 @@ export function TenantAuditLogCard({ variant }: TenantAuditLogCardProps) {
                 clearActions={clearActions}
                 setActionSearch={setActionSearch}
                 setFilterOpen={setFilterOpen}
-                groupLabelResolver={(v) => GROUP_LABEL_MAP[v]}
+                groupLabelResolver={(v) => (AUDIT_ACTION_GROUP_LABEL as Record<string, string>)[v]}
               />
             </div>
           </div>

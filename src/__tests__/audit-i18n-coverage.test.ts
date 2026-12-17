@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { AUDIT_ACTION_VALUES, AUDIT_ACTION_GROUP } from "@/lib/constants/audit/audit";
+import { AUDIT_ACTION_VALUES, AUDIT_ACTION_GROUP, AUDIT_ACTION_GROUP_LABEL } from "@/lib/constants/audit/audit";
 
 function readAuditLog(locale: string): Record<string, string> {
   return JSON.parse(
@@ -26,6 +26,14 @@ describe("audit i18n coverage", () => {
   it("every AUDIT_ACTION_VALUES entry has a ja label", () => {
     const missing = AUDIT_ACTION_VALUES.filter((a) => !jaKeys.has(a));
     expect(missing).toEqual([]);
+  });
+
+  // The map the audit-log filters and webhook cards render group labels from.
+  it("every AUDIT_ACTION_GROUP_LABEL value is an en and a ja AuditLog key", () => {
+    const labels = Object.values(AUDIT_ACTION_GROUP_LABEL);
+    expect(labels).toHaveLength(Object.values(AUDIT_ACTION_GROUP).length);
+    expect(labels.filter((k) => !enKeys.has(k))).toEqual([]);
+    expect(labels.filter((k) => !jaKeys.has(k))).toEqual([]);
   });
 
   it("every AUDIT_ACTION_GROUP has an en label (groupXxx key)", () => {

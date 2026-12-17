@@ -17,6 +17,7 @@
 import { test, expect, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
 import { configuredSessionCookieName } from "../../src/lib/auth/session/cookie-name";
 import { canonicalEcPublicJwk, saPublicKeyFingerprint } from "../../src/lib/crypto/crypto-sa-grant";
+import { displayFingerprint } from "../../src/lib/team/sa-grant-ui";
 import { getAuthState } from "../helpers/fixtures";
 import { injectSession } from "../helpers/auth";
 import { closePool, invalidateSaGrantsForItemKeyChange, refreshSessionRecency } from "../helpers/db";
@@ -117,7 +118,7 @@ test.describe.serial("Service account entry grants", () => {
 
     await refreshSessionRecency(teamOwner.sessionToken);
     await adminPage.getByRole("button", { name: /^鍵を登録$|^Register key$/ }).click();
-    await expect(adminPage.getByTestId("sa-public-key-fingerprint")).toHaveText(fingerprint, {
+    await expect(adminPage.getByTestId("sa-public-key-fingerprint")).toHaveText(displayFingerprint(fingerprint), {
       timeout: 15_000,
     });
   });

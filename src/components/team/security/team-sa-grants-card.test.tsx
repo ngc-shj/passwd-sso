@@ -96,11 +96,16 @@ describe("TeamSaGrantsCard bulk refresh", () => {
     respond([row("ok", {})], [account("sa1", keyA)]);
     render(<TeamSaGrantsCard teamId="t1" />);
     const button = await screen.findByRole("button", { name: /saGrantBulkRefresh/ });
-    await new Promise((r) => setTimeout(r, 30));
-    expect(document.body.textContent).not.toContain(keyA.fingerprint);
     expect(button).toBeDisabled();
+    const paste = screen.getByLabelText(/saGrantPasteLabel/);
 
-    fireEvent.change(screen.getByLabelText(/saGrantPasteLabel/), { target: { value: keyB.fingerprint } });
+    // Enabling on the right paste proves the fingerprint has been computed, so
+    // the checks below cannot pass merely because it is not there yet.
+    fireEvent.change(paste, { target: { value: keyA.fingerprint } });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(document.body.textContent).not.toContain(keyA.fingerprint);
+
+    fireEvent.change(paste, { target: { value: keyB.fingerprint } });
     expect(button).toBeDisabled();
     fireEvent.click(button);
     expect(mockSubmit).not.toHaveBeenCalled();
@@ -119,6 +124,15 @@ describe("TeamSaGrantsCard bulk refresh", () => {
     for (const [arg] of mockSubmit.mock.calls) {
       expect(arg).toMatchObject({ pastedFingerprint: pasted, serviceAccount: { id: "sa1" } });
     }
+  });
+
+  it("names an unparseable registered key instead of blaming the paste", async () => {
+    respond([row("ok", {})], [{ ...account("sa1", keyA), ecdhPublicKey: "not a key" }]);
+    render(<TeamSaGrantsCard teamId="t1" />);
+    expect(await screen.findByText("saGrantInvalidKey")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/saGrantPasteLabel/), { target: { value: keyA.fingerprint } });
+    expect(screen.queryByText("saGrantPasteMismatch")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /saGrantBulkRefresh/ })).toBeDisabled();
   });
 
   it("offers no bulk refresh when no row qualifies", async () => {

@@ -46,8 +46,9 @@ export function TeamSaGrantsCard({ teamId }: { teamId: string }) {
 
   const [refreshingSaId, setRefreshingSaId] = useState<string | null>(null);
   const [pasted, setPasted] = useState<Record<string, string>>({});
-  // Browser-computed fingerprints, keyed by the served key they were computed from.
-  const [computed, setComputed] = useState<Record<string, { key: string; fingerprint: string }>>({});
+  // Browser-computed fingerprints, keyed by the served key they were computed
+  // from; null when that key could not be parsed.
+  const [computed, setComputed] = useState<Record<string, { key: string; fingerprint: string | null }>>({});
 
   const retryRef = useRef<() => Promise<void>>(async () => {});
   const inlineReauth = useInlineReauth(() => retryRef.current());
@@ -73,7 +74,7 @@ export function TeamSaGrantsCard({ teamId }: { teamId: string }) {
             if (!cancelled) setComputed((prev) => ({ ...prev, [saId]: { key, fingerprint } }));
           },
           () => {
-            // An unparseable key never matches a paste.
+            if (!cancelled) setComputed((prev) => ({ ...prev, [saId]: { key, fingerprint: null } }));
           },
         );
     }
@@ -82,10 +83,12 @@ export function TeamSaGrantsCard({ teamId }: { teamId: string }) {
     };
   }, [keysSignature]);
 
-  const computedFingerprint = (group: BulkRefreshGroup): string | null => {
+  const computedFor = (group: BulkRefreshGroup) => {
     const entry = computed[group.serviceAccount.id];
-    return entry && entry.key === group.serviceAccount.ecdhPublicKey ? entry.fingerprint : null;
+    return entry && entry.key === group.serviceAccount.ecdhPublicKey ? entry : null;
   };
+  const computedFingerprint = (group: BulkRefreshGroup): string | null =>
+    computedFor(group)?.fingerprint ?? null;
 
   const handleRefreshGroup = async (group: BulkRefreshGroup) => {
     const sa = group.serviceAccount;
@@ -173,6 +176,7 @@ export function TeamSaGrantsCard({ teamId }: { teamId: string }) {
                 const inputId = `sa-grant-bulk-fingerprint-${sa.id}`;
                 const paste = pasted[sa.id] ?? "";
                 const matches = fingerprintPasteMatches(paste, computedFingerprint(group));
+                const keyInvalid = computedFor(group)?.fingerprint === null;
                 return (
                   <div key={sa.id} className="space-y-2 rounded-md border p-2" data-testid="team-sa-grant-bulk-group">
                     <Label htmlFor={inputId} className="text-sm">
@@ -188,8 +192,11 @@ export function TeamSaGrantsCard({ teamId }: { teamId: string }) {
                       spellCheck={false}
                       disabled={refreshingSaId !== null}
                     />
-                    {paste.trim() !== "" && !matches && (
-                      <p className="text-xs text-destructive">{t("saGrantPasteMismatch")}</p>
+                    {keyInvalid ? (
+                      <p className="text-xs text-destructive">{t("saGrantInvalidKey")}</p>
+                    ) : (
+                      paste.trim() !== "" &&
+                      !matches && <p className="text-xs text-destructive">{t("saGrantPasteMismatch")}</p>
                     )}
                     <Button
                       size="sm"

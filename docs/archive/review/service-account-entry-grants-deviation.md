@@ -71,3 +71,8 @@ Each fix below was red-proved on scratch copies (control first): the new cell fa
 - **D31 (T2)** — the E2E re-key leg writes the grant's invalidation as the `item_key_id` trigger writes it instead of driving the team-key rotation and re-key UI, which have their own specs; the production re-key route → trigger path is covered by the real-DB suite.
 - **D32 (F10)** — the decrypted-JSON parse guard was applied to every CLI parse of decrypted plaintext (one helper, `parseDecryptedJson`), not only to `run` / `env`.
 - **E1/E2 manual runs (blocked-deferred)** — constraint E1/E2 in the plan (macOS Keychain and launchd exist only on macOS). Cost justification: the CLI side of both is covered on Linux through the fake `security` executable and the real-process cells; what remains is the real Keychain protocol and a LaunchAgent firing, which need a macOS host with network reach to a server holding the grant. The run is listed in `service-account-entry-grants-manual-test.md`.
+
+## Phase 3 review round 2
+
+- **D33 (S4)** — every stored fingerprint the UI shows is shortened to its first and last 8 hex (`displayFingerprint`); only the fingerprint of a JWK being pasted at registration is shown in full.
+- **D34 (N1)** — the group → label map for audit-action groups is one shared `AUDIT_ACTION_GROUP_LABEL` typed over every group, replacing three per-component copies.

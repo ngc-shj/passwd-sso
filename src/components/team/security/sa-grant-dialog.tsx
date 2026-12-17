@@ -32,6 +32,7 @@ import {
   type SaGrantClientFailure,
 } from "@/lib/team/sa-grant-client";
 import {
+  displayFingerprint,
   fingerprintPasteMatches,
   normalizeFingerprint,
   type SaGrantRow,
@@ -261,7 +262,7 @@ function SaGrantDialogBody({
                 {refreshGrant && computedFingerprint !== null && (
                   <p className="text-sm text-muted-foreground">
                     {keyChanged
-                      ? t("saGrantRefreshKeyChanged", { fingerprint: refreshGrant.recipientKeyFingerprint })
+                      ? t("saGrantRefreshKeyChanged", { fingerprint: displayFingerprint(refreshGrant.recipientKeyFingerprint) })
                       : t("saGrantRefreshKeyUnchanged")}
                   </p>
                 )}

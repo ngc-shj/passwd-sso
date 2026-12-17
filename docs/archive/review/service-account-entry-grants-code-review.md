@@ -1,6 +1,6 @@
 # Code Review: service-account-entry-grants
 Date: 2026-12-17T06:27:30Z
-Review round: 1
+Review round: 2
 
 ## Changes from Previous Round
 Initial review.
@@ -435,3 +435,30 @@ Seed unavailable — no dispositions to record (all three experts).
 
 #### Verification (round 1)
 - `npx eslint .`, `npx vitest run` (1323 files, 28988 passed), `npx next build`, `cd cli && npx vitest run` (646 passed), `npm run test:integration -- service-account` (80 passed), the E2E run above, the citation gate and `check-pre-pr.sh run` (100 passed). The first pre-PR run failed once on `extension/src/__tests__/content/autofill-react.test.tsx` ("keeps the password with the custom fields filled": a `vi.waitFor` at its 1 s default timed out at 1.5 s under the gate's load); the file is untouched by this branch, passed 3/3 alone and in the rerun.
+
+## Round 2
+
+### Changes from Previous Round
+Incremental review of `review(1)` (commit 8934b9c23): the always-required refresh paste, per-SA bulk refresh, `group:machineAccess`, the `paused` POST answer, `parseDecryptedJson`, the CLI entry/team binding and the vector `reasons` pin. All Round 1 findings verified resolved by their own experts; S3's acceptance re-checked by security and still holds (no widening from the Round 1 fixes).
+
+### Functionality Findings
+- **N1 [Major]** The tenant audit-log card's group label map had no entry for `group:machineAccess`, so the new group rendered its raw key. Three components each held a hand-written copy of the group → label map. **Fixed across the class**: one `AUDIT_ACTION_GROUP_LABEL: Record<AuditActionGroupValue, string>` in `src/lib/constants/audit/audit.ts` replaces all three copies (team webhook card, tenant webhook card, tenant audit-log card), so a group without a label does not compile. `audit-i18n-coverage.test.ts` asserts every label key exists in en/ja and that the map covers every group; red-proved by misspelling the machine-access key.
+- **N2 [Minor]** The bulk refresh button read "Refresh 1 grants". **Fixed**: ICU plural in `Team.saGrantBulkRefresh` (en; ja has no plural form).
+- **N3 [Minor]** A service account whose registered key does not parse showed "the pasted fingerprint does not match" under the bulk paste, blaming the operator's paste. **Fixed**: the card records a failed fingerprint computation as `null` and shows `saGrantInvalidKey` for that group; the button stays disabled. Test "names an unparseable registered key instead of blaming the paste"; red-proved by removing the branch.
+
+### Security Findings
+- **S4 [Major]** Every page that showed a stored fingerprint (the grant row, the refresh dialog's key-changed text, the SA key panel) showed all 64 hex, so the value the paste check accepts could be copied from the page instead of from the host — the S1 control reduced to a copy-paste. **Fixed**: `displayFingerprint` (`src/lib/team/sa-grant-ui.ts`) shortens to the first and last 8 hex at all three sites; the pasted-JWK fingerprint at registration stays full, because that is the compare-by-eye value the admin checks against the host there. Tests assert the short form is shown and the full value is absent; red-proved at each of the three sites. Plan C7 records the rule.
+
+### Testing Findings
+- **T5 [Major]** No test drives `agent-decrypt`'s non-JSON path, the one `parseDecryptedJson` site whose message reaches a client (the socket); reverting it to `JSON.parse` left the CLI suite green. **Fixed**: `agent-decrypt-ipc.test.ts` "answers a decrypted entry that is not JSON without echoing any of its text" encrypts a non-JSON plaintext with a real key and asserts the exact response; red-proved by the revert.
+- **T6 [Major]** The bulk card's "never renders the fingerprint" and wrong-paste checks ran after a 30 ms sleep with nothing proving the fingerprint had been computed; a mutant that renders it after a 60 ms delay stayed green. **Fixed**: the sleep is gone; the right paste enabling the button is the positive control, then the body text is checked and the wrong paste must disable it again. Red-proved against the delayed-render mutant.
+- **T7 [Minor]** A `sa-grant-client` test name claimed a refresh context its setup does not create. **Fixed**: renamed "computes no wrap and sends nothing when the paste is empty".
+- **T8 [Minor]** A new `env.test.ts` cell sat under another test's comment. **Fixed**: moved above it.
+
+### Recurring Issue Check (round 2)
+- Functionality: R2 → N1 (hand-listed copies of a const map); R8 checked; R11 checked (machineAccess subscribable in both webhook cards through the shared map).
+- Security: R3 → S4 (the paste control's propagation to every display surface); value-reemission sweep: no other page renders a stored fingerprint in full. The audit views render no grant or key metadata (only delegation rows have a detail view); the full value does reach audit downloads, webhook payloads and API JSON, and anyone holding the public key can compute it. The paste check removes the copy-from-the-page shortcut on the screen where a grant is made; it does not, and is not meant to, stop an admin who deliberately exports or computes the value (plan, Technical approach: "Known bypass: an admin who copies the fingerprint from somewhere other than the host").
+- Testing: RT7 → T5, T6; RT1/RT5/RT10/RT11, R7, R17, R33, R50 checked with no further finding.
+
+### Verification (round 2)
+Red-proofs (scratch copies, control first): T5-cli, T6-card, S4-panel, S4-dialog, S4-pubkey, N3-card, N1-label — all control green, mutant red.

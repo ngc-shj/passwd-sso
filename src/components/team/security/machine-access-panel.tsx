@@ -27,7 +27,7 @@ import { fetchApi } from "@/lib/url-helpers";
 import { useSaGrantData } from "@/hooks/team/use-sa-grant-data";
 import { handleStepUpError } from "@/lib/http/handle-step-up-error";
 import { toastApiError } from "@/lib/http/toast-api-error";
-import type { SaGrantRow } from "@/lib/team/sa-grant-ui";
+import { displayFingerprint, type SaGrantRow } from "@/lib/team/sa-grant-ui";
 import { SA_GRANT_REASON, SA_GRANT_STATUS, type SaGrantReason } from "@/lib/team/sa-grant-status";
 
 interface MachineAccessPanelProps {
@@ -174,7 +174,7 @@ export function MachineAccessPanel({ teamId, entryId }: MachineAccessPanelProps)
                 </div>
                 {reasonKey && <p className="text-xs text-muted-foreground">{t(reasonKey)}</p>}
                 <p className="text-[10px] text-muted-foreground font-mono break-all">
-                  {t("saGrantGrantedTo", { fingerprint: g.recipientKeyFingerprint })}
+                  {t("saGrantGrantedTo", { fingerprint: displayFingerprint(g.recipientKeyFingerprint) })}
                 </p>
               </li>
             );

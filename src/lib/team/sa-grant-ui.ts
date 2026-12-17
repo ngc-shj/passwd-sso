@@ -34,6 +34,17 @@ export function normalizeFingerprint(value: string): string {
 }
 
 /**
+ * The form in which a stored fingerprint is shown: enough to recognise a key
+ * by eye, never the full value a paste would accept. Stored fingerprints are
+ * DB rows, so showing one in full would let a copy from the page stand in for
+ * the host's output.
+ */
+export function displayFingerprint(value: string): string {
+  const normalized = normalizeFingerprint(value);
+  return normalized.length <= 16 ? normalized : `${normalized.slice(0, 8)}…${normalized.slice(-8)}`;
+}
+
+/**
  * True when the pasted text is the full 64-hex fingerprint the browser
  * computed. A suffix or a prefix never matches (a short value is grindable by
  * whoever registers the key).

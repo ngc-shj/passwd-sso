@@ -519,6 +519,43 @@ export const AUDIT_ACTION_GROUP = {
   MACHINE_ACCESS: "group:machineAccess",
 } as const;
 
+export type AuditActionGroupValue = (typeof AUDIT_ACTION_GROUP)[keyof typeof AUDIT_ACTION_GROUP];
+
+/**
+ * The AuditLog message key of every group's label, for every place that lists
+ * groups (audit-log filters, webhook subscription cards). Complete by type, so
+ * a new group without a label does not compile.
+ */
+export const AUDIT_ACTION_GROUP_LABEL: Record<AuditActionGroupValue, string> = {
+  [AUDIT_ACTION_GROUP.AUTH]: "groupAuth",
+  [AUDIT_ACTION_GROUP.ENTRY]: "groupEntry",
+  [AUDIT_ACTION_GROUP.BULK]: "groupBulk",
+  [AUDIT_ACTION_GROUP.TRANSFER]: "groupTransfer",
+  [AUDIT_ACTION_GROUP.ATTACHMENT]: "groupAttachment",
+  [AUDIT_ACTION_GROUP.FOLDER]: "groupFolder",
+  [AUDIT_ACTION_GROUP.HISTORY]: "groupHistory",
+  [AUDIT_ACTION_GROUP.TEAM]: "groupTeam",
+  [AUDIT_ACTION_GROUP.SHARE]: "groupShare",
+  [AUDIT_ACTION_GROUP.SEND]: "groupSend",
+  [AUDIT_ACTION_GROUP.EMERGENCY]: "groupEmergency",
+  [AUDIT_ACTION_GROUP.ADMIN]: "groupAdmin",
+  [AUDIT_ACTION_GROUP.SCIM]: "groupScim",
+  [AUDIT_ACTION_GROUP.WEBHOOK]: "groupWebhook",
+  [AUDIT_ACTION_GROUP.API_KEYS]: "groupApiKeys",
+  [AUDIT_ACTION_GROUP.TRAVEL_MODE]: "groupTravelMode",
+  [AUDIT_ACTION_GROUP.WEBAUTHN]: "groupWebauthn",
+  [AUDIT_ACTION_GROUP.DIRECTORY_SYNC]: "groupDirectorySync",
+  [AUDIT_ACTION_GROUP.BREAKGLASS]: "groupBreakglass",
+  [AUDIT_ACTION_GROUP.TENANT_WEBHOOK]: "groupTenantWebhook",
+  [AUDIT_ACTION_GROUP.SERVICE_ACCOUNT]: "groupServiceAccount",
+  [AUDIT_ACTION_GROUP.MCP_CLIENT]: "groupMcpClient",
+  [AUDIT_ACTION_GROUP.DELEGATION]: "groupDelegation",
+  [AUDIT_ACTION_GROUP.SSH]: "groupSsh",
+  [AUDIT_ACTION_GROUP.MAINTENANCE]: "groupMaintenance",
+  [AUDIT_ACTION_GROUP.AUDIT_DELIVERY_TARGET]: "groupAuditDeliveryTarget",
+  [AUDIT_ACTION_GROUP.MACHINE_ACCESS]: "groupMachineAccess",
+};
+
 export const AUDIT_ACTION_GROUPS_PERSONAL: Record<string, AuditAction[]> = {
   [AUDIT_ACTION_GROUP.AUTH]: [
     AUDIT_ACTION.AUTH_LOGIN,

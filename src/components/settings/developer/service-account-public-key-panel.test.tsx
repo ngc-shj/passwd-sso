@@ -82,6 +82,13 @@ describe("ServiceAccountPublicKeyPanel", () => {
     expect(await screen.findByText("saKeyReplaceWarning")).toBeInTheDocument();
   });
 
+  it("shows the registered fingerprint only shortened, never the full value a paste accepts", async () => {
+    mockServer({ fp: "c".repeat(64) });
+    render(<ServiceAccountPublicKeyPanel serviceAccountId="sa1" />);
+    expect(await screen.findByTestId("sa-public-key-fingerprint")).toHaveTextContent(`${"c".repeat(8)}…${"c".repeat(8)}`);
+    expect(document.body.textContent).not.toContain("c".repeat(64));
+  });
+
   it("clears only after the warning is confirmed", async () => {
     mockServer({ fp: "c".repeat(64) });
     render(<ServiceAccountPublicKeyPanel serviceAccountId="sa1" />);

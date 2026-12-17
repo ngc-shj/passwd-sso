@@ -26,7 +26,7 @@ import { formatDateTime } from "@/lib/format/format-datetime";
 import { handleStepUpError } from "@/lib/http/handle-step-up-error";
 import { toastApiError } from "@/lib/http/toast-api-error";
 import { PrivateKeySuppliedError } from "@/lib/crypto/crypto-sa-grant";
-import { canonicalizePastedJwk } from "@/lib/team/sa-grant-ui";
+import { canonicalizePastedJwk, displayFingerprint } from "@/lib/team/sa-grant-ui";
 
 interface RegisteredKey {
   fingerprint: string | null;
@@ -197,7 +197,7 @@ export function ServiceAccountPublicKeyPanel({ serviceAccountId }: ServiceAccoun
           <p className="text-xs">
             {t("saKeyFingerprint")}:{" "}
             <span className="font-mono break-all" data-testid="sa-public-key-fingerprint">
-              {current.fingerprint}
+              {displayFingerprint(current.fingerprint ?? "")}
             </span>
           </p>
           {current.registeredAt && (
