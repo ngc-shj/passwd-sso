@@ -43,6 +43,7 @@ import { apiPath } from "@/lib/constants";
 import { MAX_SA_TOKEN_EXPIRY_DAYS, SA_TOKEN_ISSUABLE_SCOPES } from "@/lib/constants/auth/service-account";
 import { formatDateTime } from "@/lib/format/format-datetime";
 import { ScopeBadges } from "@/components/settings/developer/scope-badges";
+import { ServiceAccountPublicKeyPanel } from "@/components/settings/developer/service-account-public-key-panel";
 import { fetchApi } from "@/lib/url-helpers";
 import { parseJsonBodyOnce, readApiErrorBody } from "@/lib/http/read-api-error-body";
 import { readNonEmptyStringField } from "@/lib/http/read-body-field";
@@ -104,6 +105,9 @@ export function ServiceAccountCard() {
   const [editDescription, setEditDescription] = useState("");
   const [editIsActive, setEditIsActive] = useState(true);
   const [editNameError, setEditNameError] = useState("");
+  // Paused grants reactivation resumes; null until loaded (or when the load fails).
+  const [editResumableCount, setEditResumableCount] = useState<number | null>(null);
+  const editSaIdRef = useRef<string | null>(null);
   const [editInitial, setEditInitial] = useState<Record<string, unknown> | null>(null);
 
   const editCurrent = useMemo(() => ({
@@ -263,7 +267,20 @@ export function ServiceAccountCard() {
     setEditIsActive(sa.isActive);
     setEditNameError("");
     setEditInitial({ name: sa.name, description: desc, isActive: sa.isActive });
+    setEditResumableCount(null);
+    editSaIdRef.current = sa.id;
     setEditOpen(true);
+    if (!sa.isActive) {
+      fetchApi(apiPath.tenantServiceAccountById(sa.id))
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { resumableGrantCount?: unknown } | null) => {
+          if (editSaIdRef.current === sa.id && typeof data?.resumableGrantCount === "number") {
+            setEditResumableCount(data.resumableGrantCount);
+          }
+        })
+        // The generic note stays; the count is advisory.
+        .catch(() => {});
+    }
   };
 
   const handleEdit = async () => {
@@ -655,6 +672,8 @@ export function ServiceAccountCard() {
                         ))}
                       </div>
                     )}
+                    <Separator />
+                    <ServiceAccountPublicKeyPanel serviceAccountId={sa.id} />
                   </div>
                 </CollapsibleContent>
               </div>
@@ -832,6 +851,8 @@ export function ServiceAccountCard() {
                               ))}
                             </div>
                           )}
+                          <Separator />
+                          <ServiceAccountPublicKeyPanel serviceAccountId={sa.id} />
                         </div>
                       </CollapsibleContent>
                     </div>
@@ -947,6 +968,13 @@ export function ServiceAccountCard() {
               {!editIsActive && (
                 <p className="text-xs text-destructive">
                   {t("saDeactivateWarning")}
+                </p>
+              )}
+              {editIsActive && editSa && !editSa.isActive && (
+                <p className="text-xs text-muted-foreground">
+                  {editResumableCount === null
+                    ? t("saReactivateNote")
+                    : t("saReactivateNoteCount", { count: editResumableCount })}
                 </p>
               )}
             </div>

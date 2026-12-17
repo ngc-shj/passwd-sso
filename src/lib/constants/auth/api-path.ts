@@ -138,6 +138,12 @@ export const apiPath = {
     `${API_PATH.TEAMS}/${teamId}/passwords/${entryId}/attachments/${attachmentId}/migrate`,
   teamPasswordRekey: (teamId: string, entryId: string) =>
     `${API_PATH.TEAMS}/${teamId}/passwords/${entryId}/rekey`,
+  teamServiceAccounts: (teamId: string) => `${API_PATH.TEAMS}/${teamId}/service-accounts`,
+  teamSaGrants: (teamId: string) => `${API_PATH.TEAMS}/${teamId}/sa-grants`,
+  teamPasswordSaGrants: (teamId: string, entryId: string) =>
+    `${API_PATH.TEAMS}/${teamId}/passwords/${entryId}/sa-grants`,
+  teamPasswordSaGrantById: (teamId: string, entryId: string, grantId: string) =>
+    `${API_PATH.TEAMS}/${teamId}/passwords/${entryId}/sa-grants/${grantId}`,
   teamMemberKey: (teamId: string, keyVersion?: number) =>
     keyVersion !== undefined
       ? `${API_PATH.TEAMS}/${teamId}/member-key?keyVersion=${keyVersion}`
@@ -247,6 +253,8 @@ export const apiPath = {
   tenantServiceAccounts: () => API_PATH.TENANT_SERVICE_ACCOUNTS,
   tenantServiceAccountById: (saId: string) =>
     `${API_PATH.TENANT_SERVICE_ACCOUNTS}/${saId}`,
+  tenantServiceAccountPublicKey: (saId: string) =>
+    `${API_PATH.TENANT_SERVICE_ACCOUNTS}/${saId}/public-key`,
   tenantServiceAccountTokens: (saId: string) =>
     `${API_PATH.TENANT_SERVICE_ACCOUNTS}/${saId}/tokens`,
   tenantServiceAccountTokenById: (saId: string, tokenId: string) =>

@@ -58,7 +58,9 @@ Invariants:
 - `error` is always a member of `API_ERROR` (typed `ApiErrorCode`) and matches
   the regex `^[A-Z][A-Z0-9_]+$` (UPPER_SNAKE_CASE).
 - `details` is only present on `VALIDATION_ERROR` and contains the
-  `z.treeifyError(...)` output (object tree shape, never a plain string).
+  `z.treeifyError(...)` output (object tree shape, never a plain string). The
+  one other carrier is `SA_GRANT_NOT_LIVE`, whose `details` is
+  `{ status, reason }` (the grant classification, no ciphertext).
 - `lockedUntil` is always present on `ACCOUNT_LOCKED` responses, even when
   null — consumers parse `null` as "no known expiry".
 - `RATE_LIMIT_EXCEEDED` and `TEAM_BUSY` responses include the `Retry-After`
@@ -325,6 +327,13 @@ codes whose default-status matches the semantic intent:
   (state-conflict). Replaces a previous `SA_NOT_FOUND, 409` override at
   `tenant/access-requests/[id]/approve` and
   `tenant/service-accounts/[id]/tokens`.
+
+- `SA_GRANT_STALE_INPUT` (409) — a service-account grant write named an
+  ItemKey id or recipient-key fingerprint that no longer matches the locked
+  entry / service account (a rekey or key re-registration landed first).
+- `SA_GRANT_NOT_LIVE` (409) — `GET /api/v1/sa/grants/[entryId]` found a grant
+  that is invalidated or paused; the body carries `details: { status, reason }`
+  and never any ciphertext.
 
 The `check-api-error-codes.sh` gate rule (10) flags any `(code, status)`
 pair where the explicit status matches the default — drop the second arg.

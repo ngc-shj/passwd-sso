@@ -11,7 +11,7 @@ import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "@/lib/constants";
 import { withTenantRls, advisoryXactLock } from "@/lib/tenant-rls";
 import { displayIdentityOf, fetchUserDisplayMap } from "@/lib/audit/audit-user-lookup";
 import { withRequestLog } from "@/lib/http/with-request-log";
-import { errorResponse, handleAuthError, unauthorized } from "@/lib/http/api-response";
+import { errorResponse, handleAuthError, notFound, unauthorized } from "@/lib/http/api-response";
 import { createRateLimiter } from "@/lib/security/rate-limit";
 import { checkRateLimitOrFail } from "@/lib/security/rate-limit-audit";
 import { MAX_SERVICE_ACCOUNTS_PER_TENANT } from "@/lib/constants/auth/service-account";
@@ -31,6 +31,10 @@ const saCreateLimiter = createRateLimiter({
 // service-account count is at the cap. Mapped to SA_LIMIT_EXCEEDED outside
 // the tx.
 class ServiceAccountLimitError extends Error {}
+
+// Sentinel thrown inside the transaction when the requested team is not one of
+// the actor's tenant. Mapped to 404 outside the tx.
+class ServiceAccountTeamNotFoundError extends Error {}
 
 export const runtime = "nodejs";
 
@@ -142,6 +146,15 @@ async function handlePOST(req: NextRequest) {
       if (count >= MAX_SERVICE_ACCOUNTS_PER_TENANT) {
         throw new ServiceAccountLimitError();
       }
+      // A team of another tenant (or none) is not a binding target: grant
+      // eligibility is decided by this binding.
+      if (result.data.teamId) {
+        const team = await tx.team.findFirst({
+          where: { id: result.data.teamId, tenantId: actor.tenantId },
+          select: { id: true },
+        });
+        if (!team) throw new ServiceAccountTeamNotFoundError();
+      }
       return tx.serviceAccount.create({
         data: {
           tenantId: actor.tenantId,
@@ -167,6 +180,9 @@ async function handlePOST(req: NextRequest) {
     if (err instanceof ServiceAccountLimitError) {
       return errorResponse(API_ERROR.SA_LIMIT_EXCEEDED);
     }
+    if (err instanceof ServiceAccountTeamNotFoundError) {
+      return notFound();
+    }
     const footholdResponse = footholdWriteErrorResponse(err);
     if (footholdResponse) return footholdResponse;
     if (
@@ -183,7 +199,7 @@ async function handlePOST(req: NextRequest) {
     action: AUDIT_ACTION.SERVICE_ACCOUNT_CREATE,
     targetType: AUDIT_TARGET_TYPE.SERVICE_ACCOUNT,
     targetId: sa.id,
-    metadata: { name: result.data.name },
+    metadata: { name: result.data.name, teamId: result.data.teamId ?? null },
   });
 
   return NextResponse.json(sa, { status: 201 });

@@ -46,6 +46,18 @@
  * literal never spells `NAME=` in the source text the gate reads — there is
  * no static shell form for the rule to match in the first place.
  *
+ * **Rule D (secret on argv).** A `spawn`/`spawnSync`/`exec*` call must not put
+ * a secret-bearing macOS `security` argument on argv, where `ps` shows it to
+ * every local user: a literal `add-generic-password` (the Keychain write
+ * belongs on the stdin of `security -i`), a literal `-X` (its value is the
+ * secret as hex), or a literal `-w` followed by a value (`-w` at the END of
+ * `find-generic-password ... -w` is the read form and has none). The argv array
+ * is read from the call or one hop back to a same-file array literal.
+ *
+ * **Rule E (shell-free spawn).** The options of a launch call must not set
+ * `shell: true`, whatever the arguments are. (Rule A still covers other ways
+ * of reaching a shell with non-literal data.)
+ *
  * ## Rule C — a tripwire, not a boundary (over `src`, a different root)
  *
  * F2/C5 collapsed two adjudicators (CGNAT-only vs. CGNAT+WhoIs) that decided
@@ -211,6 +223,73 @@ function checkRuleA(call) {
   };
 }
 
+// ─── Rules D/E: secret on argv, `shell: true` ──────────────────────────────
+
+const ARGV_FNS = new Set([...LAUNCH_FNS, "spawnSync"]);
+const SECRET_ARGV_VERB = "add-generic-password";
+
+/** The argv array literal of a launch call: written inline, or one hop back
+ * to a same-file `const argv = [...]`. Null when it cannot be seen. */
+function argvArray(node) {
+  if (!node) return null;
+  if (Node.isArrayLiteralExpression(node)) return node;
+  if (Node.isIdentifier(node)) {
+    const decl = node
+      .getSourceFile()
+      .getDescendantsOfKind(SyntaxKind.VariableDeclaration)
+      .find((d) => d.getName() === node.getText());
+    const init = decl?.getInitializer();
+    if (init && Node.isArrayLiteralExpression(init)) return init;
+  }
+  return null;
+}
+
+function checkRuleD(call) {
+  const name = calleeName(call);
+  if (!name || !ARGV_FNS.has(name)) return null;
+  const args = call.getArguments();
+
+  // exec/execSync take one command string.
+  const commandText = args[0] && (stringLiteralText(args[0]) ??
+    (Node.isTemplateExpression(args[0]) ? templateQuasiText(args[0]) : null));
+  if (commandText && commandText.includes(SECRET_ARGV_VERB)) {
+    return { line: call.getStartLineNumber(), reason: `Rule D: ${name}(...) command text names ${SECRET_ARGV_VERB} — secret on argv is visible in ps; write it on stdin of \`security -i\`` };
+  }
+
+  const array = argvArray(args[1]);
+  if (!array) return null;
+  const elements = array.getElements();
+  for (let i = 0; i < elements.length; i++) {
+    const text = stringLiteralText(elements[i]);
+    if (text === null) continue;
+    const next = elements[i + 1];
+    const nextIsFlag = next && (stringLiteralText(next) ?? "").startsWith("-");
+    if (
+      text === SECRET_ARGV_VERB ||
+      text === "-X" ||
+      (text === "-w" && next && !nextIsFlag)
+    ) {
+      return {
+        line: call.getStartLineNumber(),
+        reason: `Rule D: ${name}(...) argv carries \`${text}\` — secret on argv is visible in ps; write it on stdin of \`security -i\``,
+      };
+    }
+  }
+  return null;
+}
+
+function checkRuleE(call) {
+  const name = calleeName(call);
+  if (!name || !ARGV_FNS.has(name)) return null;
+  const last = call.getArguments().at(-1);
+  if (!last || !Node.isObjectLiteralExpression(last)) return null;
+  const prop = last.getProperty("shell");
+  if (prop && Node.isPropertyAssignment(prop) && prop.getInitializer()?.getKind() === SyntaxKind.TrueKeyword) {
+    return { line: call.getStartLineNumber(), reason: `Rule E: ${name}(...) sets \`shell: true\` — spawn must stay shell-free` };
+  }
+  return null;
+}
+
 // ─── Rule B: shell-syntax emission with an unquoted interpolation ──────────
 
 const SHELL_QUOTE_FN = "shellQuote";
@@ -344,8 +423,10 @@ function scanRuleAB() {
       throw new GateIOError(`failed to parse ${label}: ${err.message}`);
     }
     for (const call of sf.getDescendantsOfKind(SyntaxKind.CallExpression)) {
-      const hit = checkRuleA(call);
-      if (hit) findings.push({ file: label, line: hit.line, reason: hit.reason });
+      for (const check of [checkRuleA, checkRuleD, checkRuleE]) {
+        const hit = check(call);
+        if (hit) findings.push({ file: label, line: hit.line, reason: hit.reason });
+      }
     }
     for (const hit of checkRuleB(sf)) {
       findings.push({ file: label, line: hit.line, reason: hit.reason });

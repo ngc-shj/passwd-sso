@@ -21,6 +21,7 @@ vi.mock("@/lib/redis", () => ({
 import {
   teamAttachmentMigrateLimiter,
   teamEntryRekeyLimiter,
+  saGrantFetchLimiter,
   teamRekeyReadLimiter,
   v1ApiKeyLimiter,
 } from "./rate-limiters";
@@ -82,6 +83,16 @@ describe("rate-limiters", () => {
       expect(result.allowed).toBe(false);
       expect(result.redisErrored).toBeUndefined();
       expect(result.retryAfterMs).toBe(5_000);
+    });
+  });
+
+  describe("saGrantFetchLimiter", () => {
+    it("fails closed (redisErrored) when Redis is unreachable — no in-memory fallback", async () => {
+      mockGetRedis.mockReturnValue(null);
+      await assertRedisFailClosedResult({
+        limiter: saGrantFetchLimiter,
+        key: "test:sa-grant:fail-closed",
+      });
     });
   });
 

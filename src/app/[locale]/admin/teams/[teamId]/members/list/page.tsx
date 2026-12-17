@@ -55,6 +55,7 @@ import { handleStepUpError } from "@/lib/http/handle-step-up-error";
 import { API_ERROR, apiErrorToI18nKey } from "@/lib/http/api-error-codes";
 import { parseJsonBodyOnce, readApiErrorBody } from "@/lib/http/read-api-error-body";
 import { useInlineReauth } from "@/hooks/auth/use-inline-reauth";
+import { SaLiveGrantsNotice } from "@/components/team/security/sa-live-grants-notice";
 import type { TeamMemberDisplayApiItem as Member } from "@/lib/team/team-member-display";
 
 interface TeamInfo {
@@ -664,6 +665,7 @@ export default function TeamMembersPage({
                           <AlertDialogHeader>
                             <AlertDialogTitle>{t("removeMember")}</AlertDialogTitle>
                             <AlertDialogDescription>{t("removeMemberConfirm")}</AlertDialogDescription>
+                            <SaLiveGrantsNotice teamId={teamId} context="removal" />
                           </AlertDialogHeader>
                           <AlertDialogFooter>
                             <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>

@@ -329,6 +329,10 @@ All password data is encrypted **client-side** before reaching the server. The s
 | `/api/teams/[teamId]/passwords/[id]/history/[historyId]` | GET | Team history record |
 | `/api/teams/[teamId]/passwords/[id]/history/[historyId]/restore` | POST | Restore team entry from history |
 | `/api/teams/[teamId]/passwords/[id]/rekey` | GET, POST | Re-key one team entry under the current team key (POST step-up) |
+| `/api/teams/[teamId]/passwords/[id]/sa-grants` | GET, POST | List an entry's service-account grants with status / create or refresh a grant (wrapped ItemKey; step-up) |
+| `/api/teams/[teamId]/passwords/[id]/sa-grants/[grantId]` | DELETE | Revoke a service-account grant (step-up) |
+| `/api/teams/[teamId]/sa-grants` | GET | Every service-account grant in the team with status |
+| `/api/teams/[teamId]/service-accounts` | GET | Service accounts bound to the team and their ECDH public keys |
 | `/api/teams/[teamId]/passwords/bulk-archive` | POST | Bulk archive team entries |
 | `/api/teams/[teamId]/passwords/bulk-restore` | POST | Bulk restore team entries |
 | `/api/teams/[teamId]/passwords/bulk-trash` | POST | Bulk soft-delete team entries |
@@ -453,6 +457,8 @@ All password data is encrypted **client-side** before reaching the server. The s
 | `/api/v1/passwords/[id]` | GET, PUT, DELETE | REST API v1 single entry |
 | `/api/v1/tags` | GET | REST API v1 tag list |
 | `/api/v1/vault/status` | GET | REST API v1 vault status |
+| `/api/v1/sa/grants` | GET | Calling service account's entry grants with status (`grants:read`) |
+| `/api/v1/sa/grants/[entryId]` | GET | Granted entry ciphertext + wrapped ItemKey; audited per fetch, 409 `SA_GRANT_NOT_LIVE` when not live (`grants:read`) |
 | `/api/v1/openapi.json` | GET | OpenAPI 3.1 spec |
 
 #### Service Accounts & Machine Identity
@@ -461,6 +467,7 @@ All password data is encrypted **client-side** before reaching the server. The s
 |----------|---------|---------|
 | `/api/tenant/service-accounts` | GET, POST | List/create service accounts |
 | `/api/tenant/service-accounts/[id]` | GET, PUT, DELETE | CRUD single SA (DELETE = hard delete) |
+| `/api/tenant/service-accounts/[id]/public-key` | PUT, DELETE | Register / clear the SA's ECDH public key; a change invalidates its grants (step-up) |
 | `/api/tenant/service-accounts/[id]/tokens` | GET, POST | List/create SA tokens |
 | `/api/tenant/service-accounts/[id]/tokens/[tokenId]` | DELETE | Revoke SA token |
 | `/api/tenant/access-requests` | GET, POST | List/create JIT access requests (SA self-service via `sa_` token or admin via session) |

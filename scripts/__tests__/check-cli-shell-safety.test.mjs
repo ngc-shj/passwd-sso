@@ -228,6 +228,102 @@ export function printEnv(k: string, v: string) {
     });
   });
 
+  describe("Rule D (secret on argv)", () => {
+    it("FAILS on add-generic-password with the secret as -X hex in a spawn argv", () => {
+      writeCli(
+        "lib/store.ts",
+        `import { spawn } from "node:child_process";
+export function save(hex: string) {
+  spawn("/usr/bin/security", ["add-generic-password", "-s", "svc", "-a", "passwd-sso", "-X", hex]);
+}
+`,
+      );
+      const { exitCode, stderr } = runGuard();
+      expect(exitCode).toBe(1);
+      expect(stderr).toContain("Rule D");
+    });
+
+    it("FAILS on -X alone and on -w followed by a value", () => {
+      writeCli(
+        "lib/a.ts",
+        `import { execFile } from "node:child_process";
+export function a(hex: string) { execFile("security", ["-X", hex], () => {}); }
+`,
+      );
+      writeCli(
+        "lib/b.ts",
+        `import { spawnSync } from "node:child_process";
+export function b(pw: string) { spawnSync("security", ["unlock-keychain", "-w", pw]); }
+`,
+      );
+      const { exitCode, stderr } = runGuard();
+      expect(exitCode).toBe(1);
+      expect(stderr).toContain("lib/a.ts");
+      expect(stderr).toContain("lib/b.ts");
+    });
+
+    it("FAILS when the argv is a same-file const array (one hop)", () => {
+      writeCli(
+        "lib/c.ts",
+        `import { spawn } from "node:child_process";
+export function c(hex: string) {
+  const argv = ["add-generic-password", "-X", hex];
+  spawn("security", argv);
+}
+`,
+      );
+      const { exitCode, stderr } = runGuard();
+      expect(exitCode).toBe(1);
+      expect(stderr).toContain("Rule D");
+    });
+
+    it("passes the correct form: the add line goes on stdin, the read uses a trailing -w", () => {
+      writeCli(
+        "lib/store.ts",
+        `import { spawn } from "node:child_process";
+export function save(service: string, hex: string) {
+  const child = spawn("/usr/bin/security", ["-i"], { stdio: ["pipe", "pipe", "pipe"] });
+  child.stdin.end(\`add-generic-password -s \${service} -a passwd-sso -X \${hex}\\n\`);
+}
+export function load(service: string) {
+  return spawn("/usr/bin/security", ["find-generic-password", "-s", service, "-a", "passwd-sso", "-w"]);
+}
+`,
+      );
+      const { exitCode, stdout } = runGuard();
+      expect(exitCode, stdout).toBe(0);
+    });
+  });
+
+  describe("Rule E (shell-free spawn)", () => {
+    it("FAILS on shell: true even with only literal arguments", () => {
+      writeCli(
+        "lib/sh.ts",
+        `import { spawn } from "node:child_process";
+export function go() {
+  spawn("ls", ["-l"], { shell: true });
+}
+`,
+      );
+      const { exitCode, stderr } = runGuard();
+      expect(exitCode).toBe(1);
+      expect(stderr).toContain("Rule E");
+    });
+
+    it("passes a spawn without a shell option", () => {
+      writeCli(
+        "lib/sh.ts",
+        `import { spawn } from "node:child_process";
+export function go() {
+  spawn("ls", ["-l"], { stdio: "inherit" });
+}
+`,
+      );
+      const { exitCode, stdout } = runGuard();
+      expect(exitCode, stdout).toBe(0);
+    });
+  });
+
   describe("Rule C (single-adjudicator tripwire)", () => {
     it("FAILS when a second file references verifyTailscalePeer", () => {
       writeSrc(

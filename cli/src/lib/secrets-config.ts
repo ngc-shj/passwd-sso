@@ -4,28 +4,41 @@
  * Schema:
  * {
  *   "apiKey?": "api_...",         // optional — uses /api/v1/ path
+ *   "serviceAccount?": { "id": "<uuid>", "tokenRef": "file:<path>|keychain:<service>", "keyRef": "..." },
  *   "secrets": {
- *     "ENV_VAR_NAME": { "entry": "<entryId>", "field": "password" }
+ *     "ENV_VAR_NAME": { "entry": "<entryId>", "field": "password", "team?": "<teamId>" }
  *   }
  * }
  *
  * Auth flow:
  *   apiKey present → /api/v1/passwords (Bearer api_key)
  *   apiKey absent  → /api/passwords   (Bearer extension token via login)
+ *   serviceAccount → /api/v1/sa/grants/<entryId> (Bearer sa_ token, never the vault);
+ *                    not combinable with apiKey
  */
 
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { loadConfig } from "./config.js";
 import { validateServerUrl } from "./oauth.js";
+import { parseSecretRef } from "./secret-store.js";
 
 export interface SecretMapping {
   entry: string;
   field: string;
+  /** Service-account mode only: when set, the entry must belong to this team. */
+  team?: string;
+}
+
+export interface ServiceAccountConfig {
+  id: string;
+  tokenRef: string;
+  keyRef: string;
 }
 
 export interface SecretsConfig {
   apiKey?: string;
+  serviceAccount?: ServiceAccountConfig;
   secrets: Record<string, SecretMapping>;
 }
 
@@ -58,6 +71,23 @@ function assertValidEnvName(envName: string): void {
   }
 }
 
+function validateServiceAccount(raw: unknown): ServiceAccountConfig {
+  const sa = raw as Partial<ServiceAccountConfig> | null;
+  if (!sa || typeof sa !== "object") {
+    throw new Error("'serviceAccount' must be an object with 'id', 'tokenRef' and 'keyRef'.");
+  }
+  for (const field of ["id", "tokenRef", "keyRef"] as const) {
+    if (typeof sa[field] !== "string" || sa[field].trim().length === 0) {
+      throw new Error(`'serviceAccount.${field}' must be a non-empty string.`);
+    }
+  }
+  const { id, tokenRef, keyRef } = sa as ServiceAccountConfig;
+  // Throws the store's named error for a malformed reference (no echo of a secret: refs are paths/service names).
+  parseSecretRef(tokenRef);
+  parseSecretRef(keyRef);
+  return { id: id.trim(), tokenRef, keyRef };
+}
+
 export function loadSecretsConfig(configPath?: string): SecretsConfig {
   const filePath = configPath
     ? resolve(configPath)
@@ -74,6 +104,13 @@ export function loadSecretsConfig(configPath?: string): SecretsConfig {
     throw new Error("Config file must have a 'secrets' field.");
   }
 
+  if (parsed.serviceAccount !== undefined) {
+    if (parsed.apiKey) {
+      throw new Error("Config file cannot set both 'apiKey' and 'serviceAccount'.");
+    }
+    parsed.serviceAccount = validateServiceAccount(parsed.serviceAccount);
+  }
+
   for (const [envName, mapping] of Object.entries(parsed.secrets)) {
     assertValidEnvName(envName);
     if (!mapping || typeof mapping !== "object") {
@@ -86,6 +123,9 @@ export function loadSecretsConfig(configPath?: string): SecretsConfig {
     }
     if (typeof rawMapping.field !== "string" || rawMapping.field.trim().length === 0) {
       throw new Error(`Secret mapping for '${envName}' must have a non-empty 'field' string.`);
+    }
+    if (rawMapping.team !== undefined && (typeof rawMapping.team !== "string" || rawMapping.team.trim().length === 0)) {
+      throw new Error(`Secret mapping for '${envName}' has an empty or non-string 'team'.`);
     }
     const entry = rawMapping.entry.trim();
     const field = rawMapping.field.trim();

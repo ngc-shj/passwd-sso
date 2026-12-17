@@ -21,6 +21,7 @@ import { exportCommand } from "./commands/export.js";
 import { envCommand } from "./commands/env.js";
 import { runCommand } from "./commands/run.js";
 import { apiKeyListCommand, apiKeyCreateCommand, apiKeyRevokeCommand } from "./commands/api-key.js";
+import { saKeygenCommand, saPubkeyCommand, saTokenSetCommand } from "./commands/sa.js";
 import { agentCommand } from "./commands/agent.js";
 import { decryptCommand } from "./commands/decrypt.js";
 import {
@@ -143,6 +144,33 @@ apiKeyCmd
   .argument("<id>", "API key ID")
   .option("--json", "Output as JSON")
   .action((id: string, opts) => apiKeyRevokeCommand(id, { json: opts.json }));
+
+const saCmd = program
+  .command("sa")
+  .description("Service-account key and token for `run`/`env` service-account mode");
+
+saCmd
+  .command("keygen")
+  .description("Generate the service account's P-256 key; prints the public JWK and fingerprint")
+  .requiredOption("--key <ref>", "Where to store the private key: file:<path> or keychain:<service>")
+  .option("--replace", "Replace an existing key (existing grants must be refreshed afterwards)")
+  .action((opts) => saKeygenCommand({ key: opts.key, replace: opts.replace }));
+
+saCmd
+  .command("pubkey")
+  .description("Print the public JWK and fingerprint of the stored key")
+  .requiredOption("--key <ref>", "file:<path> or keychain:<service>")
+  .action((opts) => saPubkeyCommand({ key: opts.key }));
+
+const saTokenCmd = saCmd
+  .command("token")
+  .description("Service-account token storage");
+
+saTokenCmd
+  .command("set")
+  .description("Store an sa_ token read from stdin")
+  .requiredOption("--token-ref <ref>", "file:<path> or keychain:<service>")
+  .action((opts) => saTokenSetCommand({ tokenRef: opts.tokenRef }));
 
 program
   .command("agent")

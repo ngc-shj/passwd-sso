@@ -134,6 +134,8 @@
   "saInactive": "Service account is inactive.",
   "saNameConflict": "A service account with this name already exists.",
   "saInvalidScope": "The selected scopes are invalid for this service account.",
+  "saGrantStaleInput": "The grant was made for an earlier version of the entry key or the service account key. Refresh the grant and try again.",
+  "saGrantNotLive": "This grant is not usable right now. Refresh it or check the entry and service account.",
   "saTokenLimitExceeded": "Maximum number of tokens per service account reached.",
   "saTokenNotFound": "Service account token not found.",
   "saTokenAlreadyRevoked": "Service account token has already been revoked.",

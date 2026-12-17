@@ -307,7 +307,7 @@ describe("foothold write gate — real-DB integration", () => {
       invoke: (cookie, _env, s) =>
         mintSaToken(
           requestWithSession(cookie, `${BASE}/api/tenant/service-accounts/${s.sa}/tokens`, {
-            body: { name: "t", scope: ["passwords:read"], expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() },
+            body: { name: "t", scope: ["vault:status"], expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() },
           }),
           idParams(s.sa),
         ),
@@ -325,7 +325,7 @@ describe("foothold write gate — real-DB integration", () => {
         const request = randomUUID();
         await sql(
           `INSERT INTO access_requests (id, tenant_id, service_account_id, requested_scope, status, requester_user_id, expires_at, created_at)
-           VALUES ($1::uuid, $2::uuid, $3::uuid, 'passwords:read', 'PENDING', $4::uuid, now() + interval '1 hour', now())`,
+           VALUES ($1::uuid, $2::uuid, $3::uuid, 'vault:status', 'PENDING', $4::uuid, now() + interval '1 hour', now())`,
           request, env.tenantId, sa, requester,
         );
         return { sa, request };
@@ -783,7 +783,7 @@ describe("foothold write gate — real-DB integration", () => {
       const res = await runBlockedBy(held, () =>
         mintSaToken(
           requestWithSession(cookie, `${BASE}/api/tenant/service-accounts/${sa}/tokens`, {
-            body: { name: "t", scope: ["passwords:read"], expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() },
+            body: { name: "t", scope: ["vault:status"], expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() },
           }),
           idParams(sa),
         ),
@@ -836,7 +836,7 @@ describe("foothold write gate — real-DB integration", () => {
       const res = await runBlockedBy(held, () =>
         mintSaToken(
           requestWithSession(cookie, `${BASE}/api/tenant/service-accounts/${sa}/tokens`, {
-            body: { name: "t", scope: ["passwords:read"], expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() },
+            body: { name: "t", scope: ["vault:status"], expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() },
           }),
           idParams(sa),
         ),

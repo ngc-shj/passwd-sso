@@ -7,6 +7,7 @@ import { Separator } from "@/components/ui/separator";
 import { SectionCardHeader } from "@/components/settings/account/section-card-header";
 import { TeamRotateKeyButton } from "@/components/team/security/team-rotate-key-button";
 import { TeamRekeyFinishControl } from "@/components/team/security/team-rekey-finish-control";
+import { TeamSaGrantsCard } from "@/components/team/security/team-sa-grants-card";
 import { KeyRound } from "lucide-react";
 
 export default function TeamKeyRotationPage({
@@ -38,6 +39,8 @@ export default function TeamKeyRotationPage({
           autoStart={rekeyStartToken > 0}
           onRunningChange={setRekeyRunning}
         />
+        <Separator />
+        <TeamSaGrantsCard teamId={teamId} />
       </CardContent>
     </Card>
   );

@@ -142,6 +142,17 @@ it("x", async () => {
     expect(f.resultfake).toBe(0);
   });
 
+  it("does NOT flag saGrantFetchLimiter, the SA grant limiter, passed to assertRedisFailClosedResult (resultfake=0)", () => {
+    const f = classify(`import { it } from "vitest";
+import { assertRedisFailClosedResult } from "@/__tests__/helpers/fail-closed";
+import { saGrantFetchLimiter } from "@/lib/security/rate-limiters";
+it("x", async () => {
+  await assertRedisFailClosedResult({ limiter: saGrantFetchLimiter, key: "k" });
+});
+`);
+    expect(f.resultfake).toBe(0);
+  });
+
   it("flags a FACTORY-PRODUCED fake limiter (blacklist would miss it, whitelist catches it)", () => {
     const f = classify(`import { it, vi } from "vitest";
 import { assertRedisFailClosedResult } from "@/__tests__/helpers/fail-closed";

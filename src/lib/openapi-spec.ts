@@ -255,6 +255,115 @@ export function buildOpenApiSpec(baseUrl: string) {
           },
         },
       },
+      "/api/v1/sa/grants": {
+        get: {
+          operationId: "listSaGrants",
+          summary: "List the calling service account's entry grants and their status",
+          description: "Service account token with the `grants:read` scope. Every response is `Cache-Control: no-store`.",
+          tags: ["Service Account Grants"],
+          responses: {
+            "200": {
+              description: "Grants of the calling service account",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    required: ["serviceAccountId", "grants"],
+                    properties: {
+                      serviceAccountId: { type: "string", format: "uuid" },
+                      grants: {
+                        type: "array",
+                        items: { $ref: "#/components/schemas/SaGrantSummary" },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            "401": { $ref: "#/components/responses/Unauthorized" },
+            "403": { $ref: "#/components/responses/V1Forbidden" },
+            "429": { $ref: "#/components/responses/RateLimited" },
+          },
+        },
+      },
+      "/api/v1/sa/grants/{entryId}": {
+        get: {
+          operationId: "getSaGrant",
+          summary: "Fetch a granted team entry's ciphertext and the wrapped ItemKey",
+          description:
+            "Service account token with the `grants:read` scope. A live grant returns the entry blob ciphertext and the ItemKey wrapped to the account's public key; each fetch is durably audited and a failed audit write returns 503 with no ciphertext. A grant that is not live returns 409 `SA_GRANT_NOT_LIVE` with no ciphertext.",
+          tags: ["Service Account Grants"],
+          parameters: [
+            { name: "entryId", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+          ],
+          responses: {
+            "200": {
+              description: "Entry ciphertext and wrapped ItemKey",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    required: ["entry", "grant"],
+                    properties: {
+                      entry: {
+                        type: "object",
+                        properties: {
+                          id: { type: "string", format: "uuid" },
+                          teamId: { type: "string", format: "uuid" },
+                          encryptedBlob: { type: "string", description: "Hex-encoded AES-256-GCM ciphertext" },
+                          blobIv: { type: "string", minLength: HEX_IV_LENGTH, maxLength: HEX_IV_LENGTH },
+                          blobAuthTag: { type: "string", minLength: HEX_AUTH_TAG_LENGTH, maxLength: HEX_AUTH_TAG_LENGTH },
+                          aadVersion: { type: "integer" },
+                          itemKeyVersion: { type: "integer" },
+                          itemKeyId: { type: "string", format: "uuid" },
+                        },
+                      },
+                      grant: {
+                        type: "object",
+                        properties: {
+                          serviceAccountId: { type: "string", format: "uuid" },
+                          itemKeyId: { type: "string", format: "uuid" },
+                          ephemeralPublicKey: { type: "string", description: "Canonical P-256 public JWK" },
+                          hkdfSalt: { type: "string", description: "Hex-encoded 32-byte salt" },
+                          encryptedItemKey: { type: "string", description: "Hex-encoded wrapped ItemKey" },
+                          itemKeyIv: { type: "string", minLength: HEX_IV_LENGTH, maxLength: HEX_IV_LENGTH },
+                          itemKeyAuthTag: { type: "string", minLength: HEX_AUTH_TAG_LENGTH, maxLength: HEX_AUTH_TAG_LENGTH },
+                          wrapVersion: { type: "integer" },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            "401": { $ref: "#/components/responses/Unauthorized" },
+            "403": { $ref: "#/components/responses/V1Forbidden" },
+            "404": { $ref: "#/components/responses/NotFound" },
+            "409": {
+              description: "The grant is not live (`SA_GRANT_NOT_LIVE`); the body carries `details: { status, reason }` and no ciphertext",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      error: { type: "string", enum: [API_ERROR.SA_GRANT_NOT_LIVE] },
+                      details: {
+                        type: "object",
+                        properties: {
+                          status: { type: "string", enum: ["invalidated", "paused"] },
+                          reason: { type: "string" },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            "429": { $ref: "#/components/responses/RateLimited" },
+            "503": { description: "The access could not be audited, or the service is unavailable; nothing was served" },
+          },
+        },
+      },
     },
     components: {
       securitySchemes: {
@@ -271,6 +380,28 @@ export function buildOpenApiSpec(baseUrl: string) {
         },
       },
       schemas: {
+        SaGrantSummary: {
+          type: "object",
+          required: ["entryId", "teamId", "status", "reason"],
+          properties: {
+            entryId: { type: "string", format: "uuid" },
+            teamId: { type: "string", format: "uuid" },
+            status: { type: "string", enum: ["live", "invalidated", "paused"] },
+            reason: {
+              type: ["string", "null"],
+              enum: [
+                "item_key_changed",
+                "sa_key_changed",
+                "item_key_mismatch",
+                "sa_key_mismatch",
+                "sa_key_missing",
+                "sa_inactive",
+                "entry_trashed",
+                null,
+              ],
+            },
+          },
+        },
         EncryptedField: {
           type: "object",
           required: ["ciphertext", "iv", "authTag"],

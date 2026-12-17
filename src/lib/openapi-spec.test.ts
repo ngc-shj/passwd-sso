@@ -90,6 +90,29 @@ describe("buildOpenApiSpec", () => {
     });
   });
 
+  describe("service account grant paths", () => {
+    it("defines GET /api/v1/sa/grants (listSaGrants) with the status enum", () => {
+      const op = spec.paths["/api/v1/sa/grants"].get;
+      expect(op.operationId).toBe("listSaGrants");
+      expect(op.tags).toContain("Service Account Grants");
+      expect(spec.components.schemas.SaGrantSummary.properties.status.enum).toEqual([
+        "live",
+        "invalidated",
+        "paused",
+      ]);
+    });
+
+    it("defines GET /api/v1/sa/grants/{entryId} (getSaGrant) with the not-live 409 and the audit-failure 503", () => {
+      const op = spec.paths["/api/v1/sa/grants/{entryId}"].get;
+      expect(op.operationId).toBe("getSaGrant");
+      expect(op.parameters[0]).toMatchObject({ name: "entryId", in: "path", required: true });
+      const conflict = op.responses["409"].content["application/json"].schema;
+      expect(conflict.properties.error.enum).toEqual([API_ERROR.SA_GRANT_NOT_LIVE]);
+      expect(op.responses["409"].content["application/json"].schema.properties).not.toHaveProperty("encryptedBlob");
+      expect(op.responses["503"]).toBeDefined();
+    });
+  });
+
   describe("components.securitySchemes", () => {
     it("defines bearerAuth scheme of type http/bearer", () => {
       const bearerAuth = spec.components.securitySchemes.bearerAuth;

@@ -14,6 +14,7 @@ const {
   mockServiceAccountFindMany,
   mockServiceAccountCount,
   mockServiceAccountCreate,
+  mockTeamFindFirst,
   mockExecuteRaw,
   mockDispatchTenantWebhook,
 } = vi.hoisted(() => {
@@ -28,6 +29,7 @@ const {
     mockServiceAccountFindMany: vi.fn(),
     mockServiceAccountCount: vi.fn(),
     mockServiceAccountCreate: vi.fn(),
+    mockTeamFindFirst: vi.fn(),
     mockExecuteRaw: vi.fn().mockResolvedValue(1),
     mockDispatchTenantWebhook: vi.fn(),
   };
@@ -65,6 +67,7 @@ vi.mock("@/lib/prisma", () => ({
       count: mockServiceAccountCount,
       create: mockServiceAccountCreate,
     },
+    team: { findFirst: mockTeamFindFirst },
     // The cap-check + create now run under an advisory lock inside one
     // withTenantRls tx (TOCTOU fix); the route calls tx.$executeRaw for the
     // lock before count/create. The withTenantRls mock passes prisma as tx.
@@ -252,6 +255,58 @@ describe("POST /api/tenant/service-accounts", () => {
     );
     // The count-then-create runs under a per-tenant advisory lock (TOCTOU fix).
     expectAdvisoryLockAcquired(mockExecuteRaw);
+  });
+
+  describe("teamId binding", () => {
+    const TEAM_ID = "11111111-1111-4111-8111-111111111111";
+    const post = () =>
+      POST(createRequest("POST", "http://localhost/api/tenant/service-accounts", {
+        body: { name: "ci-bot", teamId: TEAM_ID },
+      }));
+
+    beforeEach(() => {
+      mockAuth.mockResolvedValue(DEFAULT_SESSION);
+      mockRequireTenantPermission.mockResolvedValue(ACTOR);
+      mockServiceAccountCount.mockResolvedValue(0);
+      mockServiceAccountCreate.mockResolvedValue(makeSA({ id: "sa-new", teamId: TEAM_ID }));
+    });
+
+    it("returns 404 and creates nothing when the team is not in the actor's tenant (or does not exist)", async () => {
+      mockTeamFindFirst.mockResolvedValue(null);
+      const res = await post();
+      expect(res.status).toBe(404);
+      expect(mockTeamFindFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: TEAM_ID, tenantId: "tenant-1" } }),
+      );
+      expect(mockServiceAccountCreate).not.toHaveBeenCalled();
+      expect(mockLogAudit).not.toHaveBeenCalled();
+    });
+
+    it("creates the account and records teamId in the audit metadata for a team of the tenant", async () => {
+      mockTeamFindFirst.mockResolvedValue({ id: TEAM_ID });
+      const res = await post();
+      expect(res.status).toBe(201);
+      expect(mockServiceAccountCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ teamId: TEAM_ID }) }),
+      );
+      expect(mockLogAudit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "SERVICE_ACCOUNT_CREATE",
+          metadata: { name: "ci-bot", teamId: TEAM_ID },
+        }),
+      );
+    });
+
+    it("creates an unbound account without a team lookup", async () => {
+      const res = await POST(createRequest("POST", "http://localhost/api/tenant/service-accounts", {
+        body: { name: "ci-bot" },
+      }));
+      expect(res.status).toBe(201);
+      expect(mockTeamFindFirst).not.toHaveBeenCalled();
+      expect(mockLogAudit).toHaveBeenCalledWith(
+        expect.objectContaining({ metadata: { name: "ci-bot", teamId: null } }),
+      );
+    });
   });
 
   it("rejects when limit exceeded (MAX_SERVICE_ACCOUNTS_PER_TENANT)", async () => {

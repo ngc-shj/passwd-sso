@@ -139,6 +139,8 @@ const WRITER_EXEMPT: WriterExempt = {
     "revocation: only sets revokedAt and clears the token",
   "src/app/api/tenant/scim-tokens/[tokenId]/route.ts::handleDELETE::scimToken.update":
     "revocation: only sets revokedAt",
+  "src/app/api/tenant/service-accounts/[id]/public-key/route.ts::handleDELETE::serviceAccount.update":
+    "key clear: only removes the account's public key, which invalidates its grants",
   "src/app/api/tenant/service-accounts/[id]/tokens/[tokenId]/route.ts::handleDELETE::serviceAccountToken.update":
     "revocation: only sets revokedAt",
   "src/app/api/vault/admin-reset/route.ts::handlePOST::adminVaultReset.updateMany":

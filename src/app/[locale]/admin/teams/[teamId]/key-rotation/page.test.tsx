@@ -45,6 +45,9 @@ vi.mock("@/components/team/security/team-rekey-finish-control", async () => {
     },
   };
 });
+vi.mock("@/components/team/security/team-sa-grants-card", () => ({
+  TeamSaGrantsCard: () => null,
+}));
 vi.mock("@/components/settings/account/section-card-header", () => ({
   SectionCardHeader: mockCardHeader,
 }));

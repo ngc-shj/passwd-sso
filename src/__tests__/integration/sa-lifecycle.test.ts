@@ -102,6 +102,7 @@ vi.mock("@/lib/prisma", () => ({
       count: mockServiceAccountTokenCount,
       create: mockServiceAccountTokenCreate,
     },
+    serviceAccountEntryGrant: { findMany: vi.fn().mockResolvedValue([]) },
     // Advisory lock used to serialize concurrent SA token issuance.
     $executeRaw: vi.fn().mockResolvedValue(0),
   },

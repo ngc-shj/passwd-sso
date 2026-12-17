@@ -8,3 +8,38 @@ export async function describeEntryFetchFailure(res: Response, entry: string): P
   }
   return `Failed to fetch entry ${entry}: HTTP ${res.status}`;
 }
+
+const GRANT_NOT_LIVE_REASONS = new Set([
+  "item_key_changed",
+  "sa_key_changed",
+  "item_key_mismatch",
+  "sa_key_mismatch",
+  "sa_key_missing",
+  "sa_inactive",
+  "entry_trashed",
+]);
+
+/** The message `env` and `run` print when a service-account grant fetch is refused. */
+export async function describeSaGrantFetchFailure(res: Response, entry: string): Promise<string> {
+  const body = await readApiErrorBody(res);
+  if (res.status === 409 && body?.error === "SA_GRANT_NOT_LIVE") {
+    // status/reason ride under `details` (the error envelope allows no extra top-level fields).
+    const details = (body.details ?? {}) as { reason?: unknown };
+    const reason = details.reason;
+    const detail = typeof reason === "string" && GRANT_NOT_LIVE_REASONS.has(reason) ? ` (${reason})` : "";
+    return (
+      `The grant for entry ${entry} is not live${detail}. ` +
+      "A team admin must refresh or re-create it in the web UI."
+    );
+  }
+  if (res.status === 404) {
+    return `No grant for entry ${entry}: this service account has none, or the entry does not exist.`;
+  }
+  if (res.status === 401) {
+    return "The service-account token was rejected (invalid, expired or revoked). Store a new one with `passwd-sso sa token set`.";
+  }
+  if (res.status === 403) {
+    return "The service-account token is not allowed to read grants (it needs the grants:read scope, and access restrictions apply).";
+  }
+  return `Failed to fetch grant for entry ${entry}: HTTP ${res.status}`;
+}

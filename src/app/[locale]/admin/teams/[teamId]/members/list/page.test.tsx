@@ -253,7 +253,29 @@ describe("TeamMembersPage (SCIM pending admission, C5)", () => {
     mockReauthenticateWithPasskey.mockResolvedValue({ ok: true, verifiedAt: "2026-05-10T00:00:00Z" });
   });
 
-  it("renders Approve/Reject for a pending row and not for an active one", async () => {
+  it("member removal states how many live machine-access grants removal leaves untouched", async () => {
+  setupFetchReady({ members: [makeMember({ id: "mem-1", userId: "user-member", role: "MEMBER" })] });
+  const baseImpl = mockFetch.getMockImplementation()!;
+  mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+    if (url === "/api/teams/team-1/sa-grants") {
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ grants: [{ status: "live" }, { status: "invalidated" }] }),
+      });
+    }
+    return baseImpl(url, init);
+  });
+
+  await act(async () => {
+    render(<TeamMembersPage params={Promise.resolve({ teamId: "team-1" })} />);
+  });
+
+  expect(await screen.findByTestId("sa-live-grants-notice")).toHaveTextContent(
+    'saGrantLiveNoticeRemoval:{"count":1}',
+  );
+});
+
+it("renders Approve/Reject for a pending row and not for an active one", async () => {
     const pending = makeMember({ id: "mem-pending", userId: "user-pending", role: "ADMIN", pendingApproval: true });
     const active = makeMember({ id: "mem-active", userId: "user-active", role: "MEMBER" });
     setupFetchReady({ members: [pending, active] });

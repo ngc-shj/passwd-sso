@@ -176,7 +176,8 @@ describe("API_ERROR structural invariants", () => {
     // 207 = 206 + VAULT_WRAP_CONFLICT (close-coverage-and-clipboard-gaps
     // review round 2, S-R2-2: compare-and-swap loss on a vault rewrap).
     // 208 = 207 + SESSION_CHANGED (proxy expected-user gate).
-    expect(Object.keys(API_ERROR).length).toBe(208);
+    // 210 = 208 + SA_GRANT_STALE_INPUT + SA_GRANT_NOT_LIVE (service-account-entry-grants C9).
+    expect(Object.keys(API_ERROR).length).toBe(210);
   });
 });
 

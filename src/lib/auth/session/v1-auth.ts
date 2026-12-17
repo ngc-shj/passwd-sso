@@ -9,14 +9,29 @@ import type { ApiKeyScope } from "@/lib/constants/auth/api-key";
 import { API_ERROR } from "@/lib/http/api-error-codes";
 import { errorResponse, unauthorized } from "@/lib/http/api-response";
 
+/**
+ * Success data, discriminated on `actorType`: only a service-account token
+ * carries the account and token ids.
+ */
+export type V1AuthData =
+  | {
+      userId: string | null;
+      tenantId: string;
+      rateLimitKey: string;
+      actorType: "api_key";
+    }
+  | {
+      userId: null;
+      tenantId: string;
+      rateLimitKey: string;
+      actorType: "service_account";
+      serviceAccountId: string;
+      tokenId: string;
+    };
+
 interface V1AuthSuccess {
   ok: true;
-  data: {
-    userId: string | null;
-    tenantId: string;
-    rateLimitKey: string;
-    actorType: "api_key" | "service_account";
-  };
+  data: V1AuthData;
 }
 
 interface V1AuthFailure {
@@ -95,6 +110,8 @@ export async function validateV1Auth(
       tenantId: saResult.data.tenantId,
       rateLimitKey: saResult.data.serviceAccountId,
       actorType: "service_account",
+      serviceAccountId: saResult.data.serviceAccountId,
+      tokenId: saResult.data.tokenId,
     },
   };
 }
