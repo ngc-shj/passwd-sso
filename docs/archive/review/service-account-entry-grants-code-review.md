@@ -1,6 +1,6 @@
 # Code Review: service-account-entry-grants
 Date: 2026-12-17T06:27:30Z
-Review round: 2
+Review round: 3
 
 ## Changes from Previous Round
 Initial review.
@@ -462,3 +462,22 @@ Incremental review of `review(1)` (commit 8934b9c23): the always-required refres
 
 ### Verification (round 2)
 Red-proofs (scratch copies, control first): T5-cli, T6-card, S4-panel, S4-dialog, S4-pubkey, N3-card, N1-label — all control green, mutant red.
+
+## Round 3
+
+### Changes from Previous Round
+Incremental review of `review(2)` (commit 81fa229f5), all three perspectives.
+
+### Functionality Findings
+- **F11 [Minor]** N2 fixed the plural of one string; three other new en strings on this branch had the same defect: `saGrantBulkDone` ("Refreshed 1 of 1 grants"), `saGrantLiveNotice` and `saGrantLiveNoticeRemoval` ("1 live machine-access grants", "invalidate them"). **Fixed across the class**: the member set is every new en string on the branch with a count placeholder (`git diff main -- messages/en`, placeholders without `plural`) — exactly these three; each now uses ICU plural, including the pronouns that refer to the count. Rendered for 1 and 2 with `intl-messageformat`. ja has no plural form.
+
+### Security Findings
+No findings. The S4 sweep confirmed stored fingerprints render at exactly the three sites, all shortened. A wording nit in plan C7 ("no page holds a value the paste accepts" was stronger than the registration carve-out) was corrected.
+
+### Testing Findings
+No findings. S4, T5, T6 and N3 tests each have a positive control; T7/T8 accurate.
+
+### Recurring Issue Check (round 3)
+- Functionality: R2/R3 → F11 (the N2 class had three more members); N1 map equivalence and N3 states checked.
+- Security: R3 value-reemission re-checked; no new surface.
+- Testing: RT1, RT5, RT7, RT10, RT11 checked.
