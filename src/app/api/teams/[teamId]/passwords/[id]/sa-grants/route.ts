@@ -30,7 +30,7 @@ import {
   PrivateKeySuppliedError,
 } from "@/lib/crypto/crypto-sa-grant";
 import { itemKeyIdsMatch } from "@/lib/team/team-item-key";
-import { SA_GRANT_STATUS, teamGrantView } from "@/lib/team/sa-grant-status";
+import { classifySaGrant, teamGrantView, type SaGrantStatus } from "@/lib/team/sa-grant-status";
 
 type RouteContext = { params: Promise<{ teamId: string; id: string }> };
 
@@ -122,7 +122,7 @@ class GrantRefusal extends Error {
   }
 }
 
-type LockedEntryRow = { item_key_version: number; item_key_id: string | null };
+type LockedEntryRow = { item_key_version: number; item_key_id: string | null; deleted_at: Date | null };
 type LockedAccountRow = {
   is_active: boolean;
   ecdh_public_key_fingerprint: string | null;
@@ -172,7 +172,7 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
   }
   const fingerprint = body.recipientKeyFingerprint.toLowerCase();
 
-  let outcome: { id: string; created: boolean };
+  let outcome: { id: string; created: boolean; status: SaGrantStatus };
   try {
     outcome = await withTeamTenantRls(teamId, async (tenantId, tx) => {
       // Lock order: entry FOR UPDATE (serialises with every item_key_id writer),
@@ -180,7 +180,7 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
       // first, and the fingerprint check below sees it, or waits for this
       // transaction and its trigger then sees the committed grant).
       const [entry] = await tx.$queryRaw<LockedEntryRow[]>`
-        SELECT item_key_version, item_key_id
+        SELECT item_key_version, item_key_id, deleted_at
           FROM team_password_entries
          WHERE id = ${entryId}::uuid AND team_id = ${teamId}::uuid
          FOR UPDATE
@@ -215,6 +215,20 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
       ) {
         throw new GrantRefusal(API_ERROR.SA_GRANT_STALE_INPUT);
       }
+
+      // The written grant judged by the single adjudicator under the locks: a
+      // grant on a trashed entry is stored but paused until the entry is
+      // restored.
+      const { status } = classifySaGrant(
+        {
+          itemKeyId: body.itemKeyId,
+          recipientKeyFingerprint: fingerprint,
+          invalidatedAt: null,
+          invalidatedReason: null,
+        },
+        { itemKeyId: entry.item_key_id, deletedAt: entry.deleted_at },
+        { isActive: account.is_active, ecdhPublicKeyFingerprint: account.ecdh_public_key_fingerprint },
+      );
 
       const wrap = {
         itemKeyId: body.itemKeyId,
@@ -258,7 +272,7 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
               : {}),
           },
         });
-        return { id: existing.id, created: false };
+        return { id: existing.id, created: false, status };
       }
 
       const created = await tx.serviceAccountEntryGrant.create({
@@ -279,7 +293,7 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
         targetId: entryId,
         metadata: { grantId: created.id, serviceAccountId: body.serviceAccountId, fingerprint },
       });
-      return { id: created.id, created: true };
+      return { id: created.id, created: true, status };
     });
   } catch (e) {
     if (e instanceof GrantRefusal) {
@@ -289,7 +303,7 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
   }
 
   return NextResponse.json(
-    { id: outcome.id, serviceAccountId: body.serviceAccountId, status: SA_GRANT_STATUS.LIVE },
+    { id: outcome.id, serviceAccountId: body.serviceAccountId, status: outcome.status },
     { status: outcome.created ? 201 : 200 },
   );
 }

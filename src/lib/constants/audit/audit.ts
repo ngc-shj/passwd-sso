@@ -516,6 +516,7 @@ export const AUDIT_ACTION_GROUP = {
   SSH: "group:ssh",
   MAINTENANCE: "group:maintenance",
   AUDIT_DELIVERY_TARGET: "group:auditDeliveryTarget",
+  MACHINE_ACCESS: "group:machineAccess",
 } as const;
 
 export const AUDIT_ACTION_GROUPS_PERSONAL: Record<string, AuditAction[]> = {
@@ -709,6 +710,11 @@ export const AUDIT_ACTION_GROUPS_TEAM: Record<string, AuditAction[]> = {
     AUDIT_ACTION.TEAM_MEMBER_INVITE_ACCEPT,
     AUDIT_ACTION.TEAM_MEMBER_INVITE_CANCEL,
     AUDIT_ACTION.TEAM_MEMBER_OPERATOR_READMIT,
+  ],
+  // Service-account entry grants: their own group, not group:team, so a
+  // webhook subscribed to membership changes does not also receive every
+  // unattended fetch (SA_ENTRY_GRANT_ACCESS fires once per job run).
+  [AUDIT_ACTION_GROUP.MACHINE_ACCESS]: [
     AUDIT_ACTION.SA_ENTRY_GRANT_CREATE,
     AUDIT_ACTION.SA_ENTRY_GRANT_REFRESH,
     AUDIT_ACTION.SA_ENTRY_GRANT_REVOKE,

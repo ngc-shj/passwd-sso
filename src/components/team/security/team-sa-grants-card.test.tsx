@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { makeSaPublicKey } from "@/__tests__/helpers/sa-public-key-fixtures";
 
 const { mockFetch, mockSubmit } = vi.hoisted(() => ({ mockFetch: vi.fn(), mockSubmit: vi.fn() }));
 
@@ -27,8 +28,10 @@ import "@/__tests__/helpers/passkey-reauth-mocks";
 
 import { TeamSaGrantsCard } from "./team-sa-grants-card";
 
-const FP_A = "a".repeat(64);
-const FP_B = "b".repeat(64);
+type SaPublicKeyFixture = Awaited<ReturnType<typeof makeSaPublicKey>>;
+
+let keyA: SaPublicKeyFixture;
+let keyB: SaPublicKeyFixture;
 
 function row(id: string, over: Record<string, unknown>) {
   return {
@@ -38,20 +41,20 @@ function row(id: string, over: Record<string, unknown>) {
     serviceAccountName: "soma-host",
     status: "invalidated",
     reason: "item_key_changed",
-    recipientKeyFingerprint: FP_A,
+    recipientKeyFingerprint: keyA.fingerprint,
     createdAt: "2026-12-01T00:00:00Z",
     refreshedAt: null,
     ...over,
   };
 }
 
-function account(id: string, fp: string) {
+function account(id: string, key: SaPublicKeyFixture) {
   return {
     id,
     name: id,
     isActive: true,
-    ecdhPublicKey: "{}",
-    ecdhPublicKeyFingerprint: fp,
+    ecdhPublicKey: key.jwk,
+    ecdhPublicKeyFingerprint: key.fingerprint,
     ecdhPublicKeyRegisteredAt: null,
   };
 }
@@ -65,38 +68,64 @@ function respond(grants: unknown[], accounts: unknown[]) {
 }
 
 describe("TeamSaGrantsCard bulk refresh", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
     mockSubmit.mockResolvedValue({ kind: "done", created: false });
+    keyA = await makeSaPublicKey();
+    keyB = await makeSaPublicKey();
   });
 
-  it("refreshes only re-keyed rows on the key they were wrapped to, with no fingerprint paste", async () => {
+  it("offers only re-keyed rows on the key they were wrapped to, one group per SA", async () => {
     respond(
       [
         row("ok", {}),
+        row("ok2", {}),
         row("skey", { reason: "sa_key_changed" }),
         row("moved", { serviceAccountId: "sa2" }),
         row("live", { status: "live", reason: null }),
       ],
-      [account("sa1", FP_A), account("sa2", FP_B)],
+      [account("sa1", keyA), account("sa2", keyB)],
     );
     render(<TeamSaGrantsCard teamId="t1" />);
     const button = await screen.findByRole("button", { name: /saGrantBulkRefresh/ });
-    expect(button).toHaveTextContent('"count":1');
-    fireEvent.click(button);
-    await waitFor(() => expect(mockSubmit).toHaveBeenCalledTimes(1));
-    expect(mockSubmit.mock.calls[0][0]).toMatchObject({
-      entryId: "entry-ok",
-      pastedFingerprint: null,
-      serviceAccount: { id: "sa1" },
-    });
+    expect(button).toHaveTextContent('"count":2');
+    expect(screen.getAllByTestId("team-sa-grant-bulk-group")).toHaveLength(1);
   });
 
-  it("disables the bulk refresh when no row qualifies", async () => {
-    respond([row("skey", { reason: "sa_key_changed" })], [account("sa1", FP_A)]);
+  it("refreshes nothing until the host fingerprint is pasted, and never renders it", async () => {
+    respond([row("ok", {})], [account("sa1", keyA)]);
     render(<TeamSaGrantsCard teamId="t1" />);
     const button = await screen.findByRole("button", { name: /saGrantBulkRefresh/ });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(document.body.textContent).not.toContain(keyA.fingerprint);
     expect(button).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/saGrantPasteLabel/), { target: { value: keyB.fingerprint } });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(mockSubmit).not.toHaveBeenCalled();
+  });
+
+  it("refreshes every grant of the SA with the pasted fingerprint once it matches", async () => {
+    respond([row("ok", {}), row("ok2", {})], [account("sa1", keyA)]);
+    render(<TeamSaGrantsCard teamId="t1" />);
+    const button = await screen.findByRole("button", { name: /saGrantBulkRefresh/ });
+    const pasted = ` ${keyA.fingerprint.toUpperCase()} `;
+    fireEvent.change(screen.getByLabelText(/saGrantPasteLabel/), { target: { value: pasted } });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await waitFor(() => expect(mockSubmit).toHaveBeenCalledTimes(2));
+    expect(mockSubmit.mock.calls.map((c) => c[0].entryId)).toEqual(["entry-ok", "entry-ok2"]);
+    for (const [arg] of mockSubmit.mock.calls) {
+      expect(arg).toMatchObject({ pastedFingerprint: pasted, serviceAccount: { id: "sa1" } });
+    }
+  });
+
+  it("offers no bulk refresh when no row qualifies", async () => {
+    respond([row("skey", { reason: "sa_key_changed" })], [account("sa1", keyA)]);
+    render(<TeamSaGrantsCard teamId="t1" />);
+    expect(await screen.findAllByTestId("team-sa-grant-row")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /saGrantBulkRefresh/ })).not.toBeInTheDocument();
     expect(mockSubmit).not.toHaveBeenCalled();
   });
 });

@@ -305,6 +305,7 @@
   "groupDelegation": "委任",
   "groupMaintenance": "メンテナンス",
   "groupAuditDeliveryTarget": "監査配信",
+  "groupMachineAccess": "マシンアクセス",
   "AUDIT_DELIVERY_TARGET_CREATE": "監査配信先を作成",
   "AUDIT_DELIVERY_TARGET_DEACTIVATE": "監査配信先を無効化",
   "AUDIT_DELIVERY_TARGET_REACTIVATE": "監査配信先を再有効化",

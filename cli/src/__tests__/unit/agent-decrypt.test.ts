@@ -23,7 +23,8 @@ vi.mock("../../lib/api-client.js", () => ({
   startBackgroundRefresh: vi.fn(),
 }));
 
-vi.mock("../../lib/crypto.js", () => ({
+vi.mock("../../lib/crypto.js", async (importOriginal) => ({
+  parseDecryptedJson: (await importOriginal<typeof import("../../lib/crypto.js")>()).parseDecryptedJson,
   decryptData: vi.fn(),
   hexEncode: vi.fn(),
   hexDecode: vi.fn(),

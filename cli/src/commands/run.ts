@@ -10,7 +10,7 @@ import { loadSecretsConfig, getPasswordPath, getSecretsServerUrl } from "../lib/
 import { getEncryptionKey, getUserId } from "../lib/vault-state.js";
 import { autoUnlockIfNeeded } from "./unlock.js";
 import { getToken, getTokenServerUrl } from "../lib/api-client.js";
-import { decryptData } from "../lib/crypto.js";
+import { decryptData, parseDecryptedJson } from "../lib/crypto.js";
 import { buildPersonalEntryAAD, VAULT_TYPE } from "../lib/crypto-aad.js";
 import { describeEntryFetchFailure } from "../lib/v1-entry-failure.js";
 import * as output from "../lib/output.js";
@@ -132,7 +132,7 @@ export async function runCommand(opts: RunOptions): Promise<void> {
         additionalData,
       );
 
-      blob = JSON.parse(decrypted) as Record<string, unknown>;
+      blob = parseDecryptedJson<Record<string, unknown>>(decrypted, `Entry ${mapping.entry}`);
     }
 
     const value = blob[mapping.field];

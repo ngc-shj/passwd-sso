@@ -43,7 +43,7 @@ export function SaLiveGrantsNotice({ teamId, context }: SaLiveGrantsNoticeProps)
   if (count === 0) return null;
   return (
     <p
-      className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200"
+      className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
       data-testid="sa-live-grants-notice"
     >
       {t(context === "rotation" ? "saGrantLiveNotice" : "saGrantLiveNoticeRemoval", { count })}

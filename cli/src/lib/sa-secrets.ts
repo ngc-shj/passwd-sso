@@ -4,6 +4,7 @@
  * PSSO_PASSPHRASE is never read.
  */
 
+import { parseDecryptedJson } from "./crypto.js";
 import { importSaPrivateKey, openGrantedEntryBlob, type SaGrantEntry, type SaGrantResponse } from "./crypto-sa-grant.js";
 import { onRedirectRefused } from "./redirect-refusal.js";
 import { createSecretStore, type SecretStore } from "./secret-store.js";
@@ -99,7 +100,16 @@ export async function createSaBlobFetcher(
     if (!isGrantBody(body)) {
       throw new Error(`The server returned a malformed grant for entry ${mapping.entry}.`);
     }
-    if (mapping.team !== undefined && body.entry.teamId !== mapping.team) {
+    // The blob's AAD is built from the response's own entry id, so only this
+    // check stops a forged response from serving another granted entry under
+    // this mapping's variable.
+    if (typeof body.entry.id !== "string" || body.entry.id.toLowerCase() !== mapping.entry.toLowerCase()) {
+      throw new Error(`The server answered a different entry than ${mapping.entry}.`);
+    }
+    if (
+      mapping.team !== undefined &&
+      (typeof body.entry.teamId !== "string" || body.entry.teamId.toLowerCase() !== mapping.team.toLowerCase())
+    ) {
       throw new Error(`Entry ${mapping.entry} belongs to a different team than the configured 'team'.`);
     }
 
@@ -112,11 +122,6 @@ export async function createSaBlobFetcher(
       if (err instanceof Error && err.name === "SaGrantRefusedError") throw err;
       throw new Error(`Could not open the granted entry ${mapping.entry}: the grant does not match this service-account key.`);
     }
-    try {
-      return JSON.parse(plaintext) as Record<string, unknown>;
-    } catch {
-      // A SyntaxError message embeds a prefix of the decrypted text.
-      throw new Error(`The granted entry ${mapping.entry} is not valid JSON.`);
-    }
+    return parseDecryptedJson<Record<string, unknown>>(plaintext, `The granted entry ${mapping.entry}`);
   };
 }

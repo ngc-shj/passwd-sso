@@ -73,11 +73,12 @@ export interface SubmitSaGrantInput<R> {
   entryId: string;
   serviceAccount: { id: string; ecdhPublicKey: string | null };
   /**
-   * What the admin pasted from the host, or null where no paste is required
-   * (a refresh onto the key the grant already names). When set it must equal
-   * the fingerprint computed from the key about to be wrapped to.
+   * What the admin pasted from the host. It must equal the fingerprint
+   * computed from the key about to be wrapped to. There is no no-paste path:
+   * the served key and every stored fingerprint are rows a DB writer
+   * controls, so only the host's own output can vouch for the key.
    */
-  pastedFingerprint: string | null;
+  pastedFingerprint: string;
   resolveKey: ResolveTeamKey;
   onStepUp: (arg: R) => Promise<void>;
   stepUpArg: R;
@@ -85,8 +86,7 @@ export interface SubmitSaGrantInput<R> {
 
 /**
  * Wrap the entry's ItemKey to the service account's key and POST the grant.
- * No wrap is computed unless the pasted fingerprint (when one is required)
- * equals the fingerprint the browser computes from the key it wraps to.
+ * No wrap is computed unless the pasted fingerprint equals the fingerprint the browser computes from the key it wraps to.
  */
 export async function submitSaGrant<R>(input: SubmitSaGrantInput<R>): Promise<SaGrantSubmitResult> {
   const { teamId, entryId, serviceAccount } = input;
@@ -101,7 +101,7 @@ export async function submitSaGrant<R>(input: SubmitSaGrantInput<R>): Promise<Sa
   } catch {
     throw new SaGrantClientError(SA_GRANT_CLIENT_FAILURE.INVALID_KEY);
   }
-  if (input.pastedFingerprint !== null && !fingerprintPasteMatches(input.pastedFingerprint, fingerprint)) {
+  if (!fingerprintPasteMatches(input.pastedFingerprint, fingerprint)) {
     throw new SaGrantClientError(SA_GRANT_CLIENT_FAILURE.FINGERPRINT_MISMATCH);
   }
 

@@ -2,22 +2,28 @@
  * E2E: machine access to a team entry (docs/archive/review/service-account-entry-grants-plan.md C7).
  *
  * Register an SA public key -> grant with a wrong fingerprint (no POST is sent)
- * -> grant with the right one -> the grant lists as live -> revoke.
+ * -> grant with the right one -> the grant lists as live -> a re-key
+ * invalidates it -> refresh (the host fingerprint is asked for again) -> live
+ * -> revoke.
  *
  * The browser is the only place the entry's ItemKey is unwrapped and wrapped to
  * the SA, so the grant itself is driven through the UI. The team and entry are
  * created through the UI too (the entry gets a real ItemKey); only the SA is
- * created through the API, because the SA create form has no team field.
+ * created through the API, because the SA create form has no team field. The
+ * re-key's effect on the grant is written as the item_key_id trigger writes it
+ * (the rotation and re-key UI have their own specs; real-DB tests drive the
+ * production re-key route into that trigger).
  */
 import { test, expect, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
 import { configuredSessionCookieName } from "../../src/lib/auth/session/cookie-name";
 import { canonicalEcPublicJwk, saPublicKeyFingerprint } from "../../src/lib/crypto/crypto-sa-grant";
 import { getAuthState } from "../helpers/fixtures";
 import { injectSession } from "../helpers/auth";
-import { closePool, refreshSessionRecency } from "../helpers/db";
+import { closePool, invalidateSaGrantsForItemKeyChange, refreshSessionRecency } from "../helpers/db";
 import { TeamsPage } from "../page-objects/teams.page";
 import { TeamDashboardPage } from "../page-objects/team-dashboard.page";
 import { PasswordEntryPage } from "../page-objects/password-entry.page";
+import { VaultLockPage } from "../page-objects/vault-lock.page";
 
 test.describe.serial("Service account entry grants", () => {
   const ts = Date.now();
@@ -83,9 +89,7 @@ test.describe.serial("Service account entry grants", () => {
     await teams.createTeam(TEAM_NAME, `e2e-sa-grant-${ts}`, undefined, teamOwner.passphrase!);
     await expect(teams.teamByName(TEAM_NAME)).toBeVisible({ timeout: 15_000 });
 
-    await teams.openTeamVault(TEAM_NAME);
-    teamId = /\/teams\/([^/]+)$/.exec(teamPage.url())?.[1] ?? "";
-    expect(teamId).not.toBe("");
+    teamId = await teams.openTeamVault(TEAM_NAME, teamOwner.passphrase!);
 
     const dashboard = new TeamDashboardPage(teamPage);
     await dashboard.createNewPassword();
@@ -154,6 +158,44 @@ test.describe.serial("Service account entry grants", () => {
     const row = teamPage.getByTestId("sa-grant-row").filter({ hasText: SA_NAME });
     await expect(row).toBeVisible({ timeout: 15_000 });
     await expect(row).toContainText(/有効|Live/);
+  });
+
+  test("a re-key of the entry leaves the grant needing a refresh", async ({}, testInfo) => {
+    testInfo.setTimeout(60_000);
+    const { teamOwner } = getAuthState();
+    const entryId = /\/passwords\/([^/]+)\/sa-grants$/.exec(grantPosts[0] ?? "")?.[1] ?? "";
+    expect(entryId).not.toBe("");
+    expect(await invalidateSaGrantsForItemKeyChange(entryId)).toBe(1);
+
+    await teamPage.reload();
+    await expect(teamPage.locator("#unlock-passphrase")).toBeVisible({ timeout: 15_000 });
+    await new VaultLockPage(teamPage).unlockAndWait(teamOwner.passphrase!);
+    await teamPage.getByText(ENTRY_TITLE).first().click();
+    const row = teamPage.getByTestId("sa-grant-row").filter({ hasText: SA_NAME });
+    await expect(row).toContainText(/更新が必要|Needs refresh/, { timeout: 15_000 });
+    await expect(row).toContainText(/鍵が再生成|re-keyed/);
+  });
+
+  test("refreshing asks for the host fingerprint again and makes the grant live", async ({}, testInfo) => {
+    testInfo.setTimeout(60_000);
+    const { teamOwner } = getAuthState();
+    await refreshSessionRecency(teamOwner.sessionToken);
+
+    const row = teamPage.getByTestId("sa-grant-row").filter({ hasText: SA_NAME });
+    await row.getByRole("button", { name: /^更新$|^Refresh$/ }).click();
+    const dialog = teamPage.getByRole("dialog");
+    const confirm = dialog.getByRole("button", { name: /^付与を更新$|^Refresh grant$/ });
+    const paste = dialog.getByLabel(/ホストに表示されたフィンガープリント|Fingerprint printed on the host/);
+    await expect(paste).toBeVisible({ timeout: 15_000 });
+    await expect(confirm).toBeDisabled();
+
+    await paste.fill(fingerprint);
+    await expect(confirm).toBeEnabled();
+    await confirm.click();
+
+    await expect(dialog).toBeHidden({ timeout: 20_000 });
+    expect(grantPosts).toHaveLength(2);
+    await expect(row).toContainText(/有効|Live/, { timeout: 15_000 });
   });
 
   test("revoking removes the grant after the confirmation", async ({}, testInfo) => {

@@ -233,7 +233,9 @@ export async function unwrapItemKeyAsServiceAccount(
 
 /** Mirror of deriveItemEncryptionKey in src/lib/crypto/crypto-team.ts. */
 export async function deriveItemEncryptionKey(itemKey: Uint8Array): Promise<CryptoKey> {
-  const hkdfKey = await crypto.subtle.importKey("raw", toArrayBuffer(itemKey), "HKDF", false, ["deriveKey"]);
+  // The view itself, not a toArrayBuffer copy: the caller zeroes itemKey, and
+  // a copy would outlive that.
+  const hkdfKey = await crypto.subtle.importKey("raw", itemKey as Uint8Array<ArrayBuffer>, "HKDF", false, ["deriveKey"]);
   return crypto.subtle.deriveKey(
     {
       name: "HKDF",

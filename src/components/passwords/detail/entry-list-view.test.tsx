@@ -252,7 +252,7 @@ vi.mock("sonner", () => ({
 
 import { PasswordList } from "./password-list";
 import { EntryListView } from "./entry-list-view";
-import { NORMAL_VIEW } from "./entry-list-view-descriptors";
+import { NORMAL_VIEW, TRASH_VIEW } from "./entry-list-view-descriptors";
 import type { VaultListAdapter } from "@/lib/vault/vault-list-adapter";
 import type { TeamDisplayEntry } from "@/types/team-display-entry";
 
@@ -874,6 +874,25 @@ describe("EntryListView — accordion team PasswordCard wiring", () => {
       createdByLabel: () => "createdBy:Alice",
     };
   }
+
+  it.each([
+    ["team", true],
+    ["personal", false],
+  ] as const)("in the %s trash, says restoring resumes service-account grants: %s", async (kind, shown) => {
+    render(
+      <EntryListView<TeamDisplayEntry>
+        adapter={{ ...teamAdapter(), kind } as VaultListAdapter<TeamDisplayEntry>}
+        descriptor={TRASH_VIEW}
+        query={{ tagId: null, folderId: null, entryType: null }}
+        searchQuery=""
+        sortBy="updatedAt"
+        refreshKey={0}
+      />,
+    );
+    await waitFor(() => { expect(screen.getByTestId("card-te1")).toBeInTheDocument(); });
+    expect(screen.getByText("description")).toBeInTheDocument();
+    expect(screen.queryByText("restoreResumesGrants") !== null).toBe(shown);
+  });
 
   it.each([
     [true, true],

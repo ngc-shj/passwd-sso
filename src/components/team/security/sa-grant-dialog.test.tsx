@@ -178,7 +178,7 @@ describe("SaGrantDialog (refresh)", () => {
     });
   });
 
-  it("asks for no fingerprint when the SA key is the one the grant names", async () => {
+  it("demands the fingerprint even when the SA key is the one the grant names", async () => {
     const key = await makeSaPublicKey();
     // Same key as the grant: build the dialog around it.
     mockFetch.mockImplementation(async (_u: string, init?: RequestInit) =>
@@ -214,8 +214,14 @@ describe("SaGrantDialog (refresh)", () => {
         onDone={onDone}
       />,
     );
+    const input = await screen.findByLabelText("saGrantPasteLabel");
+    expect(await screen.findByText("saGrantRefreshKeyUnchanged")).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(key.fingerprint);
+    expect(confirmButton("saGrantRefreshConfirm")).toBeDisabled();
+    expect(mockWrap).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: key.fingerprint } });
     await waitFor(() => expect(confirmButton("saGrantRefreshConfirm")).toBeEnabled());
-    expect(screen.queryByLabelText("saGrantPasteLabel")).not.toBeInTheDocument();
     fireEvent.click(confirmButton("saGrantRefreshConfirm"));
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     expect(mockWrap).toHaveBeenCalledTimes(1);

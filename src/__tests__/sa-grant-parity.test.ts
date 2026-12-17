@@ -54,6 +54,7 @@ interface Vectors {
   };
   plaintext: string;
   aad: { sg: string; ov: string };
+  reasons: string[];
 }
 
 const V = JSON.parse(
@@ -142,5 +143,11 @@ describe("SA grant parity (web ↔ CLI)", () => {
 describe("SA grant reason vocabulary (web ↔ CLI)", () => {
   it("the CLI's not-live reasons are exactly the adjudicator's", () => {
     expect([...GRANT_NOT_LIVE_REASONS].sort()).toEqual(Object.values(SA_GRANT_REASON).sort());
+  });
+
+  // The CLI job pins its copy to the fixture (cli/src/__tests__/unit/sa-mode.test.ts);
+  // this pins the fixture to the adjudicator, so each side fails in its own job.
+  it("the vector fixture's reasons are exactly the adjudicator's", () => {
+    expect(V.reasons).toEqual(Object.values(SA_GRANT_REASON).sort());
   });
 });

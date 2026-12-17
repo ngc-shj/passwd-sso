@@ -24,8 +24,9 @@ Tier-2 (auth / crypto): service-account tokens, ECDH-wrapped ItemKeys, macOS Key
 
 ### E2 — launchd, no TTY (z1mn)
 
-1. Install a LaunchAgent with `StartCalendarInterval` a few minutes ahead running the step-5 command, stdout/stderr to a log file.
-2. After the first run, revoke the grant in the web UI; let it fire a second time.
+1. Install a LaunchAgent with `StartCalendarInterval` a few minutes ahead running the step-5 command, stdout/stderr to a log file. Keep the config's `file:` refs relative (or use `keychain:` refs): launchd starts the job at `/`, and relative refs resolve against the config file's directory.
+2. After the first run, make the grant not live without deleting it: re-key the entry from the team's key-rotation page (or register a different SA key). Let the job fire twice more.
+3. Revoke the grant in the web UI; let the job fire once more.
 
 ## Expected result
 
@@ -35,7 +36,8 @@ Tier-2 (auth / crypto): service-account tokens, ECDH-wrapped ItemKeys, macOS Key
 - E1-6: refused with a non-zero exit, Keychain item unchanged.
 - E1-7: non-zero exit, no public key printed, nothing stored. Note the `security -i` line length observed (~650 chars expected) works for a real key.
 - E2-1: exit 0 in the agent log, one `SA_ENTRY_GRANT_ACCESS` row.
-- E2-2: non-zero exit with the "grant not found / not live" message, one `SA_ENTRY_GRANT_REFUSED` (or 404) row; no repeated rows (no crash loop).
+- E2-2: each firing exits non-zero with the "is not live (item_key_changed)" (or `sa_key_changed`) message from the 409 `SA_GRANT_NOT_LIVE`, and writes exactly one `SA_ENTRY_GRANT_ACCESS_REFUSED` row (group `machineAccess`) — two firings, two rows, and no more between firings (no crash loop).
+- E2-3: non-zero exit with the "No grant for entry" message (404); no new audit row.
 
 ## Rollback
 

@@ -4,7 +4,7 @@
 
 import { apiRequest } from "../lib/api-client.js";
 import { getEncryptionKey, getUserId } from "../lib/vault-state.js";
-import { decryptData } from "../lib/crypto.js";
+import { decryptData, parseDecryptedJson } from "../lib/crypto.js";
 import { buildPersonalEntryAAD, VAULT_TYPE } from "../lib/crypto-aad.js";
 import * as output from "../lib/output.js";
 import { CLI_API_PATH } from "../lib/api-paths.js";
@@ -61,7 +61,7 @@ export async function listCommand(options: { json?: boolean }): Promise<void> {
         key,
         aad,
       );
-      const overview: Overview = JSON.parse(plaintext);
+      const overview = parseDecryptedJson<Overview>(plaintext, "The entry overview");
       decrypted.push({
         id: entry.id,
         title: overview.title ?? "(untitled)",

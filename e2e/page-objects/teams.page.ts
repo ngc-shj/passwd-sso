@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
+import { VaultLockPage } from "./vault-lock.page";
 
 export class TeamsPage {
   constructor(private page: Page) {}
@@ -90,20 +91,20 @@ export class TeamsPage {
   }
 
   /**
-   * Navigate to the team vault (passwords) page for the named team.
-   * Clicks the team card (→ admin general page), then clicks the sidebar
-   * "Passwords" link which in team context points to /teams/{id}.
-   * This avoids a full page reload that would lose the vault unlock state.
+   * Navigate to the team vault (passwords) page for the named team and unlock
+   * it; returns the team id. The admin console has no link back into a team's
+   * vault, so this reads the id from the card's admin URL and loads
+   * /dashboard/teams/{id} directly — a full load, hence the unlock.
    */
-  async openTeamVault(name: string): Promise<void> {
-    // Navigate to admin settings page first (card href goes to /admin/teams/{id}/general)
+  async openTeamVault(name: string, passphrase: string): Promise<string> {
     await this.teamByName(name).click();
-    // Wait for navigation to complete (URL ends with /general)
     await this.page.waitForURL(/\/admin\/teams\/[^/]+\/general/, { timeout: 10_000 });
-    // Click the sidebar "Passwords" link — in team vault context this navigates
-    // client-side to /dashboard/teams/{id}, preserving the React vault state.
-    const passwordsLink = this.page.getByRole("link", { name: /^Passwords$|^パスワード$/i });
-    await passwordsLink.click();
-    await this.page.waitForURL(/\/teams\/[^/]+$/, { timeout: 10_000 });
+    const teamId = /\/admin\/teams\/([^/]+)\//.exec(this.page.url())?.[1] ?? "";
+    expect(teamId).not.toBe("");
+
+    await this.page.goto(`/ja/dashboard/teams/${teamId}`);
+    await expect(this.page.locator("#unlock-passphrase")).toBeVisible({ timeout: 15_000 });
+    await new VaultLockPage(this.page).unlockAndWait(passphrase);
+    return teamId;
   }
 }

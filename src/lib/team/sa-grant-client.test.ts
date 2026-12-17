@@ -46,7 +46,8 @@ describe("submitSaGrant", () => {
     });
   });
 
-  async function input(pasted: string | null, over: Record<string, unknown> = {}) {
+  /** `pasted` defaults to the key's own fingerprint, as the host prints it. */
+  async function input(pasted?: string, over: Record<string, unknown> = {}) {
     const key = await makeSaPublicKey();
     return {
       key,
@@ -54,7 +55,7 @@ describe("submitSaGrant", () => {
         teamId: "t1",
         entryId: "e1",
         serviceAccount: { id: "sa1", ecdhPublicKey: key.jwk },
-        pastedFingerprint: pasted,
+        pastedFingerprint: pasted ?? key.fingerprint,
         resolveKey: vi.fn(),
         onStepUp: vi.fn(async () => {}),
         stepUpArg: undefined,
@@ -65,6 +66,15 @@ describe("submitSaGrant", () => {
 
   it("computes no wrap and sends nothing when the pasted fingerprint differs", async () => {
     const { args } = await input("0".repeat(64));
+    await expect(submitSaGrant(args)).rejects.toMatchObject({
+      failure: SA_GRANT_CLIENT_FAILURE.FINGERPRINT_MISMATCH,
+    });
+    expect(mockWrap).not.toHaveBeenCalled();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("computes no wrap when nothing was pasted, even for a refresh onto the grant's own key", async () => {
+    const { args } = await input("");
     await expect(submitSaGrant(args)).rejects.toMatchObject({
       failure: SA_GRANT_CLIENT_FAILURE.FINGERPRINT_MISMATCH,
     });
@@ -91,7 +101,7 @@ describe("submitSaGrant", () => {
   });
 
   it("zeroes the unwrapped ItemKey after wrapping", async () => {
-    const { args } = await input(null);
+    const { args } = await input();
     const itemKey = new Uint8Array(32).fill(7);
     mockUnwrap.mockResolvedValue(itemKey);
     mockFetch
@@ -102,7 +112,7 @@ describe("submitSaGrant", () => {
   });
 
   it("refuses a legacy entry before unwrapping anything", async () => {
-    const { args } = await input(null);
+    const { args } = await input();
     mockFetch.mockResolvedValueOnce(entryResponse({ itemKeyVersion: 0 }));
     await expect(submitSaGrant(args)).rejects.toMatchObject({
       failure: SA_GRANT_CLIENT_FAILURE.LEGACY_ENTRY,
@@ -112,14 +122,14 @@ describe("submitSaGrant", () => {
   });
 
   it("refuses an entry whose ItemKey has no identity yet", async () => {
-    const { args } = await input(null);
+    const { args } = await input();
     mockFetch.mockResolvedValueOnce(entryResponse({ itemKeyId: null }));
     await expect(submitSaGrant(args)).rejects.toBeInstanceOf(SaGrantClientError);
     expect(mockWrap).not.toHaveBeenCalled();
   });
 
   it("reports step-up through onStepUp and does not treat it as a failure", async () => {
-    const { args } = await input(null);
+    const { args } = await input();
     mockFetch
       .mockResolvedValueOnce(entryResponse())
       .mockResolvedValueOnce(
@@ -131,7 +141,7 @@ describe("submitSaGrant", () => {
   });
 
   it("returns the response of a refused POST", async () => {
-    const { args } = await input(null);
+    const { args } = await input();
     mockFetch
       .mockResolvedValueOnce(entryResponse())
       .mockResolvedValueOnce(

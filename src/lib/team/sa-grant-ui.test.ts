@@ -3,8 +3,7 @@ import { makeSaPublicKey } from "@/__tests__/helpers/sa-public-key-fixtures";
 import {
   canonicalizePastedJwk,
   fingerprintPasteMatches,
-  refreshNeedsFingerprintPaste,
-  selectBulkRefreshGrants,
+  selectBulkRefreshGroups,
   type SaGrantRow,
   type TeamServiceAccount,
 } from "./sa-grant-ui";
@@ -55,23 +54,21 @@ describe("fingerprintPasteMatches", () => {
   });
 });
 
-describe("refreshNeedsFingerprintPaste", () => {
-  it("is false only when the SA key is the one the grant names", () => {
-    expect(refreshNeedsFingerprintPaste(FP_A, FP_A)).toBe(false);
-    expect(refreshNeedsFingerprintPaste(FP_A.toUpperCase(), FP_A)).toBe(false);
-    expect(refreshNeedsFingerprintPaste(FP_B, FP_A)).toBe(true);
-    expect(refreshNeedsFingerprintPaste(null, FP_A)).toBe(true);
-  });
-});
+/** Selected grant ids, flattened across the groups. */
+function selectBulkRefreshIds(
+  grants: SaGrantRow[],
+  accounts: TeamServiceAccount[],
+): string[] {
+  return selectBulkRefreshGroups(grants, accounts).flatMap((g) => g.grants.map((r) => r.id));
+}
 
-describe("selectBulkRefreshGrants", () => {
+describe("selectBulkRefreshGroups", () => {
   it("selects an item_key_changed row on the key the grant was wrapped to", () => {
-    const rows = selectBulkRefreshGrants([grant({})], [account({})]);
-    expect(rows.map((r) => r.id)).toEqual(["g1"]);
+    expect(selectBulkRefreshIds([grant({})], [account({})])).toEqual(["g1"]);
   });
 
   it("excludes an sa_key_changed row even when the fingerprints now agree", () => {
-    const rows = selectBulkRefreshGrants(
+    const rows = selectBulkRefreshIds(
       [grant({ reason: "sa_key_changed" })],
       [account({ ecdhPublicKeyFingerprint: FP_A })],
     );
@@ -79,7 +76,7 @@ describe("selectBulkRefreshGrants", () => {
   });
 
   it("excludes an item_key_changed row whose recipient fingerprint differs from the SA's", () => {
-    const rows = selectBulkRefreshGrants(
+    const rows = selectBulkRefreshIds(
       [grant({ recipientKeyFingerprint: FP_A })],
       [account({ ecdhPublicKeyFingerprint: FP_B })],
     );
@@ -87,7 +84,7 @@ describe("selectBulkRefreshGrants", () => {
   });
 
   it("excludes live and paused rows and rows whose SA is unknown", () => {
-    const rows = selectBulkRefreshGrants(
+    const rows = selectBulkRefreshIds(
       [
         grant({ id: "live", status: "live", reason: null }),
         grant({ id: "paused", status: "paused", reason: "sa_inactive" }),
@@ -99,7 +96,7 @@ describe("selectBulkRefreshGrants", () => {
   });
 
   it("selects only the qualifying rows of a mixed list", () => {
-    const rows = selectBulkRefreshGrants(
+    const rows = selectBulkRefreshIds(
       [
         grant({ id: "ok" }),
         grant({ id: "skey", reason: "sa_key_changed" }),
@@ -107,7 +104,24 @@ describe("selectBulkRefreshGrants", () => {
       ],
       [account({}), account({ id: "sa2", ecdhPublicKeyFingerprint: FP_B })],
     );
-    expect(rows.map((r) => r.id)).toEqual(["ok"]);
+    expect(rows).toEqual(["ok"]);
+  });
+
+  it("excludes rows whose SA has no registered key", () => {
+    expect(
+      selectBulkRefreshIds([grant({})], [account({ ecdhPublicKey: null, ecdhPublicKeyFingerprint: null })]),
+    ).toEqual([]);
+  });
+
+  it("groups an SA's rows together so one paste covers them", () => {
+    const groups = selectBulkRefreshGroups(
+      [grant({ id: "a1" }), grant({ id: "b1", serviceAccountId: "sa2" }), grant({ id: "a2" })],
+      [account({}), account({ id: "sa2" })],
+    );
+    expect(groups.map((g) => [g.serviceAccount.id, g.grants.map((r) => r.id)])).toEqual([
+      ["sa1", ["a1", "a2"]],
+      ["sa2", ["b1"]],
+    ]);
   });
 });
 

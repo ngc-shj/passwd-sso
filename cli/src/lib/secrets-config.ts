@@ -18,7 +18,7 @@
  */
 
 import { readFileSync, existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { loadConfig } from "./config.js";
 import { validateServerUrl } from "./oauth.js";
 import { parseSecretRef } from "./secret-store.js";
@@ -71,7 +71,17 @@ function assertValidEnvName(envName: string): void {
   }
 }
 
-function validateServiceAccount(raw: unknown): ServiceAccountConfig {
+/**
+ * A relative `file:` ref names a file next to the config, not one under
+ * whatever directory the job was started from (launchd starts it at /).
+ */
+function resolveFileRefAgainst(ref: string, configDir: string): string {
+  if (!ref.startsWith("file:")) return ref;
+  const path = ref.slice("file:".length);
+  return isAbsolute(path) ? ref : `file:${resolve(configDir, path)}`;
+}
+
+function validateServiceAccount(raw: unknown, configDir: string): ServiceAccountConfig {
   const sa = raw as Partial<ServiceAccountConfig> | null;
   if (!sa || typeof sa !== "object") {
     throw new Error("'serviceAccount' must be an object with 'id', 'tokenRef' and 'keyRef'.");
@@ -81,7 +91,9 @@ function validateServiceAccount(raw: unknown): ServiceAccountConfig {
       throw new Error(`'serviceAccount.${field}' must be a non-empty string.`);
     }
   }
-  const { id, tokenRef, keyRef } = sa as ServiceAccountConfig;
+  const id = (sa as ServiceAccountConfig).id;
+  const tokenRef = resolveFileRefAgainst((sa as ServiceAccountConfig).tokenRef, configDir);
+  const keyRef = resolveFileRefAgainst((sa as ServiceAccountConfig).keyRef, configDir);
   // Throws the store's named error for a malformed reference (no echo of a secret: refs are paths/service names).
   parseSecretRef(tokenRef);
   parseSecretRef(keyRef);
@@ -108,7 +120,7 @@ export function loadSecretsConfig(configPath?: string): SecretsConfig {
     if (parsed.apiKey) {
       throw new Error("Config file cannot set both 'apiKey' and 'serviceAccount'.");
     }
-    parsed.serviceAccount = validateServiceAccount(parsed.serviceAccount);
+    parsed.serviceAccount = validateServiceAccount(parsed.serviceAccount, dirname(filePath));
   }
 
   for (const [envName, mapping] of Object.entries(parsed.secrets)) {
@@ -129,13 +141,19 @@ export function loadSecretsConfig(configPath?: string): SecretsConfig {
     }
     const entry = rawMapping.entry.trim();
     const field = rawMapping.field.trim();
+    const team = rawMapping.team?.trim();
     if (isPlaceholderEntryId(entry)) {
       throw new Error(
         `Secret mapping for '${envName}' uses placeholder entry ID "${entry}". Replace it with a real vault entry ID.`,
       );
     }
-    // Preserve unknown keys (e.g. user-added comment fields) while normalising entry/field.
-    parsed.secrets[envName] = { ...rawMapping, entry, field } as SecretMapping;
+    // Preserve unknown keys (e.g. user-added comment fields) while normalising entry/field/team.
+    parsed.secrets[envName] = {
+      ...rawMapping,
+      entry,
+      field,
+      ...(team !== undefined ? { team } : {}),
+    } as SecretMapping;
   }
 
   return parsed;

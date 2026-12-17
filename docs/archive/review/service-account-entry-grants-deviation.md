@@ -62,3 +62,12 @@ Each fix below was red-proved on scratch copies (control first): the new cell fa
 - **R3 Minor (security)** — the v1 grant list let a DB error escape as a generic 500 without `no-store` (C6 N4). It now answers 503 `no-store` with no detail, like the fetch route.
 - **R2 Minor (functionality)** — reason strings were hand-listed in the entry panel, the OpenAPI enums and the CLI. The panel's messages are a `Record<SaGrantReason, …>` (a new reason without text does not compile); the OpenAPI enums are built from `SA_GRANT_STATUS` / `SA_GRANT_REASON`; the CLI's `GRANT_NOT_LIVE_REASONS` is pinned to `SA_GRANT_REASON` by `sa-grant-parity.test.ts`.
 - **R29 Minor (functionality)** — the two v1 SA operations inherited the global `bearerAuth` ("API key, `api_`"); they now declare a `saTokenAuth` (`sa_`) scheme.
+
+## Phase 3 review round 1
+
+- **D19 superseded (S1)** — no refresh skips the fingerprint paste any more, whether or not the SA key changed: the grant's stored fingerprint and the SA's are both DB rows, so their agreement proves nothing about the host. Bulk refresh asks for one paste per service account.
+- **D29 (F2)** — a grant POST on a trashed entry is allowed and answers the adjudicator's `paused`, rather than being refused: it resumes on restore like every other paused grant.
+- **D30 (F1)** — `SA_ENTRY_GRANT_*` live in their own team-scope audit group, `group:machineAccess`, not `group:team` (plan C9 reworded).
+- **D31 (T2)** — the E2E re-key leg writes the grant's invalidation as the `item_key_id` trigger writes it instead of driving the team-key rotation and re-key UI, which have their own specs; the production re-key route → trigger path is covered by the real-DB suite.
+- **D32 (F10)** — the decrypted-JSON parse guard was applied to every CLI parse of decrypted plaintext (one helper, `parseDecryptedJson`), not only to `run` / `env`.
+- **E1/E2 manual runs (blocked-deferred)** — constraint E1/E2 in the plan (macOS Keychain and launchd exist only on macOS). Cost justification: the CLI side of both is covered on Linux through the fake `security` executable and the real-process cells; what remains is the real Keychain protocol and a LaunchAgent firing, which need a macOS host with network reach to a server holding the grant. The run is listed in `service-account-entry-grants-manual-test.md`.

@@ -305,6 +305,7 @@
   "groupDelegation": "Delegation",
   "groupMaintenance": "Maintenance",
   "groupAuditDeliveryTarget": "Audit Delivery",
+  "groupMachineAccess": "Machine Access",
   "AUDIT_DELIVERY_TARGET_CREATE": "Audit delivery target created",
   "AUDIT_DELIVERY_TARGET_DEACTIVATE": "Audit delivery target deactivated",
   "AUDIT_DELIVERY_TARGET_REACTIVATE": "Audit delivery target reactivated",

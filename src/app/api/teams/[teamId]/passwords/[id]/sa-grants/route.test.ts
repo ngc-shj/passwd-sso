@@ -95,7 +95,7 @@ const post = (b: unknown = body(), entryId = ENTRY) =>
   POST(createRequest("POST", URL_, { body: b }), createParams({ teamId: TEAM, id: entryId }));
 const get = () => GET(createRequest("GET", URL_), createParams({ teamId: TEAM, id: ENTRY }));
 
-const LOCKED_ENTRY = { item_key_version: 1, item_key_id: SA_GRANT_ITEM_KEY_ID };
+const LOCKED_ENTRY = { item_key_version: 1, item_key_id: SA_GRANT_ITEM_KEY_ID, deleted_at: null };
 const LOCKED_SA = { is_active: true, ecdh_public_key_fingerprint: SA_GRANT_FINGERPRINT };
 
 function arrangeLocks(entry: unknown = LOCKED_ENTRY, sa: unknown = LOCKED_SA) {
@@ -321,6 +321,20 @@ describe("sa-grants (entry): shared setup", () => {
           metadata: { grantId: "new-grant", serviceAccountId: SA, fingerprint: SA_GRANT_FINGERPRINT },
         }),
       );
+    });
+
+    it("answers the adjudicator's paused status for a grant on a trashed entry", async () => {
+      arrangeLocks({ ...LOCKED_ENTRY, deleted_at: new Date("2026-12-10T00:00:00Z") });
+      const res = await post();
+
+      expect(res.status).toBe(201);
+      expect(await res.json()).toEqual({ id: "new-grant", serviceAccountId: SA, status: "paused" });
+    });
+
+    it("reads deleted_at in the locked entry read", async () => {
+      await post();
+      const sql = (txMock.$queryRaw.mock.calls[0][0] as readonly string[]).join("?");
+      expect(sql).toMatch(/SELECT[^]*deleted_at[^]*FOR UPDATE/);
     });
 
     it("200 refreshes an existing grant: clears invalidation, sets refreshedAt/By, audits SA_ENTRY_GRANT_REFRESH", async () => {

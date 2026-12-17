@@ -13,7 +13,7 @@ import { mkdirSync, lstatSync, chmodSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { apiRequest, assertLoggedIn, startBackgroundRefresh } from "../lib/api-client.js";
-import { decryptData, hexEncode } from "../lib/crypto.js";
+import { decryptData, hexEncode, parseDecryptedJson } from "../lib/crypto.js";
 import { buildPersonalEntryAAD, VAULT_TYPE } from "../lib/crypto-aad.js";
 import { getEncryptionKey, getUserId, getSecretKeyBytes, setEncryptionKey } from "../lib/vault-state.js";
 import { readPassphrase, unlockWithPassphrase } from "./unlock.js";
@@ -169,7 +169,7 @@ async function handleDecryptRequest(req: DecryptRequest): Promise<DecryptRespons
       : undefined;
 
     const plaintext = await decryptData(entry.encryptedBlob, encryptionKey, aad);
-    const blob: EntryBlob = JSON.parse(plaintext);
+    const blob = parseDecryptedJson<EntryBlob>(plaintext, "The entry");
 
     // Step 4: Extract requested field or return full JSON
     if (req.field === "_json") {

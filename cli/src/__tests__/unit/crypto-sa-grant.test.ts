@@ -206,3 +206,33 @@ describe("unwrapItemKeyAsServiceAccount key material hygiene", () => {
     expectZeroedAfterUse(seen);
   });
 });
+
+describe("openGrantedEntryBlob key material hygiene", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** The raw HKDF import deriveItemEncryptionKey makes (the 32-byte ItemKey; the ECDH import is 32 bytes too, so take the last). */
+  function itemKeyImport(seen: { view: Uint8Array; atCall: number[] }[]) {
+    expect(seen).toHaveLength(2);
+    return seen[1];
+  }
+
+  it("zeroes the unwrapped ItemKey after opening the blob, and still returns the plaintext", async () => {
+    const key = await importSaPrivateKey(V.recipientPrivateJwk);
+    const seen = spyOnHkdfImports();
+    const plaintext = await openGrantedEntryBlob(V.entry, grant, V.ctx.serviceAccountId, key);
+    expect(plaintext).toBe(V.plaintext);
+    const imported = itemKeyImport(seen);
+    expect(imported.atCall.some((b) => b !== 0)).toBe(true);
+    expect(Array.from(imported.view).every((b) => b === 0)).toBe(true);
+  });
+
+  it("zeroes the unwrapped ItemKey when the blob fails to open", async () => {
+    const key = await importSaPrivateKey(V.recipientPrivateJwk);
+    const seen = spyOnHkdfImports();
+    const tampered = { ...V.entry, blobAuthTag: V.entry.blobAuthTag.replace(/^./, (c: string) => (c === "0" ? "1" : "0")) };
+    await expect(openGrantedEntryBlob(tampered, grant, V.ctx.serviceAccountId, key)).rejects.toThrow();
+    const imported = itemKeyImport(seen);
+    expect(imported.atCall.some((b) => b !== 0)).toBe(true);
+    expect(Array.from(imported.view).every((b) => b === 0)).toBe(true);
+  });
+});

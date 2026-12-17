@@ -44,39 +44,41 @@ export function fingerprintPasteMatches(pasted: string, computed: string | null)
   return FINGERPRINT_RE.test(normalized) && normalized === normalizeFingerprint(computed);
 }
 
-/**
- * A refresh needs the host fingerprint pasted again only when the service
- * account's key is not the one the grant was wrapped to.
- */
-export function refreshNeedsFingerprintPaste(
-  serviceAccountFingerprint: string | null,
-  grantFingerprint: string,
-): boolean {
-  return (
-    serviceAccountFingerprint === null ||
-    normalizeFingerprint(serviceAccountFingerprint) !== normalizeFingerprint(grantFingerprint)
-  );
+export interface BulkRefreshGroup {
+  serviceAccount: TeamServiceAccount;
+  grants: SaGrantRow[];
 }
 
 /**
- * Rows the bulk refresh may re-wrap without asking for the host fingerprint:
- * the ItemKey changed (a re-key) and the recipient key is still the one the
- * grant was wrapped to. An SA_KEY_CHANGED row, or a row whose recipient
- * fingerprint differs from the SA's current one, needs the per-grant paste.
+ * Rows the bulk refresh offers, grouped by service account: the ItemKey changed
+ * (a re-key) and the recipient key is still the one the grant was wrapped to.
+ * An SA_KEY_CHANGED row, or a row whose recipient fingerprint differs from the
+ * SA's current one, is refreshed one at a time from the entry. Both stored
+ * fingerprints are DB rows, so this only decides what is offered: every group
+ * still needs the host fingerprint pasted once (all of an SA's grants share
+ * its one key).
  */
-export function selectBulkRefreshGrants(
+export function selectBulkRefreshGroups(
   grants: readonly SaGrantRow[],
   serviceAccounts: readonly TeamServiceAccount[],
-): SaGrantRow[] {
+): BulkRefreshGroup[] {
   const byId = new Map(serviceAccounts.map((sa) => [sa.id, sa]));
-  return grants.filter((g) => {
-    if (g.status !== SA_GRANT_STATUS.INVALIDATED || g.reason !== SA_GRANT_REASON.ITEM_KEY_CHANGED) return false;
+  const groups = new Map<string, BulkRefreshGroup>();
+  for (const g of grants) {
+    if (g.status !== SA_GRANT_STATUS.INVALIDATED || g.reason !== SA_GRANT_REASON.ITEM_KEY_CHANGED) continue;
     const sa = byId.get(g.serviceAccountId);
-    return (
-      !!sa &&
-      !refreshNeedsFingerprintPaste(sa.ecdhPublicKeyFingerprint, g.recipientKeyFingerprint)
-    );
-  });
+    if (
+      !sa ||
+      sa.ecdhPublicKeyFingerprint === null ||
+      normalizeFingerprint(sa.ecdhPublicKeyFingerprint) !== normalizeFingerprint(g.recipientKeyFingerprint)
+    ) {
+      continue;
+    }
+    const group = groups.get(sa.id);
+    if (group) group.grants.push(g);
+    else groups.set(sa.id, { serviceAccount: sa, grants: [g] });
+  }
+  return [...groups.values()];
 }
 
 /**

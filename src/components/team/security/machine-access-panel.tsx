@@ -112,7 +112,7 @@ export function MachineAccessPanel({ teamId, entryId }: MachineAccessPanelProps)
   );
 
   return (
-    <div className="space-y-2" data-testid="machine-access-panel">
+    <div className="space-y-3 rounded-lg border bg-muted/20 p-4" data-testid="machine-access-panel">
       <RecentSessionRequiredDialog
         {...inlineReauth.recentSessionDialogProps}
         cancelLabel={tCommon("cancel")}
@@ -122,10 +122,10 @@ export function MachineAccessPanel({ teamId, entryId }: MachineAccessPanelProps)
         cancelLabel={tCommon("cancel")}
       />
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Bot className="h-4 w-4 text-muted-foreground" />
-          <h4 className="text-sm font-medium">{t("saGrantPanelTitle")}</h4>
-        </div>
+        <h4 className="text-sm text-muted-foreground flex items-center gap-1">
+          <Bot className="h-3.5 w-3.5" />
+          {t("saGrantPanelTitle")}
+        </h4>
         <Button variant="outline" size="sm" onClick={() => setGrantOpen(true)} disabled={grants === null}>
           {t("saGrantAdd")}
         </Button>
@@ -143,7 +143,7 @@ export function MachineAccessPanel({ teamId, entryId }: MachineAccessPanelProps)
           {grants.map((g) => {
             const reasonKey = g.reason === null ? null : REASON_MESSAGE_KEY[g.reason];
             return (
-              <li key={g.id} className="rounded-md border p-2 space-y-1" data-testid="sa-grant-row">
+              <li key={g.id} className="rounded-lg border bg-muted/30 p-2 space-y-1" data-testid="sa-grant-row">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="text-sm font-medium truncate">{g.serviceAccountName}</span>

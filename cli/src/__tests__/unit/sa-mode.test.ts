@@ -24,6 +24,7 @@ const { getToken } = await import("../../lib/api-client.js");
 const { autoUnlockIfNeeded } = await import("../../commands/unlock.js");
 const { getEncryptionKey } = await import("../../lib/vault-state.js");
 const output = await import("../../lib/output.js");
+const { GRANT_NOT_LIVE_REASONS } = await import("../../lib/v1-entry-failure.js");
 
 // Produced by the web implementation (scripts/generate-sa-grant-vectors.mjs).
 const vectors = JSON.parse(
@@ -66,7 +67,7 @@ describe("service-account mode of env / run", () => {
   let logSpy: ReturnType<typeof vi.spyOn>;
   let logged: string[];
 
-  function writeConfig(overrides: { id?: string; team?: string } = {}) {
+  function writeConfig(overrides: { id?: string; team?: string; entry?: string } = {}) {
     writeFileSync(join(dir, "token"), TOKEN, { mode: 0o600 });
     writeFileSync(join(dir, "key"), JSON.stringify(vectors.recipientPrivateJwk), { mode: 0o600 });
     chmodSync(join(dir, "token"), 0o600);
@@ -79,7 +80,11 @@ describe("service-account mode of env / run", () => {
         keyRef: `file:${join(dir, "key")}`,
       },
       secrets: {
-        DB_PASSWORD: { entry: vectors.entry.id, field: "password", ...(overrides.team ? { team: overrides.team } : {}) },
+        DB_PASSWORD: {
+          entry: overrides.entry ?? vectors.entry.id,
+          field: "password",
+          ...(overrides.team ? { team: overrides.team } : {}),
+        },
       },
     }));
   }
@@ -169,6 +174,29 @@ describe("service-account mode of env / run", () => {
     expect(JSON.parse(logged.join("\n"))).toEqual({ DB_PASSWORD: "p@ss-w0rd" });
   });
 
+  it("accepts a configured team that differs only in case and surrounding whitespace", async () => {
+    writeConfig({ team: `  ${vectors.ctx.teamId.toUpperCase()} ` });
+    await envCommand({ config: configPath, format: "json" });
+    expect(JSON.parse(logged.join("\n"))).toEqual({ DB_PASSWORD: "p@ss-w0rd" });
+  });
+
+  it("refuses a response that serves another entry than the one requested", async () => {
+    writeConfig();
+    respond = () => ({
+      status: 200,
+      body: { ...liveBody(), entry: { ...vectors.entry, id: "77777777-7777-4777-8777-777777777777" } },
+    });
+    const msg = await envFails();
+    expect(msg).toMatch(/different entry/);
+    expect(logged).toEqual([]);
+  });
+
+  it("accepts the served entry when the configured id differs only in case", async () => {
+    writeConfig({ entry: vectors.entry.id.toUpperCase() });
+    await envCommand({ config: configPath, format: "json" });
+    expect(JSON.parse(logged.join("\n"))).toEqual({ DB_PASSWORD: "p@ss-w0rd" });
+  });
+
   it("maps 409 SA_GRANT_NOT_LIVE (reason under details) to a clear message", async () => {
     writeConfig();
     respond = () => ({
@@ -178,6 +206,23 @@ describe("service-account mode of env / run", () => {
     const msg = await envFails();
     expect(msg).toMatch(/not live/);
     expect(msg).toContain("item_key_changed");
+    expect(msg).toMatch(/refresh or re-create/);
+  });
+
+  it.each([
+    ["entry_trashed", /restore the entry from the trash/],
+    ["sa_inactive", /reactivate the service account/],
+  ])("tells the operator how to resume a grant paused by %s, not to refresh it", async (reason, remedy) => {
+    writeConfig();
+    respond = () => ({ status: 409, body: { error: "SA_GRANT_NOT_LIVE", details: { status: "paused", reason } } });
+    const msg = await envFails();
+    expect(msg).toMatch(/is paused/);
+    expect(msg).toMatch(remedy);
+    expect(msg).not.toMatch(/refresh/);
+  });
+
+  it("knows exactly the adjudicator's reasons (as the web generator wrote them into the vectors)", () => {
+    expect([...GRANT_NOT_LIVE_REASONS].sort()).toEqual(vectors.reasons);
   });
 
   it("does not print an unknown reason string from the server", async () => {

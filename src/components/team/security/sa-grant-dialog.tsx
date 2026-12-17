@@ -33,7 +33,7 @@ import {
 } from "@/lib/team/sa-grant-client";
 import {
   fingerprintPasteMatches,
-  refreshNeedsFingerprintPaste,
+  normalizeFingerprint,
   type SaGrantRow,
   type TeamServiceAccount,
 } from "@/lib/team/sa-grant-ui";
@@ -137,18 +137,16 @@ function SaGrantDialogBody({
   const computedFingerprint =
     computed !== null && computed.key === selectedKey ? computed.fingerprint : null;
 
-  // A refresh onto the key the grant already names needs no paste. The
-  // comparison uses the browser-computed fingerprint, not the server's field.
-  const needsPaste = refreshGrant
-    ? refreshNeedsFingerprintPaste(computedFingerprint, refreshGrant.recipientKeyFingerprint)
-    : true;
+  // Every grant and refresh needs the paste: the grant's stored fingerprint is
+  // a DB row too, so agreeing with it proves nothing about the host. Whether
+  // the key changed only picks the explanatory copy.
+  const keyChanged =
+    refreshGrant !== null &&
+    computedFingerprint !== null &&
+    normalizeFingerprint(computedFingerprint) !== normalizeFingerprint(refreshGrant.recipientKeyFingerprint);
   const pasteMatches = fingerprintPasteMatches(pasted, computedFingerprint);
   const canConfirm =
-    entryState === "ok" &&
-    selected !== null &&
-    computedFingerprint !== null &&
-    (!needsPaste || pasteMatches) &&
-    !busy;
+    entryState === "ok" && selected !== null && computedFingerprint !== null && pasteMatches && !busy;
 
   const failureMessage = (failure: SaGrantClientFailure): string => {
     switch (failure) {
@@ -175,7 +173,7 @@ function SaGrantDialogBody({
         teamId,
         entryId,
         serviceAccount: selected,
-        pastedFingerprint: needsPaste ? pasted : null,
+        pastedFingerprint: pasted,
         resolveKey: (version) => resolveTeamKey(teamId, version),
         onStepUp: inlineReauth.triggerOnStaleError,
         stepUpArg: undefined,
@@ -258,15 +256,13 @@ function SaGrantDialogBody({
               )
             )}
 
-            {entryState === "ok" && selected && refreshGrant && !needsPaste && computedFingerprint !== null && (
-              <p className="text-sm text-muted-foreground">{t("saGrantRefreshKeyUnchanged")}</p>
-            )}
-
-            {entryState === "ok" && selected && needsPaste && (
+            {entryState === "ok" && selected && (
               <div className="space-y-2">
-                {refreshGrant && (
+                {refreshGrant && computedFingerprint !== null && (
                   <p className="text-sm text-muted-foreground">
-                    {t("saGrantRefreshKeyChanged", { fingerprint: refreshGrant.recipientKeyFingerprint })}
+                    {keyChanged
+                      ? t("saGrantRefreshKeyChanged", { fingerprint: refreshGrant.recipientKeyFingerprint })
+                      : t("saGrantRefreshKeyUnchanged")}
                   </p>
                 )}
                 <Label htmlFor="sa-grant-fingerprint" className="text-sm">

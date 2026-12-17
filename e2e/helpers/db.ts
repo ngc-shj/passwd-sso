@@ -389,6 +389,22 @@ export async function refreshSessionRecency(sessionToken: string): Promise<void>
 }
 
 /**
+ * Mark every live service-account grant on an entry invalidated by an ItemKey
+ * change — the row the `item_key_id` trigger writes after a re-key. Lets a spec
+ * drive the refresh dialog without first driving the whole rotation and
+ * re-key UI.
+ */
+export async function invalidateSaGrantsForItemKeyChange(entryId: string): Promise<number> {
+  const { rowCount } = await getPool().query(
+    `UPDATE service_account_entry_grants
+        SET invalidated_at = now(), invalidated_reason = 'ITEM_KEY_CHANGED', updated_at = now()
+      WHERE entry_id = $1 AND invalidated_at IS NULL`,
+    [entryId]
+  );
+  return rowCount ?? 0;
+}
+
+/**
  * Force a session outside the step-up recency window so a gated mutation returns
  * SESSION_STEP_UP_REQUIRED. Inverse of refreshSessionRecency; the interval is far
  * past the 15-minute window so the test is robust to clock jitter.
@@ -567,6 +583,12 @@ export async function cleanup(): Promise<void> {
   );
   await p.query(
     `DELETE FROM webauthn_credentials WHERE user_id = ANY($1)`,
+    [userIds]
+  );
+  // Cascades to the account's tokens, access requests and entry grants (whose
+  // created_by_id is Restrict too).
+  await p.query(
+    `DELETE FROM service_accounts WHERE created_by_id = ANY($1)`,
     [userIds]
   );
 

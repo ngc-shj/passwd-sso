@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { existsSync, lstatSync } from "node:fs";
 import { apiRequest } from "../lib/api-client.js";
 import { getEncryptionKey, getUserId } from "../lib/vault-state.js";
-import { decryptData } from "../lib/crypto.js";
+import { decryptData, parseDecryptedJson } from "../lib/crypto.js";
 import { buildPersonalEntryAAD, VAULT_TYPE } from "../lib/crypto-aad.js";
 import { writeSecretFile } from "../lib/secure-file.js";
 import * as output from "../lib/output.js";
@@ -93,7 +93,7 @@ export async function exportCommand(options: {
         key,
         aad,
       );
-      decrypted.push(JSON.parse(plaintext));
+      decrypted.push(parseDecryptedJson(plaintext, "The entry"));
     } catch {
       failedCount++;
     }

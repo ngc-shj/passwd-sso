@@ -6,6 +6,8 @@ import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { RecentSessionRequiredDialog } from "@/components/auth/recent-session-required-dialog";
 import { PasskeyReauthDialog } from "@/components/auth/passkey-reauth-dialog";
 import { useInlineReauth } from "@/hooks/auth/use-inline-reauth";
@@ -15,7 +17,15 @@ import { toastApiError } from "@/lib/http/toast-api-error";
 import { useTeamVault } from "@/lib/team/team-vault-context";
 import { submitSaGrant } from "@/lib/team/sa-grant-client";
 import { SA_GRANT_STATUS } from "@/lib/team/sa-grant-status";
-import { selectBulkRefreshGrants } from "@/lib/team/sa-grant-ui";
+import {
+  canonicalEcPublicJwk,
+  saPublicKeyFingerprint,
+} from "@/lib/crypto/crypto-sa-grant";
+import {
+  fingerprintPasteMatches,
+  selectBulkRefreshGroups,
+  type BulkRefreshGroup,
+} from "@/lib/team/sa-grant-ui";
 
 const STATUS_MESSAGE_KEY = {
   live: "saGrantStatusLive",
@@ -23,14 +33,21 @@ const STATUS_MESSAGE_KEY = {
   paused: "saGrantStatusPaused",
 } as const;
 
-/** Team settings: every machine-access grant of the team, with a bulk refresh. */
+/**
+ * Team settings: every machine-access grant of the team, with a bulk refresh
+ * per service account. Each refresh needs the fingerprint printed on that
+ * host, pasted once for all of its grants.
+ */
 export function TeamSaGrantsCard({ teamId }: { teamId: string }) {
   const t = useTranslations("Team");
   const tApi = useTranslations("ApiErrors");
   const tCommon = useTranslations("Common");
   const { resolveTeamKey } = useTeamVault();
 
-  const [refreshing, setRefreshing] = useState(false);
+  const [refreshingSaId, setRefreshingSaId] = useState<string | null>(null);
+  const [pasted, setPasted] = useState<Record<string, string>>({});
+  // Browser-computed fingerprints, keyed by the served key they were computed from.
+  const [computed, setComputed] = useState<Record<string, { key: string; fingerprint: string }>>({});
 
   const retryRef = useRef<() => Promise<void>>(async () => {});
   const inlineReauth = useInlineReauth(() => retryRef.current());
@@ -40,28 +57,59 @@ export function TeamSaGrantsCard({ teamId }: { teamId: string }) {
     apiPath.teamSaGrants(teamId),
   );
 
+  const groups = grants ? selectBulkRefreshGroups(grants, serviceAccounts) : [];
 
-  const bulkRows = grants ? selectBulkRefreshGrants(grants, serviceAccounts) : [];
+  const keysToFingerprint = groups
+    .map((g) => [g.serviceAccount.id, g.serviceAccount.ecdhPublicKey] as const)
+    .filter((pair): pair is readonly [string, string] => pair[1] !== null);
+  const keysSignature = JSON.stringify(keysToFingerprint);
+  useEffect(() => {
+    let cancelled = false;
+    for (const [saId, key] of JSON.parse(keysSignature) as [string, string][]) {
+      canonicalEcPublicJwk(key)
+        .then((canonical) => saPublicKeyFingerprint(canonical))
+        .then(
+          (fingerprint) => {
+            if (!cancelled) setComputed((prev) => ({ ...prev, [saId]: { key, fingerprint } }));
+          },
+          () => {
+            // An unparseable key never matches a paste.
+          },
+        );
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [keysSignature]);
 
-  const handleBulkRefresh = async () => {
-    setRefreshing(true);
+  const computedFingerprint = (group: BulkRefreshGroup): string | null => {
+    const entry = computed[group.serviceAccount.id];
+    return entry && entry.key === group.serviceAccount.ecdhPublicKey ? entry.fingerprint : null;
+  };
+
+  const handleRefreshGroup = async (group: BulkRefreshGroup) => {
+    const sa = group.serviceAccount;
+    const paste = pasted[sa.id] ?? "";
+    if (!fingerprintPasteMatches(paste, computedFingerprint(group))) return;
+    setRefreshingSaId(sa.id);
     let done = 0;
     try {
-      for (const row of bulkRows) {
-        const sa = serviceAccounts.find((s) => s.id === row.serviceAccountId);
-        if (!sa || !row.entryId) continue;
+      for (const row of group.grants) {
+        if (!row.entryId) continue;
         try {
           const result = await submitSaGrant({
             teamId,
             entryId: row.entryId,
             serviceAccount: sa,
-            // The selector only picks rows on the key the grant was wrapped to.
-            pastedFingerprint: null,
+            pastedFingerprint: paste,
             resolveKey: (version) => resolveTeamKey(teamId, version),
             onStepUp: inlineReauth.triggerOnStaleError,
             stepUpArg: undefined,
           });
-          if (result.kind === "stepUp") return;
+          if (result.kind === "stepUp") {
+            retryRef.current = () => handleRefreshGroup(group);
+            return;
+          }
           if (result.kind === "failed") {
             await toastApiError(result.res, tApi);
             continue;
@@ -71,16 +119,13 @@ export function TeamSaGrantsCard({ teamId }: { teamId: string }) {
           // This row stays invalidated; the next rows are still tried.
         }
       }
-      toast.success(t("saGrantBulkDone", { done, total: bulkRows.length }));
+      toast.success(t("saGrantBulkDone", { done, total: group.grants.length }));
+      setPasted((prev) => ({ ...prev, [sa.id]: "" }));
       await load();
     } finally {
-      setRefreshing(false);
+      setRefreshingSaId(null);
     }
   };
-
-  useEffect(() => {
-    retryRef.current = handleBulkRefresh;
-  });
 
   return (
     <div className="space-y-3" data-testid="team-sa-grants-card">
@@ -120,18 +165,46 @@ export function TeamSaGrantsCard({ teamId }: { teamId: string }) {
               </li>
             ))}
           </ul>
-          <div className="space-y-1">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handleBulkRefresh}
-              disabled={refreshing || bulkRows.length === 0}
-            >
-              {refreshing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {t("saGrantBulkRefresh", { count: bulkRows.length })}
-            </Button>
-            <p className="text-xs text-muted-foreground">{t("saGrantBulkHelp")}</p>
-          </div>
+          {groups.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs text-muted-foreground">{t("saGrantBulkHelp")}</p>
+              {groups.map((group) => {
+                const sa = group.serviceAccount;
+                const inputId = `sa-grant-bulk-fingerprint-${sa.id}`;
+                const paste = pasted[sa.id] ?? "";
+                const matches = fingerprintPasteMatches(paste, computedFingerprint(group));
+                return (
+                  <div key={sa.id} className="space-y-2 rounded-md border p-2" data-testid="team-sa-grant-bulk-group">
+                    <Label htmlFor={inputId} className="text-sm">
+                      {sa.name} — {t("saGrantPasteLabel")}
+                    </Label>
+                    <Input
+                      id={inputId}
+                      value={paste}
+                      onChange={(e) => setPasted((prev) => ({ ...prev, [sa.id]: e.target.value }))}
+                      placeholder={t("saGrantPastePlaceholder")}
+                      className="font-mono text-xs"
+                      autoComplete="off"
+                      spellCheck={false}
+                      disabled={refreshingSaId !== null}
+                    />
+                    {paste.trim() !== "" && !matches && (
+                      <p className="text-xs text-destructive">{t("saGrantPasteMismatch")}</p>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleRefreshGroup(group)}
+                      disabled={refreshingSaId !== null || !matches}
+                    >
+                      {refreshingSaId === sa.id && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                      {t("saGrantBulkRefresh", { count: group.grants.length })}
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </>
       )}
     </div>

@@ -4,13 +4,15 @@
  * CLI twin (cli/src/lib/crypto-sa-grant.ts) and the web implementation
  * (src/lib/crypto/crypto-sa-grant.ts) are both held to.
  *
- *   npx tsx scripts/generate-sa-grant-vectors.mjs          # write the file if absent
+ *   npx tsx scripts/generate-sa-grant-vectors.mjs          # write the file if absent; else sync its `reasons`
  *   npx tsx scripts/generate-sa-grant-vectors.mjs --fresh  # regenerate it with new random material
  *   npx tsx scripts/generate-sa-grant-vectors.mjs --check  # exit 1 when the file does not verify
  *
  * Uses the WEB implementation. The wrap is randomized (ephemeral key, salt,
  * IV), so an existing file is kept as the frozen vector and only verified;
- * the test suites re-derive everything from it.
+ * the test suites re-derive everything from it. `reasons` is not random: it is
+ * the adjudicator's reason vocabulary, which the CLI pins its own copy to
+ * (the CLI job never runs the root parity test), and a plain run rewrites it.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -29,6 +31,7 @@ import {
   openTeamEntryField,
 } from "../src/lib/crypto/crypto-team.ts";
 import { hexEncode } from "../src/lib/crypto/crypto-client.ts";
+import { SA_GRANT_REASON } from "../src/lib/team/sa-grant-status.ts";
 
 const OUTPUT = fileURLToPath(
   new URL("../cli/src/__tests__/fixtures/sa-grant-vectors.json", import.meta.url),
@@ -37,6 +40,8 @@ const OUTPUT = fileURLToPath(
 const PLAINTEXT = JSON.stringify({ title: "vector", username: "svc", password: "p@ss-w0rd" });
 
 const toHex = (bytes) => hexEncode(bytes);
+
+const REASONS = Object.values(SA_GRANT_REASON).sort();
 
 async function derive() {
   const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
@@ -92,6 +97,7 @@ async function derive() {
       itemKeyId: ctx.itemKeyId,
     },
     plaintext: PLAINTEXT,
+    reasons: REASONS,
     aad: {
       sg: toHex(buildSaGrantWrapAAD(ctx)),
       ov: toHex(buildTeamEntryAAD(ctx.teamId, ctx.entryId, "blob", itemKeyVersion)),
@@ -125,6 +131,7 @@ async function verify(v) {
   if ((await saPublicKeyFingerprint(v.recipientPublicKey)) !== v.recipientFingerprint) {
     throw new Error("fingerprint differs");
   }
+  if (JSON.stringify(v.reasons) !== JSON.stringify(REASONS)) throw new Error("reasons differ");
 }
 
 const args = new Set(process.argv.slice(2));
@@ -137,6 +144,11 @@ if (args.has("--check")) {
   }
 } else if (args.has("--fresh") || !existsSync(OUTPUT)) {
   const vectors = await derive();
+  await verify(vectors);
+  writeFileSync(OUTPUT, `${JSON.stringify(vectors, null, 2)}\n`);
+} else {
+  const vectors = JSON.parse(readFileSync(OUTPUT, "utf8"));
+  vectors.reasons = REASONS;
   await verify(vectors);
   writeFileSync(OUTPUT, `${JSON.stringify(vectors, null, 2)}\n`);
 }
