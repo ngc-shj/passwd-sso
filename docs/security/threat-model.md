@@ -20,7 +20,7 @@ Last updated: 2026-06-13
 | Passphrase verifier hash | High | DB (HMAC-peppered) |
 | Auth hash | High | DB (SHA-256 of HKDF-derived auth key) |
 | Session tokens | High | DB + cookie |
-| Extension bearer token | High | DB + chrome.storage.session (AES-256-GCM encrypted with ephemeral non-extractable key; blobs unreadable after SW restart) |
+| Extension bearer token | High | DB + chrome.storage.session (plain, so the connection survives an SW restart; DPoP-bound to a non-extractable key in IndexedDB; `TRUSTED_CONTEXTS` only) |
 | CLI OAuth refresh token | High | DB + `$XDG_DATA_HOME/passwd-sso/credentials` (JSON, mode 0o600) |
 | WebAuthn credentials | High | DB (public key + credential ID) |
 | Extension passkey private keys | Critical | Encrypted in DB entry blob (AES-256-GCM, wrapped by vault secret key) |
@@ -174,12 +174,12 @@ TB8: iOS Host App <-> AutoFill Extension (App Group + shared Keychain)
 | Team re-key pass (new ItemKey per entry after rotation) | I7 |
 | Sentry scrubbing | I4 |
 | Extension token lifecycle | S3, E4 |
-| Extension session encryption (AES-256-GCM, ephemeral non-extractable key) | I3 |
+| Extension `vaultSecretKey` wrapping (AES-256-GCM, ephemeral non-extractable key) and DPoP-bound bearer token | I3 |
 | Passkey bridge rpId validation (sender.tab.url) | S6 |
 
 ## 5. Residual Risks (Accepted)
 
-1. **Extension vault key persistence**: `token` and `vaultSecretKey` are AES-256-GCM encrypted with an ephemeral non-extractable `CryptoKey` held only in service worker memory before being written to `chrome.storage.session`. If the SW process is terminated, the in-memory key is lost and the stored ciphertext becomes permanently unreadable — re-authentication is required. Residual risk: the encrypted `vaultSecretKey` blob persists in storage while the browser session is active, but is readable only while the SW holds the in-memory ephemeral key. Bounded by browser session lifetime.
+1. **Extension session persistence**: `vaultSecretKey` is AES-256-GCM encrypted with an ephemeral non-extractable `CryptoKey` held only in service worker memory before being written to `chrome.storage.session`; if the SW process is terminated the key is lost, the ciphertext becomes unreadable and the vault re-locks (passphrase, not reconnect). The bearer `token` is stored **plain** so the connection survives an SW restart; the compensating control is DPoP sender-binding to a non-extractable key in IndexedDB, checked against the stored `cnfJkt` on hydrate. Residual risk: any trusted extension context (popup, options, offscreen) can read the token while its family is valid, and the `vaultSecretKey` ciphertext persists while the browser session is active (readable only while the SW holds the ephemeral key). Bounded by browser session lifetime and token TTL.
 
 2. **JavaScript GC non-determinism**: Secret key material in JS heap cannot be reliably zeroized. Mitigated by non-extractable CryptoKey usage and explicit clearing on lock events.
 

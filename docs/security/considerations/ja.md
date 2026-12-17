@@ -444,7 +444,7 @@ Client(valid時):
   してから `chrome.storage.session` に保存する（`token` は SW 終了を跨いで生存する
   必要があるため平文保存 — §14.2）。SW プロセスが終了すると `vaultSecretKey` の鍵は
   失われ、暗号化ブロブは読み取り不能となり保管庫が再ロックされる（接続は維持）。
-  ロック時は両フィールドを削除し、ブラウザ終了時は Chrome が自動クリアする。
+  ロック時は `vaultSecretKey` を削除し token は保持する（接続は維持）。ブラウザ終了時は Chrome が両方を自動クリアする。
   `autoLockMinutes` は保管庫自動ロックのアイドルタイマーとして時間的な補完制御を提供する。
 - 詳細な技術評価は `security-review.md` セクション 4（Crypto Primitives）を参照。
 
