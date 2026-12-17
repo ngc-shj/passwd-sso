@@ -41,7 +41,8 @@ export type SecretStoreErrorCode =
   | "INSECURE_DIRECTORY"
   | "WRITE_FAILED"
   | "WRITE_UNVERIFIED"
-  | "KEYCHAIN_ERROR";
+  | "KEYCHAIN_ERROR"
+  | "KEYCHAIN_NOT_INTERACTIVE";
 
 /** Named failure of the secret store. Messages never contain secret material. */
 export class SecretStoreError extends Error {
@@ -61,7 +62,17 @@ export const KEYCHAIN_ACCOUNT = "passwd-sso";
 const DEFAULT_SECURITY_BIN = "/usr/bin/security";
 const KEYCHAIN_SERVICE_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const BASE64URL_RE = /^[A-Za-z0-9_-]*$/;
+// `security` exits with the low byte of the OSStatus: errSecItemNotFound
+// (-25300) → 44, errSecInteractionNotAllowed (-25308) → 36.
 const SECURITY_ITEM_NOT_FOUND = 44;
+const SECURITY_INTERACTION_NOT_ALLOWED = 36;
+// errSecInteractionNotAllowed is what a plain ssh session gets for the login
+// keychain (a read prints nothing, so the exit code is the only signal); a
+// LaunchAgent in the user's GUI session does not.
+const KEYCHAIN_NOT_INTERACTIVE_MESSAGE =
+  "The login keychain cannot be used from this session (macOS: user interaction is not allowed), " +
+  "as in an ssh session. Run from the logged-in user's session (e.g. a LaunchAgent), " +
+  "unlock it first with `security unlock-keychain`, or use a file: reference.";
 
 export function parseSecretRef(ref: string): SecretRef {
   if (typeof ref === "string") {
@@ -253,6 +264,9 @@ export function createSecretStore(deps: SecretStoreDeps = {}): SecretStore {
     if (res.code === SECURITY_ITEM_NOT_FOUND || /could not be found/i.test(res.stderr)) {
       return null;
     }
+    if (res.code === SECURITY_INTERACTION_NOT_ALLOWED) {
+      throw new SecretStoreError("KEYCHAIN_NOT_INTERACTIVE", KEYCHAIN_NOT_INTERACTIVE_MESSAGE);
+    }
     if (res.code !== 0) {
       throw new SecretStoreError("KEYCHAIN_ERROR", `security find-generic-password failed (exit ${res.code}).`);
     }
@@ -268,6 +282,9 @@ export function createSecretStore(deps: SecretStoreDeps = {}): SecretStore {
     const flags = overwrite ? " -U" : "";
     const line = `add-generic-password${flags} -s ${service} -a ${KEYCHAIN_ACCOUNT} -X ${hex}\n`;
     const res = await runSecurity(["-i"], line);
+    if (res.code === SECURITY_INTERACTION_NOT_ALLOWED) {
+      throw new SecretStoreError("KEYCHAIN_NOT_INTERACTIVE", `${KEYCHAIN_NOT_INTERACTIVE_MESSAGE} Nothing was stored.`);
+    }
     if (res.code !== 0 || res.stderr.trim().length > 0) {
       throw new SecretStoreError("WRITE_FAILED", "The macOS security tool reported an error; nothing was stored.");
     }

@@ -156,6 +156,23 @@ describe("secret store: keychain backend", () => {
     expect(await store.read("keychain:svc.err")).toBeNull();
   });
 
+  it("names a keychain the session cannot use (ssh) on write, and stores nothing", async () => {
+    const store = darwin();
+    fake.setMode("noninteractive");
+    const err = await store.replace("keychain:svc.ssh", SECRET).then(() => null, (e: unknown) => e as SecretStoreError);
+    expect(err?.code).toBe("KEYCHAIN_NOT_INTERACTIVE");
+    expect(err?.message).toMatch(/LaunchAgent/);
+    fake.setMode("ok");
+    expect(await store.read("keychain:svc.ssh")).toBeNull();
+  });
+
+  it("names a keychain the session cannot use (ssh) on read", async () => {
+    const store = darwin();
+    await store.replace("keychain:svc.ssh-read", SECRET);
+    fake.setMode("noninteractive");
+    expect(await codeOf(store.read("keychain:svc.ssh-read"))).toBe("KEYCHAIN_NOT_INTERACTIVE");
+  });
+
   it("a silently dropped write (empty stderr, exit 0) is caught by the read-back", async () => {
     fake.setMode("drop");
     expect(await codeOf(darwin().create("keychain:svc.drop", SECRET))).toBe("WRITE_UNVERIFIED");

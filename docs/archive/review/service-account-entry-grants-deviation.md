@@ -76,3 +76,8 @@ Each fix below was red-proved on scratch copies (control first): the new cell fa
 
 - **D33 (S4)** — every stored fingerprint the UI shows is shortened to its first and last 8 hex (`displayFingerprint`); only the fingerprint of a JWK being pasted at registration is shown in full.
 - **D34 (N1)** — the group → label map for audit-action groups is one shared `AUDIT_ACTION_GROUP_LABEL` typed over every group, replacing three per-component copies.
+
+## Manual verification (E1/E2)
+
+- **E1/E2 run** — no longer blocked-deferred: run on z1mn on 2026-12-17, all steps pass. The server ran on the Linux host and was reached through an ssh reverse tunnel; the web-side steps were scripted with Playwright. E1-7 used the ssh-session write (errSecInteractionNotAllowed) instead of `security lock-keychain`, which would have locked the owner's real login keychain.
+- **D35 (M1)** — the keychain backend names errSecInteractionNotAllowed (`security` exit 36) as `KEYCHAIN_NOT_INTERACTIVE` with an actionable message, on read and on write.

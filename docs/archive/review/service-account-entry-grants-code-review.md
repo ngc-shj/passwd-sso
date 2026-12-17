@@ -357,7 +357,7 @@ Seed unavailable — no dispositions to record (all three experts).
 ## Environment Verification Report
 - E2E `e2e/tests/sa-entry-grant.spec.ts` (+ `teams.spec.ts`): **verified-local** — `npx playwright test --config e2e/playwright.config.ts --project=chromium e2e/tests/sa-entry-grant.spec.ts e2e/tests/teams.spec.ts` against a dev server on a scratch worktree and the `passwd_sso_e2e` database: 11 passed, including the new re-key → needs refresh → refresh (paste) → live legs. The global teardown's `audit_outbox` PENDING refusal is pre-existing and runs after the tests (no outbox worker on the E2E database; CI uses a fresh database per run).
 - Real-DB integration (`service-account-entry-grants`, `service-account-grant-routes`, `service-account-tenant-fk`): **verified-local** — `npm run test:integration -- service-account`: 3 files, 80 tests passed on a per-run scratch database.
-- Manual E1/E2 (macOS Keychain, launchd on z1mn): **blocked-deferred** — the Phase 1 plan's verification-environment constraint (Keychain and launchd exist only on macOS; this review runs on Linux). Steps and expected results are in `service-account-entry-grants-manual-test.md` (E2-2/E2-3 corrected in this round, T4).
+- Manual E1/E2 (macOS Keychain, launchd on z1mn): blocked-deferred in round 1; **run on 2026-12-17, all steps pass** (see Manual verification below and the results table in `service-account-entry-grants-manual-test.md`).
 
 ## Resolution Status
 
@@ -486,4 +486,13 @@ No findings. S4, T5, T6 and N3 tests each have a positive control; T7/T8 accurat
 The `review(3)` diff is three en message strings and review-doc wording. Checked by the orchestrator instead of a fourth agent round: each string rendered with `intl-messageformat` for counts 1 and 2 reads correctly; ja strings use `{count} 件` and need no plural form; full `vitest`, `eslint`, `next build` and the citation gate pass. No findings — review complete.
 
 ### Outstanding (not a review finding)
-Manual checks E1/E2 (macOS Keychain, LaunchAgent) remain blocked-deferred as recorded in the deviation log; they need a macOS host and are listed in `service-account-entry-grants-manual-test.md`.
+None — manual checks E1/E2 were run afterwards (next section).
+
+## Manual verification (E1/E2 on z1mn)
+
+All E1/E2 steps pass on macOS 26.6.2; results per step are in `service-account-entry-grants-manual-test.md`.
+
+### M1 [Minor] The keychain backend gave no usable reason when the session cannot reach the login keychain — Fixed
+- Observed: from a plain ssh session, `security` answers errSecInteractionNotAllowed for the login keychain — a write prints it and exits 36, a read prints nothing and exits 36. The CLI reported "security find-generic-password failed (exit 36)" for `run` and "The macOS security tool reported an error; nothing was stored." for `sa keygen`, so an operator testing an unattended setup over ssh had no hint that the same command works from the GUI session or a LaunchAgent. Behaviour was already fail-closed (nothing stored, nothing printed).
+- Fix: exit 36 on read or write is a named `KEYCHAIN_NOT_INTERACTIVE` error whose message names the cause and the three ways forward (the logged-in session / a LaunchAgent, `security unlock-keychain`, a `file:` ref). The fake `security` gains a `noninteractive` mode reproducing the observed exits; two cells (write stores nothing, read) red-proved by removing each branch. Re-run on z1mn over ssh: both commands print the new message; the GUI-session paths are unchanged.
+- The manual test's E1-5 now runs from the logged-in session and expects this refusal from ssh.

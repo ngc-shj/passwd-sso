@@ -6,6 +6,9 @@
  *   stderr  - writes to stderr, exits 0, stores nothing
  *   drop    - silent, exits 0, stores nothing
  *   wrong   - silent, exits 0, stores a different value
+ *   noninteractive - what the login keychain answers in a plain ssh session:
+ *             the write prints errSecInteractionNotAllowed and exits 36; a
+ *             read prints nothing and exits 36 (observed on macOS 26)
  */
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,6 +26,12 @@ let stdin = "";
 process.stdin.on("data", (d) => { stdin += d; });
 process.stdin.on("end", () => {
   fs.appendFileSync(dir + "/calls.jsonl", JSON.stringify({ args, stdin }) + "\\n");
+  if (mode === "noninteractive") {
+    if (args[0] === "-i") {
+      process.stderr.write("security: SecKeychainItemCreateFromContent (<default>): User interaction is not allowed.\\nadd-generic-password: returned -25308\\n");
+    }
+    process.exit(36);
+  }
   if (args[0] === "-i") {
     for (const line of stdin.split("\\n").filter(Boolean)) {
       const t = line.split(" ");
@@ -55,7 +64,7 @@ process.stdin.on("end", () => {
 export interface FakeSecurity {
   dir: string;
   bin: string;
-  setMode(mode: "ok" | "stderr" | "drop" | "wrong"): void;
+  setMode(mode: "ok" | "stderr" | "drop" | "wrong" | "noninteractive"): void;
   calls(): { args: string[]; stdin: string }[];
   cleanup(): void;
 }
