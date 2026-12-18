@@ -141,6 +141,16 @@ export function validateSessionTokenHmacKey(): void {
   getSessionCacheHmacKey();
 }
 
+/**
+ * A 32-byte key for another server-side keyed hash, derived from the session
+ * token HMAC key under its own HKDF info so the two never share key bytes.
+ * It inherits that key's configuration policy: dedicated key in production,
+ * V1 fallback only outside it.
+ */
+export function deriveSessionKeyedSubkey(info: string): Buffer {
+  return Buffer.from(crypto.hkdfSync("sha256", getSessionCacheHmacKey(), "", info, 32));
+}
+
 // Test-only reset for vi.resetModules-style tests. NEVER export from any
 // index barrel — keep file-local export so production code cannot reach it.
 export function _resetSubkeyCacheForTests(): void {

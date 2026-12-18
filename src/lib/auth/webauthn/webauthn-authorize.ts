@@ -216,8 +216,13 @@ export async function authorizeWebAuthn(
   // Users without email should not authenticate via passkey
   if (!storedCredential.user.email) return null;
 
-  // Include PRF-wrapped vault key if the credential supports PRF
+  // Include PRF-wrapped vault key if the credential supports PRF. Sign-in
+  // requests only the RP-global (v1) salt (neither sign-in options route
+  // offers per-credential salts before the assertion), so a v2 credential's
+  // PRF result here was evaluated under the wrong salt and cannot unwrap its
+  // key: handing the key over would only make the auto-unlock fail visibly.
   const prf =
+    !storedCredential.prfSalt &&
     storedCredential.prfSupported &&
     storedCredential.prfEncryptedSecretKey &&
     storedCredential.prfSecretKeyIv &&

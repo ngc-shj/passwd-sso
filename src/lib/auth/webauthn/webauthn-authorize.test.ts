@@ -89,6 +89,7 @@ const mockStoredCredential = {
   prfEncryptedSecretKey: null,
   prfSecretKeyIv: null,
   prfSecretKeyAuthTag: null,
+  prfSalt: null,
   user: { id: "user-1", email: "test@example.com", name: "Test User" },
 };
 
@@ -326,6 +327,13 @@ describe("authorizeWebAuthn", () => {
         prfSecretKeyAuthTag: "auth-tag-hex",
       },
     });
+  });
+
+  it("omits PRF data for a v2 credential, whose sign-in PRF result was evaluated under the RP-global salt", async () => {
+    mockPrismaFindFirst.mockResolvedValue({ ...mockStoredCredentialWithPrf, prfSalt: "a".repeat(64) });
+    const result = await authorizeWebAuthn(validCredentials);
+    expect(result).toMatchObject({ id: "user-1", credentialRowId: "cred-uuid-1" });
+    expect(result!.prf).toBeUndefined();
   });
 
   it("omits PRF data when credential does not support PRF", async () => {

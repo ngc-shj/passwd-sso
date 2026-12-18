@@ -53,9 +53,11 @@ Browser -> navigator.credentials.get(allowCredentials:[]) -> authenticator
 
 [Sign-in: Email + Security Key (non-discoverable)]
 Browser -> POST /api/auth/passkey/options/email {email}
-  -> server returns allowCredentials (user's credential IDs or dummy for unknown email)
+  -> server returns allowCredentials (user's credential IDs, or stand-ins keyed
+     on the email for an unknown one; no transports, v1 PRF salt only)
   -> navigator.credentials.get(allowCredentials:[...]) -> authenticator
   -> POST /api/auth/passkey/verify -> session established
+  -> PRF output (v1 credentials) -> vault auto-unlock via in-memory hand-off
 
 [Sign-in: Magic Link]
 Browser -> POST /api/auth/[...nextauth] (email provider)
