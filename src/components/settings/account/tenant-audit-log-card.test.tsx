@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
 if (typeof globalThis.ResizeObserver === "undefined") {
@@ -98,7 +98,33 @@ vi.mock("@/components/breakglass/breakglass-grant-list", () => ({
   BreakGlassGrantList: () => <div data-testid="breakglass-grant-list" />,
 }));
 
+// Native <select> stand-in. Radix renders no closed options in jsdom, so each
+// select takes its trigger's id: the Label htmlFor association then names it,
+// and a test can tell the team filter from the scope select, whose own TEAM
+// item renders the same "scopeTeam" text as the team filter's label.
+vi.mock("@/components/ui/select", async () => {
+  const React = await import("react");
+  const SelectTrigger = (_: { id?: string; className?: string; children?: React.ReactNode }) => null;
+  return {
+    Select: ({ children, value, onValueChange }: { children: React.ReactNode; value: string; onValueChange?: (v: string) => void }) => {
+      const parts = React.Children.toArray(children) as React.ReactElement<{ id?: string; children?: React.ReactNode }>[];
+      const trigger = parts.find((c) => c.type === SelectTrigger);
+      const content = parts.filter((c) => c.type !== SelectTrigger);
+      return (
+        <select id={trigger?.props.id} value={value} onChange={(e) => onValueChange?.(e.target.value)}>
+          {content}
+        </select>
+      );
+    },
+    SelectTrigger,
+    SelectValue: () => null,
+    SelectContent: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+    SelectItem: ({ value, children }: { value: string; children: React.ReactNode }) => <option value={value}>{children}</option>,
+  };
+});
+
 import { TenantAuditLogCard } from "./tenant-audit-log-card";
+import { API_PATH } from "@/lib/constants";
 
 const baseHookReturn = {
   logs: [],
@@ -141,6 +167,18 @@ describe("TenantAuditLogCard", () => {
     mockUseAuditLogs.mockReturnValue(baseHookReturn);
   });
 
+  // Teams only for the tenant teams endpoint, so a card reading another
+  // endpoint renders no team filter.
+  function serveTenantTeams(teams: unknown[]) {
+    mockFetch.mockImplementation((url: string) =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve(url === API_PATH.TENANT_TEAMS ? teams : []),
+      }),
+    );
+  }
+
   it("renders the logs variant with title and filters", async () => {
     render(<TenantAuditLogCard variant="logs" />);
     await waitFor(() => {
@@ -160,13 +198,27 @@ describe("TenantAuditLogCard", () => {
     expect(screen.getByTestId("breakglass-grant-list")).toBeInTheDocument();
   });
 
-  it("hides team filter select when teams list is empty", async () => {
+  it("hides the team filter when the tenant has no teams", async () => {
+    serveTenantTeams([]);
     render(<TenantAuditLogCard variant="logs" />);
-    await waitFor(() => {
-      // Only scope label/actorType label should show. The team-scope select
-      // requires teams.length > 0 AND scopeFilter !== TENANT.
-      expect(screen.getByText("scopeLabel")).toBeInTheDocument();
-    });
+    await screen.findByRole("combobox", { name: "scopeLabel" });
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledWith(API_PATH.TENANT_TEAMS));
+    expect(screen.queryByRole("combobox", { name: "scopeTeam" })).not.toBeInTheDocument();
+  });
+
+  it("offers every tenant team in the team filter, labelled by name and slug", async () => {
+    serveTenantTeams([
+      { id: "t-1", name: "Ops", slug: "ops" },
+      { id: "t-2", name: "Ops", slug: "ops-eu" },
+    ]);
+    render(<TenantAuditLogCard variant="logs" />);
+
+    const filter = await screen.findByRole("combobox", { name: "scopeTeam" });
+    expect(within(filter).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "scopeAllTeams",
+      "Ops (ops)",
+      "Ops (ops-eu)",
+    ]);
   });
 
   describe("member activity deep link", () => {

@@ -3093,6 +3093,20 @@
         }
       }
     },
+    "src/app/api/tenant/teams/route.ts": {
+      "kind": "api-session-required",
+      "methods": [
+        "GET"
+      ],
+      "auth": [
+        "session"
+      ],
+      "sessionPasskeyGate": {
+        "GET": {
+          "value": "gated"
+        }
+      }
+    },
     "src/app/api/tenant/webhooks/[webhookId]/route.ts": {
       "kind": "api-session-required",
       "methods": [

@@ -46,7 +46,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { API_PATH, apiPath } from "@/lib/constants";
+import { apiPath } from "@/lib/constants";
+import { tenantTeamOptionLabel, useTenantTeamOptions } from "@/hooks/team/use-tenant-team-options";
 import { MAX_SA_TOKEN_EXPIRY_DAYS, SA_TOKEN_ISSUABLE_SCOPES } from "@/lib/constants/auth/service-account";
 import { formatDateTime } from "@/lib/format/format-datetime";
 import { ScopeBadges } from "@/components/settings/developer/scope-badges";
@@ -110,7 +111,7 @@ export function ServiceAccountCard() {
   // The binding decides which team's entries the SA can be granted; it is set
   // at creation only (serviceAccountCreateSchema).
   const [createTeamId, setCreateTeamId] = useState(NO_TEAM);
-  const [teams, setTeams] = useState<{ id: string; name: string }[]>([]);
+  const { teams, loadFailed: teamsLoadFailed } = useTenantTeamOptions();
 
   // Edit SA dialog
   const [editOpen, setEditOpen] = useState(false);
@@ -179,27 +180,6 @@ export function ServiceAccountCard() {
   useEffect(() => {
     fetchAccounts();
   }, [fetchAccounts]);
-
-  // Teams the admin belongs to in this tenant, as binding targets.
-  useEffect(() => {
-    (async () => {
-      try {
-        const res = await fetchApi(API_PATH.TEAMS);
-        if (!res.ok) return;
-        const data: unknown = await res.json();
-        if (!Array.isArray(data)) return;
-        setTeams(
-          data
-            .filter((team): team is { id: string; name: string; isCrossTenant?: boolean } =>
-              typeof team?.id === "string" && typeof team?.name === "string")
-            .filter((team) => !team.isCrossTenant)
-            .map(({ id, name }) => ({ id, name })),
-        );
-      } catch {
-        // best-effort — leave teams empty
-      }
-    })();
-  }, []);
 
   const fetchTokens = useCallback(async (saId: string) => {
     setTokenLoading((prev) => new Set(prev).add(saId));
@@ -960,11 +940,14 @@ export function ServiceAccountCard() {
                   <SelectItem value={NO_TEAM}>{t("saTeamNone")}</SelectItem>
                   {teams.map((team) => (
                     <SelectItem key={team.id} value={team.id}>
-                      {team.name}
+                      {tenantTeamOptionLabel(team)}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              {teamsLoadFailed && (
+                <p className="text-xs text-destructive">{t("saTeamsLoadFailed")}</p>
+              )}
               <p className="text-xs text-muted-foreground">{t("saTeamHelp")}</p>
             </div>
           </div>

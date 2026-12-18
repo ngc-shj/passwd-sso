@@ -171,3 +171,26 @@ Entry grants (PR `#1115`) are offered only to service accounts bound to the entr
 - **CF1 (from T13/T14):** whether the audit-card native-select mock forwards the trigger's accessible name as planned. This can only be checked by building the test.
   - Anti-Deferral: worst case, the audit-card assertions are vacuous; likelihood, low, given the SA-card precedent; cost to fix, under 30 minutes.
   - Settled in Phase 2 by red-proving the "always render the team filter" and "drop the slug" mutants against the built test.
+
+## Implementation Checklist
+
+Files:
+- `src/app/api/tenant/teams/route.ts` (new, C4) and `route.test.ts` (new)
+- `src/hooks/team/use-tenant-team-options.ts` (new) and `.test.ts` (new): the C4 fetch and the `name (slug)` label, shared by both consumers
+- `src/components/settings/developer/service-account-card.tsx` and `.test.tsx` (C1, C2 badge)
+- `src/components/settings/account/tenant-audit-log-card.tsx` and `.test.tsx` (adjacent fix, label association)
+- `src/app/api/tenant/service-accounts/route.ts` and `route.test.ts` (C2)
+- `src/lib/constants/auth/api-path.ts` (`TENANT_TEAMS`)
+- `scripts/checks/route-policy-manifest.json`, `docs/security/route-policy-matrix.md` (regenerated), `CLAUDE.md` (Tenant Admin table)
+- `messages/{en,ja}/MachineIdentity.json`, `messages/{en,ja}/Team.json` (C3)
+- `src/__tests__/db-integration/tenant-teams-route.integration.test.ts` (new)
+- `e2e/tests/sa-entry-grant.spec.ts`
+
+Reused:
+- `requireTenantMember` / `hasTenantPermission` (`src/lib/auth/access/tenant-auth.ts`)
+- `withTenantRls`, `withRequestLog`, `forbidden` / `unauthorized` / `handleAuthError`
+- `fetchApi`, `API_PATH`
+- the native-select mock shape from `admin-scope-selector.test.tsx`
+- `createTestContext` / `assertRlsApplies` from the integration helpers
+
+Consumers of `API_PATH.TEAMS` (`git grep -n "API_PATH.TEAMS" -- src`): only the two tenant-admin pickers move to C4. `use-tenant-team-list`, `team-create-dialog` and the sidebar remain membership-scoped by design.

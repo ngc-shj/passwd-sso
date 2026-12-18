@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import {
@@ -29,7 +29,7 @@ import {
   apiPath,
   API_PATH,
 } from "@/lib/constants";
-import { fetchApi } from "@/lib/url-helpers";
+import { tenantTeamOptionLabel, useTenantTeamOptions } from "@/hooks/team/use-tenant-team-options";
 import { usePathname, useRouter } from "@/i18n/navigation";
 import { UUID_RE } from "@/lib/constants/app";
 import { parseLocalDate } from "@/lib/format/format-datetime";
@@ -88,7 +88,9 @@ export function TenantAuditLogCard({ variant }: TenantAuditLogCardProps) {
   const [grantRefreshTrigger, setGrantRefreshTrigger] = useState(0);
   const [scopeFilter, setScopeFilter] = useState<"ALL" | "TENANT" | "TEAM">("ALL");
   const [teamFilter, setTeamFilter] = useState<string>("");
-  const [teams, setTeams] = useState<{ id: string; name: string }[]>([]);
+  // Every team of the tenant, not only the admin's memberships: the log shows
+  // rows of teams the admin is not a member of.
+  const { teams } = useTenantTeamOptions();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -104,19 +106,6 @@ export function TenantAuditLogCard({ variant }: TenantAuditLogCardProps) {
 
   const actionGroups = useMemo(() => buildActionGroups(scopeFilter), [scopeFilter]);
 
-  // Fetch teams list once on mount
-  useEffect(() => {
-    (async () => {
-      try {
-        const res = await fetchApi(API_PATH.TEAMS);
-        if (!res.ok) return;
-        const data: { id: string; name: string }[] = await res.json();
-        if (Array.isArray(data)) setTeams(data);
-      } catch {
-        // best-effort — leave teams empty
-      }
-    })();
-  }, []);
 
   const buildExtraParams = useCallback(() => {
     const params = new URLSearchParams();
@@ -249,7 +238,7 @@ export function TenantAuditLogCard({ variant }: TenantAuditLogCardProps) {
             <div className="space-y-3">
               <div className="flex flex-wrap gap-3 items-end">
                 <div className="space-y-1">
-                  <Label className="text-xs">{t("scopeLabel")}</Label>
+                  <Label htmlFor="tenant-audit-scope" className="text-xs">{t("scopeLabel")}</Label>
                   <Select
                     value={scopeFilter}
                     onValueChange={(v) => {
@@ -259,7 +248,7 @@ export function TenantAuditLogCard({ variant }: TenantAuditLogCardProps) {
                       clearActions();
                     }}
                   >
-                    <SelectTrigger className="w-[140px]">
+                    <SelectTrigger id="tenant-audit-scope" className="w-[140px]">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -271,19 +260,19 @@ export function TenantAuditLogCard({ variant }: TenantAuditLogCardProps) {
                 </div>
                 {(scopeFilter === "TEAM" || scopeFilter === "ALL") && teams.length > 0 && (
                   <div className="space-y-1">
-                    <Label className="text-xs">{t("scopeTeam")}</Label>
+                    <Label htmlFor="tenant-audit-team" className="text-xs">{t("scopeTeam")}</Label>
                     <Select
                       value={teamFilter || "__all__"}
                       onValueChange={(v) => setTeamFilter(v === "__all__" ? "" : v)}
                     >
-                      <SelectTrigger className="w-[180px]">
+                      <SelectTrigger id="tenant-audit-team" className="w-[180px]">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="__all__">{t("scopeAllTeams")}</SelectItem>
                         {teams.map((team) => (
                           <SelectItem key={team.id} value={team.id}>
-                            {team.name}
+                            {tenantTeamOptionLabel(team)}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -291,9 +280,9 @@ export function TenantAuditLogCard({ variant }: TenantAuditLogCardProps) {
                   </div>
                 )}
                 <div className="space-y-1">
-                  <Label className="text-xs">{t("actorTypeLabel")}</Label>
+                  <Label htmlFor="tenant-audit-actor-type" className="text-xs">{t("actorTypeLabel")}</Label>
                   <Select value={actorTypeFilter} onValueChange={setActorTypeFilter}>
-                    <SelectTrigger className="w-[180px]">
+                    <SelectTrigger id="tenant-audit-actor-type" className="w-[180px]">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

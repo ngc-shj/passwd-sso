@@ -1,0 +1,59 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { renderHook, waitFor } from "@testing-library/react";
+import { API_PATH } from "@/lib/constants";
+
+const { mockFetchApi } = vi.hoisted(() => ({ mockFetchApi: vi.fn() }));
+
+vi.mock("@/lib/url-helpers", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/url-helpers")>()),
+  fetchApi: mockFetchApi,
+}));
+
+import { tenantTeamOptionLabel, useTenantTeamOptions } from "./use-tenant-team-options";
+
+const OPS = { id: "team-1", name: "Ops", slug: "ops" };
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status });
+}
+
+describe("useTenantTeamOptions", () => {
+  beforeEach(() => {
+    mockFetchApi.mockReset();
+  });
+
+  it("loads the tenant's teams from the tenant teams endpoint", async () => {
+    mockFetchApi.mockImplementation(async () => json([OPS]));
+    const { result } = renderHook(() => useTenantTeamOptions());
+
+    await waitFor(() => expect(result.current.teams).toEqual([OPS]));
+    expect(result.current.loadFailed).toBe(false);
+    expect(mockFetchApi).toHaveBeenCalledWith(API_PATH.TENANT_TEAMS);
+  });
+
+  it("drops elements that are not team options", async () => {
+    mockFetchApi.mockImplementation(async () => json([OPS, { id: "team-2", name: "No slug" }, null]));
+    const { result } = renderHook(() => useTenantTeamOptions());
+
+    await waitFor(() => expect(result.current.teams).toEqual([OPS]));
+  });
+
+  it.each([
+    ["a non-ok response", async () => json({ error: "FORBIDDEN" }, 403)],
+    ["a non-array body", async () => json({ teams: [OPS] })],
+    ["a network error", async () => { throw new TypeError("network"); }],
+  ])("reports a failed load on %s", async (_case, impl) => {
+    mockFetchApi.mockImplementation(impl);
+    const { result } = renderHook(() => useTenantTeamOptions());
+
+    await waitFor(() => expect(result.current.loadFailed).toBe(true));
+    expect(result.current.teams).toEqual([]);
+  });
+});
+
+describe("tenantTeamOptionLabel", () => {
+  it("labels a team by name and slug", () => {
+    expect(tenantTeamOptionLabel(OPS)).toBe("Ops (ops)");
+  });
+});
