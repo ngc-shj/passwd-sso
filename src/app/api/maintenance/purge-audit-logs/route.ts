@@ -9,6 +9,9 @@
  * outright rather than falling back to the request-supplied retentionDays
  * (an operator-token holder must not be able to override a tenant's
  * explicit "never delete" policy).
+ * The deletion, the tenant's purge watermark (recorded by audit_log_purge) and
+ * the AUDIT_LOG_PURGE audit row commit in one transaction: a crash between
+ * them cannot leave audit rows deleted with no record of who deleted them.
  * Authenticated via per-operator op_* token (mint via /dashboard/tenant/operator-tokens).
  *
  * Body: { retentionDays?: number, dryRun?: boolean }
@@ -21,7 +24,7 @@ import { parseBody } from "@/lib/http/parse-body";
 import { verifyAdminToken } from "@/lib/auth/tokens/admin-token";
 import { createRateLimiter } from "@/lib/security/rate-limit";
 import { checkRateLimitOrFail } from "@/lib/security/rate-limit-audit";
-import { logAuditAsync, tenantAuditBase } from "@/lib/audit/audit";
+import { logAuditAsync, logAuditInTx, tenantAuditBase, type AuditLogParams } from "@/lib/audit/audit";
 import { AUDIT_ACTION, ACTOR_TYPE } from "@/lib/constants/audit/audit";
 import { AUDIT_METADATA_KEY } from "@/lib/constants";
 import { withBypassRls } from "@/lib/tenant-rls";
@@ -55,10 +58,15 @@ type PurgeResult =
   | { ok: true; purged: number }
   | { ok: false; reason: "RETENTION_INDEFINITE" };
 
+/**
+ * `audit` is the AUDIT_LOG_PURGE entry for a real purge, completed with the
+ * count and watermark inside the purging transaction; a dry run does not use it.
+ */
 async function purgeForTenant(
   tenantId: string,
   retentionDays: number,
   dryRun: boolean,
+  audit: (purged: number, purgedUpToSeq: string) => AuditLogParams,
 ): Promise<PurgeResult> {
   const tenant = await withBypassRls(prisma, async (tx) =>
     tx.tenant.findUnique({
@@ -94,12 +102,18 @@ async function purgeForTenant(
   // C13: audit_logs DELETE is revoked from passwd_app; route through the
   // SECURITY DEFINER function so retention purges (legitimate operation)
   // still work while rogue UPDATE/DELETE attempts via app-role SQL fail.
-  const rows = await withBypassRls(prisma, async (tx) =>
-    tx.$queryRaw<Array<{ rows_deleted: number }>>`
+  const purged = await withBypassRls(prisma, async (tx) => {
+    const rows = await tx.$queryRaw<Array<{ rows_deleted: number }>>`
       SELECT audit_log_purge(${tenantId}::uuid, ${tenantCutoff}::timestamptz) AS rows_deleted
-    `,
-  BYPASS_GRANT.AUDIT_LOG_MAINTENANCE_ACCESS);
-  return { ok: true, purged: rows[0]?.rows_deleted ?? 0 };
+    `;
+    const deleted = rows[0]?.rows_deleted ?? 0;
+    const anchors = await tx.$queryRaw<Array<{ purged_up_to_seq: bigint }>>`
+      SELECT purged_up_to_seq FROM audit_chain_anchors WHERE tenant_id = ${tenantId}::uuid
+    `;
+    await logAuditInTx(tx, tenantId, audit(deleted, String(anchors[0]?.purged_up_to_seq ?? 0)));
+    return deleted;
+  }, BYPASS_GRANT.AUDIT_LOG_PURGE);
+  return { ok: true, purged };
 }
 
 async function handlePOST(req: NextRequest) {
@@ -132,7 +146,20 @@ async function handlePOST(req: NextRequest) {
   // Scope purge to the operator-token's bound tenant. Without this,
   // a tenant-A admin who mints an op_* token can erase audit evidence
   // in every other tenant — a cross-tenant anti-forensics vector.
-  const purgeResult = await purgeForTenant(auth.tenantId, retentionDays, dryRun);
+  const purgeResult = await purgeForTenant(auth.tenantId, retentionDays, dryRun, (purged, purgedUpToSeq) => ({
+    ...tenantAuditBase(req, auth.subjectUserId, auth.tenantId),
+    actorType: ACTOR_TYPE.HUMAN,
+    action: AUDIT_ACTION.AUDIT_LOG_PURGE,
+    metadata: {
+      tokenSubjectUserId: auth.subjectUserId,
+      tokenId: auth.tokenId,
+      [AUDIT_METADATA_KEY.PURGED_COUNT]: purged,
+      retentionDays,
+      targetTable: "auditLog",
+      scopedTenantId: auth.tenantId,
+      purgedUpToSeq,
+    },
+  }));
 
   if (!purgeResult.ok) {
     // Tenant has auditLogRetentionDays = NULL (keep forever) — reject
@@ -159,20 +186,6 @@ async function handlePOST(req: NextRequest) {
     });
     return NextResponse.json({ purged: 0, matched: totalPurged, dryRun: true });
   }
-
-  await logAuditAsync({
-    ...tenantAuditBase(req, auth.subjectUserId, auth.tenantId),
-    actorType: ACTOR_TYPE.HUMAN,
-    action: AUDIT_ACTION.AUDIT_LOG_PURGE,
-    metadata: {
-      tokenSubjectUserId: auth.subjectUserId,
-      tokenId: auth.tokenId,
-      [AUDIT_METADATA_KEY.PURGED_COUNT]: totalPurged,
-      retentionDays,
-      targetTable: "auditLog",
-      scopedTenantId: auth.tenantId,
-    },
-  });
 
   return NextResponse.json({ purged: totalPurged });
 }

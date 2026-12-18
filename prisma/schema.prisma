@@ -1253,6 +1253,11 @@ model AuditChainAnchor {
   epoch              Int?      @default(1) @map("epoch")
   publishPausedUntil DateTime? @map("publish_paused_until") @db.Timestamptz(3)
   lastPublishedAt    DateTime? @map("last_published_at") @db.Timestamptz(3)
+  // Retention purge watermark: every chained row up to purgedUpToSeq was
+  // removed by audit_log_purge, and purgedUpToHash is that last row's
+  // event_hash — the seed verification resumes from. 0 / null = nothing purged.
+  purgedUpToSeq      BigInt    @default(0) @map("purged_up_to_seq")
+  purgedUpToHash     Bytes?    @map("purged_up_to_hash")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 

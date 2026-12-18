@@ -14,6 +14,7 @@ const {
   mockCheck,
   mockCreateRateLimiter,
   mockLogAudit,
+  mockLogAuditInTx,
   mockWithBypassRls,
 } = vi.hoisted(() => {
   const mockCheck = vi.fn().mockResolvedValue({ allowed: true });
@@ -29,6 +30,7 @@ const {
     mockCheck,
     mockCreateRateLimiter: vi.fn(() => ({ check: mockCheck, clear: vi.fn() })),
     mockLogAudit: vi.fn(),
+    mockLogAuditInTx: vi.fn(),
     mockWithBypassRls: vi.fn(
       async (prisma: unknown, fn: (tx: unknown) => unknown, _purpose?: unknown) => fn(prisma),
     ),
@@ -50,6 +52,7 @@ vi.mock("@/lib/security/rate-limit", () => ({
 }));
 vi.mock("@/lib/audit/audit", () => ({
   logAuditAsync: mockLogAudit,
+  logAuditInTx: mockLogAuditInTx,
   tenantAuditBase: (_req: unknown, userId: string, tenantId: string) => ({
     scope: "TENANT",
     userId,
@@ -69,6 +72,20 @@ vi.mock("@/lib/auth/access/maintenance-auth", () => ({
 
 import { POST } from "./route";
 import { MS_PER_DAY } from "@/lib/constants/time";
+import { BYPASS_GRANT } from "@/lib/tenant-rls-grants";
+
+const sqlOf = (call: unknown[]) => (call[0] as TemplateStringsArray).join("?");
+/** The audit_log_purge() calls, as opposed to the watermark read after them. */
+const purgeCalls = () => mockQueryRaw.mock.calls.filter((c) => sqlOf(c).includes("audit_log_purge"));
+
+/** audit_log_purge answers `deleted`; the anchor read answers the watermark. */
+function stubPurge(deleted: number, purgedUpToSeq = 0n) {
+  mockQueryRaw.mockImplementation(async (strings: TemplateStringsArray) =>
+    strings.join("?").includes("audit_log_purge")
+      ? [{ rows_deleted: deleted }]
+      : [{ purged_up_to_seq: purgedUpToSeq }],
+  );
+}
 
 const SUBJECT_USER_ID = "660e8400-e29b-41d4-a716-446655440001";
 const TOKEN_ID = "op-token-id-1";
@@ -124,7 +141,7 @@ describe("POST /api/maintenance/purge-audit-logs", () => {
     // override this to null.
     mockTenantFindUnique.mockResolvedValue({ auditLogRetentionDays: 365 });
     mockDeleteMany.mockResolvedValue({ count: 0 });
-    mockQueryRaw.mockResolvedValue([{ rows_deleted: 0 }]);
+    stubPurge(0);
     mockCount.mockResolvedValue(0);
   });
 
@@ -231,7 +248,7 @@ describe("POST /api/maintenance/purge-audit-logs", () => {
     mockVerifyAdminToken.mockResolvedValue({ ok: true, auth: VALID_AUTH });
     mockTenantFindUnique.mockResolvedValue({ auditLogRetentionDays: 365 });
     mockDeleteMany.mockResolvedValueOnce({ count: 20 });
-    mockQueryRaw.mockResolvedValueOnce([{ rows_deleted: 20 }]);
+    stubPurge(20);
 
     const req = createRequest({}, VALID_OP_TOKEN);
     const res = await POST(req);
@@ -246,9 +263,9 @@ describe("POST /api/maintenance/purge-audit-logs", () => {
     );
     // The single deleteMany must include tenantId = auth.tenantId.
     // C13: real purge uses $queryRaw(audit_log_purge) now; deleteMany is not called.
-    expect(mockQueryRaw).toHaveBeenCalledTimes(1);
+    expect(purgeCalls()).toHaveLength(1);
     // $queryRaw tagged-template: args[0]=strings, args[1]=tenantId, args[2]=cutoff
-    expect(mockQueryRaw.mock.calls[0][1]).toBe(TENANT_ID);
+    expect(purgeCalls()[0][1]).toBe(TENANT_ID);
   });
 
   it("returns 0 when the bound tenant no longer exists", async () => {
@@ -268,12 +285,10 @@ describe("POST /api/maintenance/purge-audit-logs", () => {
     mockVerifyAdminToken.mockResolvedValue({ ok: true, auth: VALID_AUTH });
     mockTenantFindUnique.mockResolvedValue({ auditLogRetentionDays: 365 });
     mockDeleteMany.mockResolvedValue({ count: 0 });
-    mockQueryRaw.mockResolvedValue([{ rows_deleted: 0 }]);
-
     const req = createRequest({}, VALID_OP_TOKEN);
     await POST(req);
 
-    const cutoff = mockQueryRaw.mock.calls[0][2] as Date;
+    const cutoff = purgeCalls()[0][2] as Date;
     const expectedDate = new Date(Date.now() - 365 * MS_PER_DAY);
     expect(Math.abs(cutoff.getTime() - expectedDate.getTime())).toBeLessThan(5000);
   });
@@ -282,12 +297,10 @@ describe("POST /api/maintenance/purge-audit-logs", () => {
     mockVerifyAdminToken.mockResolvedValue({ ok: true, auth: VALID_AUTH });
     mockTenantFindUnique.mockResolvedValue({ auditLogRetentionDays: 730 });
     mockDeleteMany.mockResolvedValue({ count: 0 });
-    mockQueryRaw.mockResolvedValue([{ rows_deleted: 0 }]);
-
     const req = createRequest({ retentionDays: 365 }, VALID_OP_TOKEN);
     await POST(req);
 
-    const cutoff = mockQueryRaw.mock.calls[0][2] as Date;
+    const cutoff = purgeCalls()[0][2] as Date;
     const expected730 = new Date(Date.now() - 730 * MS_PER_DAY);
     expect(Math.abs(cutoff.getTime() - expected730.getTime())).toBeLessThan(5000);
   });
@@ -296,12 +309,10 @@ describe("POST /api/maintenance/purge-audit-logs", () => {
     mockVerifyAdminToken.mockResolvedValue({ ok: true, auth: VALID_AUTH });
     mockTenantFindUnique.mockResolvedValue({ auditLogRetentionDays: 90 });
     mockDeleteMany.mockResolvedValue({ count: 0 });
-    mockQueryRaw.mockResolvedValue([{ rows_deleted: 0 }]);
-
     const req = createRequest({ retentionDays: 730 }, VALID_OP_TOKEN);
     await POST(req);
 
-    const cutoff = mockQueryRaw.mock.calls[0][2] as Date;
+    const cutoff = purgeCalls()[0][2] as Date;
     const expected730 = new Date(Date.now() - 730 * MS_PER_DAY);
     expect(Math.abs(cutoff.getTime() - expected730.getTime())).toBeLessThan(5000);
   });
@@ -375,16 +386,17 @@ describe("POST /api/maintenance/purge-audit-logs", () => {
 
   // ─── Audit ────────────────────────────────────────────────
 
-  it("logs audit with HUMAN actorType and token fields on successful purge", async () => {
+  it("logs audit with HUMAN actorType, token fields and the watermark on successful purge", async () => {
     mockVerifyAdminToken.mockResolvedValue({ ok: true, auth: VALID_AUTH });
     mockTenantFindUnique.mockResolvedValue({ auditLogRetentionDays: 365 });
-    mockDeleteMany.mockResolvedValueOnce({ count: 5 });
-    mockQueryRaw.mockResolvedValueOnce([{ rows_deleted: 5 }]);
+    stubPurge(5, 42n);
 
     const req = createRequest({}, VALID_OP_TOKEN);
     await POST(req);
 
-    expect(mockLogAudit).toHaveBeenCalledWith(
+    expect(mockLogAuditInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      TENANT_ID,
       expect.objectContaining({
         scope: "TENANT",
         action: "AUDIT_LOG_PURGE",
@@ -398,15 +410,45 @@ describe("POST /api/maintenance/purge-audit-logs", () => {
           retentionDays: 365,
           targetTable: "auditLog",
           scopedTenantId: TENANT_ID,
+          purgedUpToSeq: "42",
         }),
       }),
     );
+    expect(mockLogAudit).not.toHaveBeenCalled();
 
     // Strict shape: legacy / mis-implying fields must not appear
-    const metadata = mockLogAudit.mock.calls[0][0].metadata;
+    const metadata = mockLogAuditInTx.mock.calls[0][2].metadata;
     expect(metadata.operatorId).toBeUndefined();
     expect(metadata.authPath).toBeUndefined();
     expect(metadata.systemWide).toBeUndefined();
+  });
+
+  it("writes the purge audit in the purging transaction, under a grant naming the anchor and outbox", async () => {
+    mockVerifyAdminToken.mockResolvedValue({ ok: true, auth: VALID_AUTH });
+    const purgeTx = { $queryRaw: mockQueryRaw, tag: "purge-tx" };
+    mockWithBypassRls.mockImplementation(
+      async (_prisma: unknown, fn: (tx: unknown) => unknown, grant?: unknown) =>
+        fn(grant === BYPASS_GRANT.AUDIT_LOG_PURGE ? purgeTx : _prisma),
+    );
+    stubPurge(3, 9n);
+
+    const res = await POST(createRequest({}, VALID_OP_TOKEN));
+
+    expect(res.status).toBe(200);
+    expect(mockWithBypassRls.mock.calls.map((c) => c[2])).toContain(BYPASS_GRANT.AUDIT_LOG_PURGE);
+    expect(mockLogAuditInTx).toHaveBeenCalledTimes(1);
+    expect(mockLogAuditInTx.mock.calls[0][0]).toBe(purgeTx);
+    mockWithBypassRls.mockImplementation(
+      async (prisma: unknown, fn: (tx: unknown) => unknown) => fn(prisma),
+    );
+  });
+
+  it("fails the purge when its audit row cannot be written", async () => {
+    mockVerifyAdminToken.mockResolvedValue({ ok: true, auth: VALID_AUTH });
+    stubPurge(3, 9n);
+    mockLogAuditInTx.mockRejectedValueOnce(new Error("outbox unavailable"));
+
+    await expect(POST(createRequest({}, VALID_OP_TOKEN))).rejects.toThrow("outbox unavailable");
   });
 
   it("emits audit with dryRun metadata on dryRun", async () => {
@@ -455,8 +497,6 @@ describe("POST /api/maintenance/purge-audit-logs", () => {
     });
     mockTenantFindUnique.mockResolvedValue({ auditLogRetentionDays: 365 });
     mockDeleteMany.mockResolvedValueOnce({ count: 0 });
-    mockQueryRaw.mockResolvedValueOnce([{ rows_deleted: 0 }]);
-
     const req = createRequest({}, VALID_OP_TOKEN);
     const res = await POST(req);
     expect(res.status).toBe(200);
@@ -466,7 +506,7 @@ describe("POST /api/maintenance/purge-audit-logs", () => {
       expect.objectContaining({ where: { id: TENANT_A } }),
     );
     // C13: real purge uses $queryRaw(audit_log_purge) now; deleteMany is not called.
-    expect(mockQueryRaw).toHaveBeenCalledTimes(1);
-    expect(mockQueryRaw.mock.calls[0][1]).toBe(TENANT_A);
+    expect(purgeCalls()).toHaveLength(1);
+    expect(purgeCalls()[0][1]).toBe(TENANT_A);
   });
 });

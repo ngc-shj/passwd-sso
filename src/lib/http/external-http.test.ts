@@ -196,6 +196,12 @@ describe("resolveAndValidateIps", () => {
     expect(mockResolve6).not.toHaveBeenCalled();
   });
 
+  it("IPv6 literal (public) returns the address without brackets — the form the socket is given", async () => {
+    const result = await resolveAndValidateIps("https://[2001:4860:4860::8888]/path");
+    expect(result).toEqual(["2001:4860:4860::8888"]);
+    expect(mockResolve6).not.toHaveBeenCalled();
+  });
+
   it("a hung DNS resolver is bounded by DNS_RESOLVE_TIMEOUT_MS, not blocked indefinitely", async () => {
     vi.useFakeTimers();
     try {

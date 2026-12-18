@@ -448,11 +448,12 @@ so there is no immediate break scenario. Still, long-term migration planning is 
 - For the web app, `secretKeyRef` (Uint8Array) is explicitly cleared on lock/unload
   (`src/lib/vault/vault-context.tsx`), which is the best-effort approach
   available in browser environments.
-- For the extension, `token` and `vaultSecretKey` are AES-256-GCM encrypted with an ephemeral
-  non-extractable `CryptoKey` before being written to `chrome.storage.session`.
-  If the service worker is terminated, the in-memory key is lost and the encrypted blobs
-  become permanently unreadable — re-authentication is required. Both fields are also cleared
-  on lock and auto-cleared by Chrome on browser close. The `autoLockMinutes` vault auto-lock timer provides
+- For the extension, only `vaultSecretKey` is AES-256-GCM encrypted with an ephemeral
+  non-extractable `CryptoKey` before being written to `chrome.storage.session` (`token` is
+  stored plain because it must survive SW termination — §14.2). If the service worker is
+  terminated, the `vaultSecretKey` key is lost, the encrypted blob becomes unreadable and the
+  vault re-locks (the connection survives). A lock clears `vaultSecretKey` and keeps the
+  token, so the extension stays connected; Chrome clears both on browser close. The `autoLockMinutes` vault auto-lock timer provides
   an additional time-bound control.
 - For detailed technical assessment, see `security-review.md` Section 4 (Crypto Primitives).
 

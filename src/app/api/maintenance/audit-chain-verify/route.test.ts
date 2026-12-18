@@ -90,6 +90,9 @@ const VALID_AUTH = {
   scopes: ["maintenance"] as const,
 };
 
+/** The anchor's watermark columns for a tenant whose chain was never purged. */
+const NOTHING_PURGED = { purged_up_to_seq: "0", purged_up_to_hash: null };
+
 function createRequest(params: Record<string, string>, token?: string): NextRequest {
   const url = new URL("http://localhost/api/maintenance/audit-chain-verify");
   for (const [key, value] of Object.entries(params)) {
@@ -120,8 +123,20 @@ describe("GET /api/maintenance/audit-chain-verify", () => {
       ok: true,
       operator: { tenantId: TENANT_ID, role: "ADMIN" },
     });
-    // Default: anchor lookup returns empty (no anchors → early exit with totalVerified: 0)
-    mockQueryRawUnsafe.mockResolvedValue([]);
+    // Default: anchor lookup returns empty (no anchors → early exit with totalVerified: 0).
+    // The post-walk watermark re-read answers what the last anchor read
+    // answered, i.e. no purge committed mid-verify (queued once-values for the
+    // walk's own reads take precedence over this implementation).
+    mockQueryRawUnsafe.mockImplementation(async (sql: string) => {
+      if (!sql.startsWith("SELECT purged_up_to_seq FROM audit_chain_anchors")) return [];
+      const anchorCalls = mockQueryRawUnsafe.mock.calls
+        .map((call, index) => ({ sql: String(call[0]), index }))
+        .filter((c) => c.sql.includes("purged_up_to_hash"));
+      const last = anchorCalls[anchorCalls.length - 1];
+      if (!last) return [];
+      const rows = (await mockQueryRawUnsafe.mock.results[last.index].value) as Array<{ purged_up_to_seq: string }>;
+      return rows.map((r) => ({ purged_up_to_seq: r.purged_up_to_seq }));
+    });
   });
 
   // ─── Auth ──────────────────────────────────────────────────
@@ -226,8 +241,7 @@ describe("GET /api/maintenance/audit-chain-verify", () => {
 
   it("returns 200 with ok=true and totalVerified=0 when no chain anchors exist", async () => {
     mockVerifyAdminToken.mockResolvedValue({ ok: true, auth: VALID_AUTH });
-    // Empty anchor array triggers the early-exit path
-    mockQueryRawUnsafe.mockResolvedValue([]);
+    // Empty anchor array triggers the early-exit path (the default).
 
     const req = createRequest({ tenantId: TENANT_ID }, VALID_OP_TOKEN);
     const res = await GET(req);
@@ -242,7 +256,6 @@ describe("GET /api/maintenance/audit-chain-verify", () => {
 
   it("does not emit audit when anchors are empty (early exit before audit)", async () => {
     mockVerifyAdminToken.mockResolvedValue({ ok: true, auth: VALID_AUTH });
-    mockQueryRawUnsafe.mockResolvedValue([]);
 
     const req = createRequest({ tenantId: TENANT_ID }, VALID_OP_TOKEN);
     await GET(req);
@@ -260,7 +273,7 @@ describe("GET /api/maintenance/audit-chain-verify", () => {
     //  2) fromRows lookup → minSeq = 5 (triggers fromSeq > 1 branch)
     //  3) seedRows lookup → empty array (seed row missing)
     mockQueryRawUnsafe
-      .mockResolvedValueOnce([{ chain_seq: "10" }])
+      .mockResolvedValueOnce([{ chain_seq: "10", ...NOTHING_PURGED }])
       .mockResolvedValueOnce([{ chain_seq: "5" }])
       .mockResolvedValueOnce([]);
 
@@ -358,7 +371,7 @@ describe("GET /api/maintenance/audit-chain-verify", () => {
     anchorPrevHash: Uint8Array = lastChainHead,
   ) {
     mockQueryRawUnsafe
-      .mockResolvedValueOnce([{ chain_seq: String(anchorSeq), prev_hash: anchorPrevHash }])
+      .mockResolvedValueOnce([{ chain_seq: String(anchorSeq), prev_hash: anchorPrevHash, ...NOTHING_PURGED }])
       .mockResolvedValueOnce(rows);
   }
 
@@ -387,6 +400,128 @@ describe("GET /api/maintenance/audit-chain-verify", () => {
     expect(body.walkedThrough).toBe(3);
     expect(body.verifiedUpToSeq).toBe(3);
     expect(body.truncated).toBe(false);
+  });
+
+  describe("after a retention purge", () => {
+    /** Anchor whose watermark says seq 1..purgedUpTo were purged, then the below-watermark count. */
+    function mockPurgedWalk(rows: ChainFixtureRow[], purgedUpTo: number, survivingBelow = 0) {
+      mockQueryRawUnsafe
+        .mockResolvedValueOnce([
+          {
+            chain_seq: rows[rows.length - 1].chain_seq,
+            prev_hash: lastChainHead,
+            purged_up_to_seq: String(purgedUpTo),
+            purged_up_to_hash: rows[purgedUpTo - 1].event_hash,
+          },
+        ])
+        .mockResolvedValueOnce([{ count: BigInt(survivingBelow) }]);
+      // A once-value left unconsumed would be served to the next test's first read.
+      if (survivingBelow === 0) mockQueryRawUnsafe.mockResolvedValueOnce(rows.slice(purgedUpTo));
+    }
+
+    it("walks the retained chain from the watermark, seeded with the last purged row's hash", async () => {
+      mockPurgedWalk(buildChain([1, 2, 3, 4, 5]), 3);
+
+      const { body } = await walk();
+
+      expect(body.ok).toBe(true);
+      expect(body.totalVerified).toBe(2);
+      expect(body.anchorChecked).toBe(true);
+      expect(body.purgedUpToSeq).toBe(3);
+      // The row query starts at the row after the watermark.
+      expect(mockQueryRawUnsafe.mock.calls[2][2]).toBe(4n);
+    });
+
+    it("reports a tamper when the retained head row was deleted but the watermark was not moved", async () => {
+      // Watermark says 2 were purged; row 3 is gone too, outside the purge.
+      const rows = buildChain([1, 2, 3, 4, 5]);
+      mockQueryRawUnsafe
+        .mockResolvedValueOnce([
+          { chain_seq: "5", prev_hash: lastChainHead, purged_up_to_seq: "2", purged_up_to_hash: rows[1].event_hash },
+        ])
+        .mockResolvedValueOnce([{ count: 0n }])
+        .mockResolvedValueOnce(rows.slice(3));
+
+      const { body } = await walk();
+
+      expect(body.ok).toBe(false);
+      expect(body.reason).toBe("TAMPER_DETECTED");
+      expect(body.firstBrokenLinkSeq).toBe(4);
+    });
+
+    it("re-reads when a purge committed between its reads instead of reporting the purged rows as a gap", async () => {
+      const rows = buildChain([1, 2, 3]);
+      mockQueryRawUnsafe
+        // First pass: the anchor before the purge, then the rows after it.
+        .mockResolvedValueOnce([{ chain_seq: "3", prev_hash: lastChainHead, ...NOTHING_PURGED }])
+        .mockResolvedValueOnce(rows.slice(1))
+        // The watermark re-read sees the purge.
+        .mockResolvedValueOnce([{ purged_up_to_seq: "1" }])
+        // Second pass: a consistent read.
+        .mockResolvedValueOnce([
+          { chain_seq: "3", prev_hash: lastChainHead, purged_up_to_seq: "1", purged_up_to_hash: rows[0].event_hash },
+        ])
+        .mockResolvedValueOnce([{ count: 0n }])
+        .mockResolvedValueOnce(rows.slice(1));
+
+      const { body } = await walk();
+
+      expect(body.ok).toBe(true);
+      expect(body.purgedUpToSeq).toBe(1);
+      expect(body.totalVerified).toBe(2);
+    });
+
+    it("reports PURGE_WATERMARK_INCONSISTENT when chained rows survive at or below the watermark", async () => {
+      mockPurgedWalk(buildChain([1, 2, 3, 4, 5]), 3, 1);
+
+      const { body } = await walk();
+
+      expect(body.ok).toBe(false);
+      expect(body.reason).toBe("PURGE_WATERMARK_INCONSISTENT");
+      expect(body.totalVerified).toBe(0);
+      expect(mockLogAudit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: expect.objectContaining({ ok: false, reason: "PURGE_WATERMARK_INCONSISTENT" }),
+        }),
+      );
+    });
+
+    it("reports PURGE_WATERMARK_INCONSISTENT when the watermark names a seq without a hash", async () => {
+      buildChain([1, 2, 3]);
+      mockQueryRawUnsafe.mockResolvedValueOnce([
+        { chain_seq: "3", prev_hash: lastChainHead, purged_up_to_seq: "2", purged_up_to_hash: null },
+      ]);
+
+      const { body } = await walk();
+
+      expect(body.ok).toBe(false);
+      expect(body.reason).toBe("PURGE_WATERMARK_INCONSISTENT");
+    });
+
+    it("accepts a chain purged entirely when the last purged hash is the anchor head", async () => {
+      mockPurgedWalk(buildChain([1, 2, 3]), 3);
+
+      const { body } = await walk();
+
+      expect(body.ok).toBe(true);
+      expect(body.anchorChecked).toBe(true);
+      expect(body.totalVerified).toBe(0);
+    });
+
+    it("rejects a chain purged entirely when the last purged hash is not the anchor head", async () => {
+      const rows = buildChain([1, 2, 3]);
+      mockQueryRawUnsafe
+        .mockResolvedValueOnce([
+          { chain_seq: "3", prev_hash: lastChainHead, purged_up_to_seq: "3", purged_up_to_hash: rows[1].event_hash },
+        ])
+        .mockResolvedValueOnce([{ count: 0n }])
+        .mockResolvedValueOnce([]);
+
+      const { body } = await walk();
+
+      expect(body.ok).toBe(false);
+      expect(body.reason).toBe("ANCHOR_HASH_MISMATCH");
+    });
   });
 
   it("bails at the first tampered row and does not count it as verified", async () => {
@@ -461,7 +596,7 @@ describe("GET /api/maintenance/audit-chain-verify", () => {
     // comparing there would fail every partial verification.
     const full = buildChain([1, 2, 3]);
     mockQueryRawUnsafe
-      .mockResolvedValueOnce([{ chain_seq: "3", prev_hash: Buffer.alloc(32, 0xcc) }])
+      .mockResolvedValueOnce([{ chain_seq: "3", prev_hash: Buffer.alloc(32, 0xcc), ...NOTHING_PURGED }])
       .mockResolvedValueOnce([{ chain_seq: "2" }]) // toRows → toSeq = 2
       .mockResolvedValueOnce(full.slice(0, 2));
 
@@ -536,7 +671,7 @@ describe("GET /api/maintenance/audit-chain-verify", () => {
     // success leg, which re-seeds prevHash instead of starting from genesis.
     const full = buildChain([1, 2, 3]);
     mockQueryRawUnsafe
-      .mockResolvedValueOnce([{ chain_seq: "3", prev_hash: lastChainHead }]) // anchor
+      .mockResolvedValueOnce([{ chain_seq: "3", prev_hash: lastChainHead, ...NOTHING_PURGED }]) // anchor
       .mockResolvedValueOnce([{ chain_seq: "2" }]) // fromRows → fromSeq = 2
       .mockResolvedValueOnce([{ event_hash: full[0].event_hash }]) // seed = seq 1's hash
       .mockResolvedValueOnce(full.slice(1)); // rows 2..3
@@ -551,7 +686,7 @@ describe("GET /api/maintenance/audit-chain-verify", () => {
   it("narrows the upper bound to the `to` parameter", async () => {
     const full = buildChain([1, 2, 3]);
     mockQueryRawUnsafe
-      .mockResolvedValueOnce([{ chain_seq: "3", prev_hash: lastChainHead }]) // anchor
+      .mockResolvedValueOnce([{ chain_seq: "3", prev_hash: lastChainHead, ...NOTHING_PURGED }]) // anchor
       .mockResolvedValueOnce([{ chain_seq: "2" }]) // toRows → toSeq = min(3, 2) = 2
       .mockResolvedValueOnce(full.slice(0, 2)); // rows 1..2
 

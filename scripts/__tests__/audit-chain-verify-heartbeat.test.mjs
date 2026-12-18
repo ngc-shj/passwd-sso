@@ -203,7 +203,7 @@ function txOf(prisma, tenantId) {
 }
 
 function anchor(tenantId, seq) {
-  return { tenant_id: tenantId, chain_seq: String(seq), prev_hash: Buffer.alloc(32) };
+  return { tenant_id: tenantId, chain_seq: String(seq), prev_hash: Buffer.alloc(32), purged_up_to_seq: "0", purged_up_to_hash: null };
 }
 
 function chainRow(tenantId, seq, id) {
@@ -511,7 +511,8 @@ describe("audit-chain-verify liveness vs coverage signals", () => {
     // their rows were accepted as this tenant's. (The fixture's hashes are not
     // a real chain, so the verdict itself is a tamper — not what is tested.)
     expect(result.tenantId).toBe(t);
-    expect(txOf(prisma, t).queried).toHaveLength(2);
+    // Anchor read, the walk, then the watermark re-read.
+    expect(txOf(prisma, t).queried).toHaveLength(3);
     expect(txOf(prisma, t).gucs["app.bypass_rls"]).toBe("on");
   });
 
@@ -673,8 +674,8 @@ describe("audit-chain-verify liveness vs coverage signals", () => {
         },
       });
       expect(threwFor(errLines, SYSTEM_TENANT_ID)).toBeUndefined();
-      // Anchor read, then the walk.
-      expect(txOf(prisma, SYSTEM_TENANT_ID).queried).toHaveLength(2);
+      // Anchor read, the walk, then the watermark re-read.
+      expect(txOf(prisma, SYSTEM_TENANT_ID).queried).toHaveLength(3);
       const beat = heartbeatOf(logLines);
       expect(beat.verifiedTenantCount).toBe(1);
       expect(beat.erroredTenantCount).toBe(0);
@@ -747,5 +748,51 @@ describe("audit-chain-verify heartbeat vs its metric filters", () => {
         "<ref:aws_cloudwatch_log_group.audit_chain_verify_worker.name>",
       );
     }
+  });
+});
+
+describe("audit-chain-verify re-reads a chain whose watermark moved mid-read", () => {
+  it("walks the rows read after a retention purge moved the watermark, not the stale range", async () => {
+    const T = "12345678-1234-4123-8123-123456789abc";
+    const anchorRow = (purged) => ({
+      tenant_id: T,
+      chain_seq: "3",
+      prev_hash: Buffer.alloc(32, 3),
+      purged_up_to_seq: String(purged),
+      purged_up_to_hash: purged === 0 ? null : Buffer.alloc(32, purged),
+    });
+    // First pass: nothing purged. A purge commits before the rows are read, so
+    // the re-read sees the watermark at 1 and the second pass reads the purged anchor.
+    const anchorReads = [[anchorRow(0)], [{ purged_up_to_seq: "1" }], [anchorRow(1)], [{ purged_up_to_seq: "1" }]];
+    const rowReadStarts = [];
+    const gucs = {};
+    const tx = {
+      $executeRaw: async (strings, ...values) => {
+        Object.assign(gucs, parseGucWrites(strings, values));
+        return 0;
+      },
+      $queryRaw: async () => [
+        {
+          bypass_rls: gucs["app.bypass_rls"] ?? null,
+          purpose: gucs["app.bypass_purpose"] ?? null,
+          tenant_id: gucs["app.tenant_id"] ?? null,
+          tables: gucs["app.bypass_tables"] ?? null,
+        },
+      ],
+      $queryRawUnsafe: async (sql, ...params) => {
+        const text = String(sql);
+        if (text.includes("audit_chain_anchors")) return anchorReads.shift();
+        if (text.includes("COUNT(*)")) return [{ count: 0n }];
+        rowReadStarts.push(params[1]);
+        return [];
+      },
+    };
+    const prisma = { $transaction: async (fn) => fn(tx) };
+
+    await verifyChainUnderSentinelGrant(T, { prisma, logger: { error: () => {}, info: () => {} } });
+
+    // The second pass starts the walk after the moved watermark.
+    expect(rowReadStarts).toEqual([1n, 2n]);
+    expect(anchorReads).toHaveLength(0);
   });
 });

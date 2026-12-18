@@ -1,10 +1,12 @@
 /**
- * Ephemeral wrapping key for encrypting sensitive session fields
- * (token, vaultSecretKey) before persisting to chrome.storage.session.
+ * Ephemeral wrapping key for encrypting vaultSecretKey before persisting it to
+ * chrome.storage.session. The token is stored in plain text (see
+ * session-storage.ts, C11) and is not wrapped here.
  *
  * The CryptoKey is held in-memory only (non-extractable). When the service
- * worker is terminated, the key is lost — encrypted blobs become unreadable
- * and the user must re-authenticate.
+ * worker is terminated, the key is lost and the wrapped vaultSecretKey becomes
+ * unreadable: the connection survives, but the vault re-locks and the user
+ * must enter the passphrase again (no re-authentication).
  */
 
 import { hexEncode, GCM_TAG_LENGTH } from "./crypto";

@@ -112,16 +112,17 @@ Evidence:
 - `extension/src/__tests__/background.test.ts:211` verifies relock on token change.
 
 ### Notes / residual risk
-- Sensitive session fields (`token`, `vaultSecretKey`) are encrypted with an ephemeral AES-256-GCM key before being persisted to `chrome.storage.session` (`extension/src/lib/session-crypto.ts`, `extension/src/lib/session-storage.ts`).
+- `vaultSecretKey` is encrypted with an ephemeral AES-256-GCM key before being persisted to `chrome.storage.session` (`extension/src/lib/session-crypto.ts`, `extension/src/lib/session-storage.ts`).
   - The wrapping key is generated via `crypto.subtle.generateKey()` with `extractable: false` and held only in memory.
-  - On service worker restart, the ephemeral key is lost, rendering stored ciphertext undecryptable. This forces re-authentication rather than allowing silent secret recovery.
-  - `chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" })` further restricts access to trusted extension contexts.
-- This is a deliberate UX/security trade-off: secrets survive transient SW idle shutdowns (where the key remains in memory) but are irrecoverable after a full restart.
-  **Decision:** keep `chrome.storage.session` with envelope encryption for extension `vaultSecretKey` to preserve UX.
+  - On service worker restart, the ephemeral key is lost and the stored ciphertext becomes undecryptable: the vault re-locks and needs the passphrase again.
+- The bearer `token` is persisted **plain**: it must survive a service worker restart so the extension stays connected. The compensating control is DPoP sender-binding — the token is bound to a non-extractable key in IndexedDB, and hydrate restores the token only when that key's thumbprint matches the stored `cnfJkt` (design: `docs/archive/review/long-lived-client-login-plan.md` C11).
+  - Accepted exposure: any trusted extension context (popup, options, offscreen) can read the plain token while its family is valid; without the DPoP key the token is not usable elsewhere.
+- `chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" })` keeps both out of web pages and content scripts.
+  **Decision:** wrap `vaultSecretKey` with the ephemeral key (it must not survive SW death); keep `token` plain and DPoP-bound (it must).
 
 ### Conclusion (Section 2)
 - No immediate logic bug found.
-- Current implementation is consistent with the chosen model: envelope-encrypted token/session continuity across SW idle shutdowns, with forced re-authentication after full restarts.
+- Current implementation is consistent with the chosen model: the connection (plain, DPoP-bound token) survives SW restarts; the unlocked vault (ephemeral-key-wrapped `vaultSecretKey`) does not.
 
 ## 3. Input / Metadata Sanitization
 
@@ -210,11 +211,11 @@ Status: `PASS`
 Evidence:
 - `src/lib/audit/audit.ts` writes audit events to the durable `audit_outbox` Postgres table inside the same DB transaction as the originating business write, so commit atomicity guarantees no audit loss for successfully committed operations.
 - A separate `audit-outbox-worker` process (`src/workers/audit-outbox-worker.ts`) drains pending rows with exponential backoff capped at `max_attempts` (default 8). Permanently failed rows are dead-lettered both as an `AUDIT_OUTBOX_DEAD_LETTER` audit row (via `writeDirectAuditLog()`) and via the pino dead-letter logger (`_logType: "audit-dead-letter"`) for external alerting.
-- Tamper-evident hash chaining (`src/lib/audit/audit-chain.ts`, schema in `prisma/migrations/20260413110000_add_audit_chain/`) protects committed `audit_logs` rows from undetected modification or deletion. The verify endpoint `/api/maintenance/audit-chain-verify` recomputes the chain and reports breaks. The hourly verify worker connects as `passwd_audit_chain_verifier` (migration `20261114000400_audit_chain_verifier_role`): column-level SELECT on eleven columns of `tenants`, `audit_chain_anchors` and `audit_logs`, EXECUTE on the two `rls_bypass_*` functions, `CONNECTION LIMIT 10`, no write, no other column or table. In production it requires `AUDIT_CHAIN_VERIFY_DATABASE_URL` and has no `DATABASE_URL` fallback.
+- Tamper-evident hash chaining (`src/lib/audit/audit-chain.ts`, schema in `prisma/migrations/20260413110000_add_audit_chain/`) protects committed `audit_logs` rows from undetected modification or deletion. The verify endpoint `/api/maintenance/audit-chain-verify` recomputes the chain and reports breaks. The hourly verify worker connects as `passwd_audit_chain_verifier` (migrations `20261114000400_audit_chain_verifier_role`, `20261218000000_audit_purge_watermark`): column-level SELECT on thirteen columns of `tenants`, `audit_chain_anchors` and `audit_logs`, EXECUTE on the two `rls_bypass_*` functions, `CONNECTION LIMIT 10`, no write, no other column or table. In production it requires `AUDIT_CHAIN_VERIFY_DATABASE_URL` and has no `DATABASE_URL` fallback.
 - External sink delivery is pluggable via the `AuditDeliverer` interface in `src/workers/audit-delivery.ts` (current concrete deliverers: webhook / SIEM HEC (Splunk HTTP Event Collector–compatible protocol; vendor-neutral) / S3-object).
 
 ### Notes / residual risk
-- The verifier role bounds tables, columns and writes. It does not bound tenant scope: the role can set the bypass GUCs itself and then read those eleven columns, `metadata` included, for every tenant. Like every role it can take advisory locks, whose keys are public constants, and so stall the anchor publisher. It also keeps what PostgreSQL grants `PUBLIC` and this project does not revoke: temporary tables in the database, large objects and `NOTIFY`, so "no write" means no write to an application table or sequence. Role-level timeouts are not set because a session can override them; the connection limit is enforced by the server.
+- The verifier role bounds tables, columns and writes. It does not bound tenant scope: the role can set the bypass GUCs itself and then read those thirteen columns, `metadata` included, for every tenant. Like every role it can take advisory locks, whose keys are public constants, and so stall the anchor publisher. It also keeps what PostgreSQL grants `PUBLIC` and this project does not revoke: temporary tables in the database, large objects and `NOTIFY`, so "no write" means no write to an application table or sequence. Role-level timeouts are not set because a session can override them; the connection limit is enforced by the server.
 - AUDIT_OUTBOX_DEAD_LETTER metadata includes a 256-char truncated `lastError` from the failing write (`src/workers/audit-outbox-worker.ts:451`); this is intended for operator diagnostics and bypasses the standard `METADATA_BLOCKLIST`. Adding blocklist scrubbing to `lastError` is tracked as a follow-up.
 - Further compliance-grade hardening (e.g., external WORM-backed sink) is not implemented; the existing AuditDeliverer interface is the integration seam if needed.
 

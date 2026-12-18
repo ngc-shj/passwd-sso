@@ -216,74 +216,63 @@ rather than duplicating it here. Likewise, the "who can forge a manifest" questi
 
 ## Retention-purge interaction
 
-**This section documents the ADJUDICATED, test-verified behavior — not the plan-time
-estimate.** Two independent review lenses initially predicted different (both wrong)
-outcomes for what happens when `audit-chain-verify` is run after a retention purge;
-neither prediction matches what the database actually does. The real behavior is
-pinned by the T5 characterization test
-(`src/__tests__/db-integration/audit-chain-verify-endpoint.integration.test.ts`, test
-name `"A1: after purging the earliest chained rows, default fromSeq=1 verify reports
-a false tamper at the first retained row (characterization)"`).
+**What `audit_log_purge` does** (`SECURITY DEFINER`; current definition in
+`prisma/migrations/20261218000000_audit_purge_watermark/migration.sql`): it deletes
+unchained rows older than the cutoff and a **prefix** of the chain — every chained row
+up to the last one before the first row it must keep (the first chained row with
+`created_at >= cutoff`). Under the anchor's row lock it records that boundary on
+`audit_chain_anchors`: `purged_up_to_seq` (the highest `chain_seq` removed) and
+`purged_up_to_hash` — the first kept row's `chain_prev_hash`, i.e. the hash of
+the last purged row (taken from the kept row, so a row an earlier pre-watermark
+purge already removed does not block the next purge; when every chained row has
+expired, the last row's `event_hash`). `chain_seq` is never renumbered.
+Chained rows older than the cutoff that sit after a newer row are kept until the whole
+prefix before them is purgeable, so retention may keep a row slightly longer but never
+leaves a hole inside the retained chain. A tenant without an anchor keeps its chained
+rows (there is nowhere to record a watermark; verification reports `ANCHOR_MISSING`).
+A kept row without a back-pointer leaves the chain untouched (only unchained rows
+are purged) for verification to report.
 
-**What `audit_log_purge` does**: the `SECURITY DEFINER` function
-(`prisma/migrations/20260522000200_audit_log_revoke_via_definer/migration.sql`) is a
-plain `DELETE FROM audit_logs WHERE tenant_id = $1 AND created_at < $2`. It does not
-touch `audit_chain_anchors`, does not renumber `chain_seq` on the surviving rows, and
-records no "purged up to sequence N" watermark anywhere.
+**What verification does with it** (the endpoint and the periodic worker, both through
+`chainWalkStart` in `src/lib/audit/audit-chain-verify.ts`): the retained chain starts
+at `purged_up_to_seq + 1`, seeded from `purged_up_to_hash` (genesis when nothing was
+purged). The anchor head comparison runs over that retained range; when retention
+purged the whole chain the range is empty and the recorded hash must equal the
+anchor's head. A chained row surviving at or below the watermark, or a watermark
+without a hash, is reported as `PURGE_WATERMARK_INCONSISTENT`: only `audit_log_purge`
+moves the watermark, and it deletes the whole prefix it records.
 
-**Verified real behavior** (5 chained rows delivered via the real
-`deliverRowWithChain`; rows 1-3 purged; rows 4-5 retained):
+**What this distinguishes**: a purge through `audit_log_purge` leaves the chain
+verifiable (`ok:true`, `purgedUpToSeq` in the response). Rows deleted any other way —
+the head of the chain or rows in the middle, with the watermark untouched — still
+break the walk: the first retained row's `chain_prev_hash` disagrees with the seed
+(`TAMPER_DETECTED`), a gap appears, or coverage falls short (`RANGE_INCOMPLETE`).
+Pinned by `audit-chain-verify-endpoint.integration.test.ts` (purge through the
+function vs. a raw `DELETE` of the same rows).
 
-- Before purge: full walk from genesis is clean — `ok:true, totalVerified:5`.
-- After purge: the default (`from` query param omitted) `audit-chain-verify` request
-  uses `fromSeq = 1`, which is `<= 1`, so the seed-lookup branch is skipped and the
-  walk seeds `prevHash` from **genesis** (`0x00`) — see the `seedPrevHash` default
-  assignment in `src/app/api/maintenance/audit-chain-verify/route.ts` (symbol
-  reference, not a line number, so the pointer survives edits to that file).
-  The query then selects `chain_seq >= 1 AND chain_seq <= toSeq`, which returns rows
-  4 and 5 (the only surviving rows — `chain_seq` was never renumbered). Row 4's
-  stored `event_hash` was originally chained from row 3's hash, not from genesis, so
-  re-deriving it from `0x00` produces a hash mismatch at the **first retained row**.
-- **Result: `ok:false`, `firstTamperedSeq:4` — a FALSE TAMPER report.** This is
-  cryptographically indistinguishable from a real in-place tamper of row 4; nothing
-  in the response tells the operator "this is expected because of a purge."
+**What it does not distinguish**:
+- A direct call. `EXECUTE` on `audit_log_purge` is held by the application role and
+  the retention worker, so anyone with their SQL can call it. The function therefore
+  enforces the tenant's retention floor itself: it refuses a tenant with no
+  retention (`AUDIT_PURGE_RETENTION_INDEFINITE`) and a cutoff later than
+  `now() - max(retention, 30 days)` plus an hour of clock tolerance
+  (`AUDIT_PURGE_CUTOFF_TOO_RECENT`). A direct call can delete only what the
+  retention sweep would delete anyway, but it writes no `AUDIT_LOG_PURGE` row: that
+  row is written by the route and the worker, not by the function.
+- A writer who can update `audit_chain_anchors` and delete from `audit_logs`
+  directly. `DELETE` on `audit_logs` is revoked from every application role and
+  held only by the owner; `passwd_outbox_worker` holds table-level `UPDATE` on the
+  anchor to advance the head. Moving the watermark alone, without deleting, is
+  caught by the surviving-rows check. An adversary with both can already rewrite
+  the anchor head; the external anchor manifest is the control for it (below).
 
-This differs from both pre-implementation predictions: the functionality lens
-expected a benign `ok:true, totalVerified:0`; the security lens expected the
-explicit-error path `AUDIT_CHAIN_SEED_NOT_FOUND`. **Neither occurs on the default
-(`fromSeq=1`) path.** `AUDIT_CHAIN_SEED_NOT_FOUND` DOES occur, but only when an
-explicit `from` query param resolves to a `fromSeq` that straddles the purge boundary
-in a way that lands the seed-lookup (`fromSeq - 1`) exactly on an already-purged row
-— i.e. only for a caller-supplied range, never the default full-history call most
-operators will actually run.
-
-**Scope of the chain-verify guarantee**: chain-verify's integrity guarantee is scoped
-to *currently-retained* rows walked from a *correct* seed. It was never designed to
-prove "nothing was ever deleted" — but the current implementation also does not
-distinguish "purge happened, seed is wrong" from "someone tampered with row 4",
-which is the operational problem this section exists to flag.
-
-**Purge's own audit record**: the purge route (`purge-audit-logs/route.ts`) and the
-retention-gc worker's `sweepAuditLogs` both call `logAuditAsync` — the standard
-codebase-wide best-effort pattern (see CLAUDE.md's Audit outbox section): a
-structured JSON log line is emitted synchronously (compensating control, never
-throws), and the outbox enqueue happens in its own transaction after the caller's
-business transaction has already committed. A crash in the narrow window between
-commit and enqueue loses the outbox row (and therefore the `AUDIT_LOG_PURGE`
-`audit_logs` entry itself), though the synchronous structured log still captured the
-purge having happened. This is the same accepted pattern used by every other
-maintenance route, not a purge-specific weakness; tracked as a cross-cutting
-follow-up:
-`TODO(route-policy-sql-security): purge audit-record atomicity (enqueueAuditInTx within the purge round-trip)`.
-
-**Tracked fix** (schema work, deferred — not a 30-minute in-branch fix):
-`TODO(route-policy-sql-security): purge watermark (purged_up_to_seq) so chain-verify re-seeds from the first retained row and reports RANGE_PRECEDES_RETENTION instead of a false tamper`.
-The intended shape: `audit_log_purge` records the highest `chain_seq` it deleted (a
-per-tenant watermark column, e.g. on `audit_chain_anchors`), and
-`audit-chain-verify`'s default-path seed lookup consults that watermark — when the
-walk's implied seed predates the watermark, the endpoint returns an explicit
-`RANGE_PRECEDES_RETENTION` reason instead of silently re-seeding from genesis and
-misreporting tamper.
+**Purge's own audit record**: the maintenance route
+(`src/app/api/maintenance/purge-audit-logs/route.ts`) and the retention-gc worker's
+`sweepAuditLogs` enqueue `AUDIT_LOG_PURGE` in the same transaction as the deletion
+(`logAuditInTx` / `enqueueAuditInWorkerTx`), with the purged count and the watermark
+the purge reached (`purgedUpToSeq`). A crash cannot leave a purge made through either
+path without its record (a direct call of the function is covered above). The
+worker emits one row per tenant it purged rows from.
 
 ---
 
@@ -294,16 +283,15 @@ misreporting tamper.
   tenants with `auditLogRetentionDays` configured) can permanently remove the
   earliest audit evidence for their own tenant. This is a legitimate, policy-driven
   operation by design (tenants are entitled to configure and exercise a retention
-  policy) — the residual risk is *detectability*: today, purging early rows produces
-  a **false tamper report** on the next default chain-verify run rather than a
-  neutral "range starts after retention" signal, which actively obscures the
-  distinction between "expected purge" and "someone tampered with the chain."
-  Tracked by the watermark TODO above.
+  policy). A purge through `audit_log_purge` records its watermark and an
+  `AUDIT_LOG_PURGE` row atomically, and verification resumes from the watermark, so
+  a legitimate purge reads as one; what it cannot show is whether the retention
+  policy that drove it was the right one.
 - **External manifest detects head-rollback only**: the published anchor manifest
   commits to each tenant's `chainSeq` (head position) at publish time, not to the
   full row range. A low-end truncation (purge of early rows) that does not move the
   head is invisible to manifest-based external verification — only an internal
-  chain-verify run (subject to the false-tamper caveat above) or a full audit_logs
+  chain-verify run or a full audit_logs
   export comparison would surface it. This is a structural property of a
   head-committing manifest design, not a bug; see
   [`audit-anchor-verification.md` § What is NOT covered](audit-anchor-verification.md#what-is-not-covered).

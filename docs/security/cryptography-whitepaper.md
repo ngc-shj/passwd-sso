@@ -443,11 +443,12 @@ history row itself is unchanged), so no live entry is ever written at
 
 ### 7.3 Extension compromised
 
-**Attacker can**: Access vault secret key in memory during an active session. Stored ciphertext in `chrome.storage.session` is not directly usable without the ephemeral wrapping key.
+**Attacker can**: Access vault secret key in memory during an active session. The `vaultSecretKey` ciphertext in `chrome.storage.session` is not directly usable without the ephemeral wrapping key. The bearer token stored beside it is plain, but DPoP-bound to a non-extractable key in IndexedDB.
 
 **Mitigations**:
-- Sensitive session fields are encrypted with an ephemeral AES-256-GCM key before storage. The wrapping key is non-extractable and held only in memory.
-- On service worker full restart, the ephemeral key is lost and stored ciphertext becomes undecryptable, forcing re-authentication.
+- `vaultSecretKey` is encrypted with an ephemeral AES-256-GCM key before storage. The wrapping key is non-extractable and held only in memory.
+- On service worker full restart, the ephemeral key is lost and the `vaultSecretKey` ciphertext becomes undecryptable: the vault re-locks. The token survives the restart by design, so the extension stays connected.
+- The token is sender-bound (DPoP): presenting it requires a proof signed with the non-extractable IndexedDB key, so a copied token is not usable outside the extension.
 - `chrome.storage.session` is scoped to browser session (cleared on browser close) and restricted to `TRUSTED_CONTEXTS`.
 - Token TTL limits exposure window. Content scripts run in isolated worlds.
 
