@@ -39,7 +39,14 @@ import {
 import { Bot, ChevronDown, Loader2, Plus, Trash2, Pencil, KeyRound } from "lucide-react";
 import { toast } from "sonner";
 import { Separator } from "@/components/ui/separator";
-import { apiPath } from "@/lib/constants";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { API_PATH, apiPath } from "@/lib/constants";
 import { MAX_SA_TOKEN_EXPIRY_DAYS, SA_TOKEN_ISSUABLE_SCOPES } from "@/lib/constants/auth/service-account";
 import { formatDateTime } from "@/lib/format/format-datetime";
 import { ScopeBadges } from "@/components/settings/developer/scope-badges";
@@ -63,7 +70,11 @@ interface ServiceAccount {
   description: string | null;
   isActive: boolean;
   createdAt: string;
+  team?: { name: string } | null;
 }
+
+// "No team" for the Select, which cannot carry an empty value.
+const NO_TEAM = "__none__";
 
 interface SaToken {
   id: string;
@@ -96,6 +107,10 @@ export function ServiceAccountCard() {
   const [createName, setCreateName] = useState("");
   const [createDescription, setCreateDescription] = useState("");
   const [createNameError, setCreateNameError] = useState("");
+  // The binding decides which team's entries the SA can be granted; it is set
+  // at creation only (serviceAccountCreateSchema).
+  const [createTeamId, setCreateTeamId] = useState(NO_TEAM);
+  const [teams, setTeams] = useState<{ id: string; name: string }[]>([]);
 
   // Edit SA dialog
   const [editOpen, setEditOpen] = useState(false);
@@ -165,6 +180,27 @@ export function ServiceAccountCard() {
     fetchAccounts();
   }, [fetchAccounts]);
 
+  // Teams the admin belongs to in this tenant, as binding targets.
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetchApi(API_PATH.TEAMS);
+        if (!res.ok) return;
+        const data: unknown = await res.json();
+        if (!Array.isArray(data)) return;
+        setTeams(
+          data
+            .filter((team): team is { id: string; name: string; isCrossTenant?: boolean } =>
+              typeof team?.id === "string" && typeof team?.name === "string")
+            .filter((team) => !team.isCrossTenant)
+            .map(({ id, name }) => ({ id, name })),
+        );
+      } catch {
+        // best-effort — leave teams empty
+      }
+    })();
+  }, []);
+
   const fetchTokens = useCallback(async (saId: string) => {
     setTokenLoading((prev) => new Set(prev).add(saId));
     try {
@@ -213,6 +249,7 @@ export function ServiceAccountCard() {
       setCreateName("");
       setCreateDescription("");
       setCreateNameError("");
+      setCreateTeamId(NO_TEAM);
     }
   };
 
@@ -234,6 +271,7 @@ export function ServiceAccountCard() {
         body: JSON.stringify({
           name: createName.trim(),
           ...(createDescription.trim() && { description: createDescription.trim() }),
+          ...(createTeamId !== NO_TEAM && { teamId: createTeamId }),
         }),
       });
       if (!res.ok) {
@@ -242,15 +280,15 @@ export function ServiceAccountCard() {
           setCreateNameError(t("saNameConflict"));
         } else if (res.status === 422 && body?.error === API_ERROR.SA_LIMIT_EXCEEDED) {
           toast.error(t("saLimitReached"));
+        } else if (res.status === 404 && createTeamId !== NO_TEAM) {
+          toast.error(t("saTeamNotFound"));
         } else {
           toast.error(t("saCreateFailed"));
         }
         return;
       }
       toast.success(t("saCreated"));
-      setCreateOpen(false);
-      setCreateName("");
-      setCreateDescription("");
+      handleCreateOpenChange(false);
       fetchAccounts();
     } catch {
       toast.error(t("saCreateFailed"));
@@ -537,6 +575,11 @@ export function ServiceAccountCard() {
                             {sa.description}
                           </span>
                         )}
+                        {sa.team && (
+                          <Badge variant="outline" className="shrink-0">
+                            {t("saBoundTeam", { name: sa.team.name })}
+                          </Badge>
+                        )}
                         <Badge variant={sa.isActive ? "default" : "secondary"} className="shrink-0">
                           {sa.isActive ? t("saActive") : t("saInactive")}
                         </Badge>
@@ -711,6 +754,11 @@ export function ServiceAccountCard() {
                                 <span className="text-xs text-muted-foreground truncate hidden sm:block min-w-0">
                                   {sa.description}
                                 </span>
+                              )}
+                              {sa.team && (
+                                <Badge variant="outline" className="shrink-0">
+                                  {t("saBoundTeam", { name: sa.team.name })}
+                                </Badge>
                               )}
                               <Badge variant="secondary" className="shrink-0">
                                 {t("saInactive")}
@@ -901,6 +949,23 @@ export function ServiceAccountCard() {
                 onChange={(e) => setCreateDescription(e.target.value)}
                 placeholder={t("saDescriptionPlaceholder")}
               />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="sa-create-team">{t("saTeam")}</Label>
+              <Select value={createTeamId} onValueChange={setCreateTeamId}>
+                <SelectTrigger id="sa-create-team" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_TEAM}>{t("saTeamNone")}</SelectItem>
+                  {teams.map((team) => (
+                    <SelectItem key={team.id} value={team.id}>
+                      {team.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">{t("saTeamHelp")}</p>
             </div>
           </div>
           <DialogFooter>

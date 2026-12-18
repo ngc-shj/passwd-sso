@@ -238,6 +238,28 @@ vi.mock("@/components/ui/button", () => ({
   ),
 }));
 
+vi.mock("@/components/ui/select", () => ({
+  Select: ({
+    children,
+    value,
+    onValueChange,
+  }: {
+    children: ReactNode;
+    value: string;
+    onValueChange?: (v: string) => void;
+  }) => (
+    <select aria-label="saTeam" value={value} onChange={(e) => onValueChange?.(e.target.value)}>
+      {children}
+    </select>
+  ),
+  SelectTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
+  SelectValue: () => null,
+  SelectContent: ({ children }: { children: ReactNode }) => <>{children}</>,
+  SelectItem: ({ value, children }: { children: ReactNode; value: string }) => (
+    <option value={value}>{children}</option>
+  ),
+}));
+
 import { ServiceAccountCard } from "./service-account-card";
 
 const sampleAccounts = [
@@ -292,9 +314,17 @@ async function expandSa(name: string) {
   });
 }
 
-function setupFetchAccounts(accounts = sampleAccounts) {
+const sampleTeams = [
+  { id: "team-ops", name: "Ops", isCrossTenant: false },
+  { id: "team-other", name: "Other tenant team", isCrossTenant: true },
+];
+
+function setupFetchAccounts(accounts: Record<string, unknown>[] = sampleAccounts) {
   mockFetch.mockImplementation((url: string, init?: RequestInit) => {
     if (!init?.method || init.method === "GET") {
+      if (url === "/api/teams") {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(sampleTeams) });
+      }
       if (url.includes("/tokens")) {
         return Promise.resolve({
           ok: true,
@@ -449,7 +479,73 @@ describe("ServiceAccountCard", () => {
         (postCalls[0][1] as Record<string, unknown>).body as string
       );
       expect(body.name).toBe("my-new-sa");
+      expect(body).not.toHaveProperty("teamId");
     });
+  });
+
+  async function openCreateDialog() {
+    await act(async () => {
+      render(<ServiceAccountCard />);
+    });
+    await screen.findByText("noServiceAccounts");
+    await act(async () => {
+      fireEvent.click(screen.getByText("createServiceAccount"));
+    });
+  }
+
+  it("creates SA bound to the selected team", async () => {
+    setupFetchAccounts([]);
+    await openCreateDialog();
+
+    fireEvent.change(screen.getByPlaceholderText("saNamePlaceholder"), { target: { value: "ops-bot" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "saTeam" }), { target: { value: "team-ops" } });
+    await act(async () => {
+      fireEvent.click(screen.getByText("create"));
+    });
+
+    const post = mockFetch.mock.calls.find((c: unknown[]) => (c[1] as RequestInit | undefined)?.method === "POST");
+    expect(JSON.parse((post?.[1] as RequestInit).body as string)).toEqual({ name: "ops-bot", teamId: "team-ops" });
+  });
+
+  it("offers only the admin's teams of this tenant as binding targets", async () => {
+    setupFetchAccounts([]);
+    await openCreateDialog();
+
+    const options = within(screen.getByRole("combobox", { name: "saTeam" })).getAllByRole("option");
+    expect(options.map((o) => o.textContent)).toEqual(["saTeamNone", "Ops"]);
+  });
+
+  it("reports a team that disappeared before creation", async () => {
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({ error: "NOT_FOUND" }) });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve(url === "/api/teams" ? sampleTeams : { serviceAccounts: [] }),
+      });
+    });
+    await openCreateDialog();
+
+    fireEvent.change(screen.getByPlaceholderText("saNamePlaceholder"), { target: { value: "ops-bot" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "saTeam" }), { target: { value: "team-ops" } });
+    await act(async () => {
+      fireEvent.click(screen.getByText("create"));
+    });
+
+    expect(mockToast.error).toHaveBeenCalledWith("saTeamNotFound");
+  });
+
+  it("shows the team a service account is bound to", async () => {
+    setupFetchAccounts([{ ...sampleAccounts[0], team: { name: "Ops" } }, { ...sampleAccounts[0], id: "sa-3", name: "unbound-bot", team: null }]);
+
+    await act(async () => {
+      render(<ServiceAccountCard />);
+    });
+    await screen.findByText("deploy-bot");
+
+    const badges = screen.getAllByTestId("badge").map((b) => b.textContent);
+    expect(badges.filter((b) => b === "saBoundTeam")).toHaveLength(1);
   });
 
   it("shows name conflict error on 409 SA_NAME_CONFLICT", async () => {
