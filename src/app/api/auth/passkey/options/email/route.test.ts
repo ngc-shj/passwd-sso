@@ -552,6 +552,24 @@ describe("POST /api/auth/passkey/options/email", () => {
       expect(ids(second)).toEqual(ids(first));
     });
 
+    it("makes the same lookups for an unknown address as for a known one", async () => {
+      // Timing: the unknown path must not return after the first read.
+      const reads = () => ({
+        userById: mockPrismaUserFindUnique.mock.calls.length,
+        tenant: mockPrismaTenantFindUnique.mock.calls.length,
+        credentials: mockPrismaWebAuthnFindMany.mock.calls.length,
+      });
+      mockPrismaUserFindFirst.mockResolvedValue({ id: "user-1" });
+      await post("test@example.com");
+      const known = reads();
+      vi.clearAllMocks();
+      mockPrismaUserFindFirst.mockResolvedValue(null);
+      await post("nobody@example.com");
+
+      expect(reads()).toEqual(known);
+      expect(known).toEqual({ userById: 1, tenant: 1, credentials: 1 });
+    });
+
     it("answers different unknown addresses with different credential IDs", async () => {
       expect(ids(await post("nobody@example.com"))).not.toEqual(ids(await post("someone-else@example.com")));
     });

@@ -15,6 +15,15 @@ import { PASSKEY_DUMMY_CREDENTIALS_MAX } from "@/lib/validations/common.server";
  *
  * Not a secret in itself: the key only stops an attacker from computing the
  * stand-ins offline and comparing.
+ *
+ * Accepted residuals. Two only ever show that an account exists, never that
+ * one does not:
+ * - an account with more credentials than PASSKEY_DUMMY_CREDENTIALS_MAX;
+ * - a real credential ID whose length is outside DUMMY_ID_BYTE_LENGTHS (some
+ *   security keys issue other lengths; the ID must be the authenticator's own).
+ * The third classifies every probed address: rotating SESSION_TOKEN_HMAC_KEY
+ * re-rolls every stand-in while real IDs stay, so addresses queried before a
+ * rotation can be compared after it (docs/operations/key-provider-setup.md).
  */
 const DUMMY_KEY_INFO = "passkey-email-dummy-credential-v1";
 

@@ -166,7 +166,11 @@ For non-versioned keys (verifier pepper, directory sync, WebAuthn PRF):
 > dedicated `SESSION_TOKEN_HMAC_KEY` — **required in production**, decoupled from
 > `SHARE_MASTER_KEY` rotation. (Dev/test with no dedicated key fall back to a
 > V1-derived subkey.) Rotating `SESSION_TOKEN_HMAC_KEY` changes every digest, so
-> it INVALIDATES ALL SESSIONS (every user re-authenticates). Rotate with a hard
+> it INVALIDATES ALL SESSIONS (every user re-authenticates). It also re-derives
+> the stand-in credential IDs the email passkey sign-in returns for addresses
+> with no passkey, while real accounts' IDs stay the same: anyone who queried
+> addresses before the rotation can tell existing accounts apart by comparing
+> after it. Rotate only when the key itself is at risk. Rotate with a hard
 > cutover so no old-key task can mint a session that survives:
 >
 > 1. **Stop writes** — scale the app service to `desired_count = 0` (or otherwise

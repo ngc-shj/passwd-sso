@@ -81,19 +81,21 @@ async function handlePOST(req: NextRequest) {
   // one, and this gate is what keeps passkey sign-in out of SSO tenants.
   const user = await withBypassRls(prisma, async (tx) => {
     const found = await tx.user.findFirst({ where: { email }, select: { id: true } });
-    if (!found) return null;
+    // Timing: every read below runs whether or not the address matched (on the
+    // nil id when it did not), so an unknown address costs the same round-trips
+    // as a known one instead of returning after the first.
+    //
     // An unresolvable tenant is treated as not-found, the same way the verify
     // route treats it. The comment below promises these two agree; splitting the
     // relation traversal into two reads made that arm reachable, and it landed on
     // the ALLOW side here while verify rejects — the credential list and PRF
     // salts would have been returned pre-auth on a state verify refuses.
-    const tenantId = await resolveOwningTenantIdFromClient(tx, found.id);
-    if (!tenantId) return null;
+    const tenantId = await resolveOwningTenantIdFromClient(tx, found?.id ?? NIL_UUID);
     const tenant = await tx.tenant.findUnique({
-      where: { id: tenantId },
+      where: { id: tenantId ?? NIL_UUID },
       select: { isBootstrap: true },
     });
-    if (!tenant) return null;
+    if (!found || !tenantId || !tenant) return null;
     return { id: found.id, tenant };
   }, BYPASS_GRANT.AUTH_SIGNIN_TENANT_LOOKUP);
 
