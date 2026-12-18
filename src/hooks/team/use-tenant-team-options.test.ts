@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
+import { renderHook, waitFor, act } from "@testing-library/react";
 import { API_PATH } from "@/lib/constants";
 
 const { mockFetchApi } = vi.hoisted(() => ({ mockFetchApi: vi.fn() }));
@@ -49,6 +49,26 @@ describe("useTenantTeamOptions", () => {
 
     await waitFor(() => expect(result.current.loadFailed).toBe(true));
     expect(result.current.teams).toEqual([]);
+  });
+});
+
+describe("useTenantTeamOptions reload", () => {
+  beforeEach(() => {
+    mockFetchApi.mockReset();
+  });
+
+  it("refetches the teams and clears an earlier failure", async () => {
+    mockFetchApi.mockImplementationOnce(async () => json({}, 500));
+    const { result } = renderHook(() => useTenantTeamOptions());
+    await waitFor(() => expect(result.current.loadFailed).toBe(true));
+
+    mockFetchApi.mockImplementationOnce(async () => json([OPS]));
+    await act(async () => {
+      await result.current.reload();
+    });
+
+    expect(result.current.teams).toEqual([OPS]);
+    expect(result.current.loadFailed).toBe(false);
   });
 });
 

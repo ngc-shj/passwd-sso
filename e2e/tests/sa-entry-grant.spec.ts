@@ -101,8 +101,9 @@ test.describe.serial("Service account entry grants", () => {
     await createDialog.getByRole("button", { name: /^作成$|^Create$/ }).click();
     await expect(createDialog).toBeHidden({ timeout: 15_000 });
 
-    const row = adminPage.locator(".border.rounded-md").filter({ hasText: SA_NAME });
-    await expect(row.getByText(TEAM_NAME)).toBeVisible({ timeout: 15_000 });
+    const row = adminPage.getByRole("button", { name: new RegExp(SA_NAME) });
+    await expect(row).toBeVisible({ timeout: 15_000 });
+    await expect(row).toContainText(`${TEAM_NAME} (${TEAM_SLUG})`);
 
     await adminPage.getByText(SA_NAME).first().click();
     await adminPage.getByLabel(/公開鍵 \(JWK\)|Public key \(JWK\)/).fill(publicJwk);

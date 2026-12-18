@@ -240,27 +240,29 @@ vi.mock("@/components/ui/button", () => ({
   ),
 }));
 
-vi.mock("@/components/ui/select", () => ({
-  Select: ({
-    children,
-    value,
-    onValueChange,
-  }: {
-    children: ReactNode;
-    value: string;
-    onValueChange?: (v: string) => void;
-  }) => (
-    <select aria-label="saTeam" value={value} onChange={(e) => onValueChange?.(e.target.value)}>
-      {children}
-    </select>
-  ),
-  SelectTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
-  SelectValue: () => null,
-  SelectContent: ({ children }: { children: ReactNode }) => <>{children}</>,
-  SelectItem: ({ value, children }: { children: ReactNode; value: string }) => (
-    <option value={value}>{children}</option>
-  ),
-}));
+// Native <select> stand-in that takes its trigger's id, so the dialog's
+// Label htmlFor association is what names it (as in the audit-card test).
+vi.mock("@/components/ui/select", async () => {
+  const React = await import("react");
+  const SelectTrigger = (_: { id?: string; className?: string; children?: ReactNode }) => null;
+  return {
+    Select: ({ children, value, onValueChange }: { children: ReactNode; value: string; onValueChange?: (v: string) => void }) => {
+      const parts = React.Children.toArray(children) as React.ReactElement<{ id?: string }>[];
+      const trigger = parts.find((c) => c.type === SelectTrigger);
+      return (
+        <select id={trigger?.props.id} value={value} onChange={(e) => onValueChange?.(e.target.value)}>
+          {parts.filter((c) => c.type !== SelectTrigger)}
+        </select>
+      );
+    },
+    SelectTrigger,
+    SelectValue: () => null,
+    SelectContent: ({ children }: { children: ReactNode }) => <>{children}</>,
+    SelectItem: ({ value, children }: { children: ReactNode; value: string }) => (
+      <option value={value}>{children}</option>
+    ),
+  };
+});
 
 import { ServiceAccountCard } from "./service-account-card";
 import { API_PATH } from "@/lib/constants";
@@ -560,9 +562,26 @@ describe("ServiceAccountCard", () => {
     });
   }
 
-  it("reports a team that disappeared before creation", async () => {
+  const teamLoads = () => mockFetch.mock.calls.filter((c: unknown[]) => c[0] === API_PATH.TENANT_TEAMS).length;
+
+  it("reloads the teams each time the create dialog opens", async () => {
+    setupFetchAccounts([]);
+    await act(async () => {
+      render(<ServiceAccountCard />);
+    });
+    await screen.findByText("noServiceAccounts");
+    const atMount = teamLoads();
+    await act(async () => {
+      fireEvent.click(screen.getByText("createServiceAccount"));
+    });
+
+    expect(teamLoads()).toBe(atMount + 1);
+  });
+
+  it("reports a team that disappeared before creation, clears it and reloads the teams", async () => {
     failCreateWith404();
     await openCreateDialog();
+    const beforeCreate = teamLoads();
 
     fireEvent.change(screen.getByPlaceholderText("saNamePlaceholder"), { target: { value: "ops-bot" } });
     fireEvent.change(screen.getByRole("combobox", { name: "saTeam" }), { target: { value: "team-ops" } });
@@ -571,6 +590,8 @@ describe("ServiceAccountCard", () => {
     });
 
     expect(mockToast.error).toHaveBeenCalledWith("saTeamNotFound");
+    expect(screen.getByRole("combobox", { name: "saTeam" })).toHaveValue("__none__");
+    expect(teamLoads()).toBe(beforeCreate + 1);
   });
 
   it("reports a 404 without a team as a plain creation failure", async () => {
@@ -588,9 +609,9 @@ describe("ServiceAccountCard", () => {
 
   it("shows the bound team of an active and an inactive service account", async () => {
     setupFetchAccounts([
-      { ...sampleAccounts[0], team: { name: "Ops" } },
+      { ...sampleAccounts[0], team: { name: "Ops", slug: "ops" } },
       { ...sampleAccounts[0], id: "sa-3", name: "unbound-bot", team: null },
-      { ...sampleAccounts[1], team: { name: "Payments" } },
+      { ...sampleAccounts[1], team: { name: "Payments", slug: "payments" } },
     ]);
 
     await act(async () => {
@@ -598,10 +619,10 @@ describe("ServiceAccountCard", () => {
     });
     await screen.findByText("deploy-bot");
     const badges = () => screen.getAllByTestId("badge").map((b) => b.textContent);
-    expect(badges().filter((b) => b?.startsWith("saBoundTeam"))).toEqual(["saBoundTeam:Ops"]);
+    expect(badges().filter((b) => b?.startsWith("saBoundTeam"))).toEqual(["saBoundTeam:Ops (ops)"]);
 
     await expandInactiveSection();
-    expect(badges()).toContain("saBoundTeam:Payments");
+    expect(badges()).toContain("saBoundTeam:Payments (payments)");
   });
 
   it("shows name conflict error on 409 SA_NAME_CONFLICT", async () => {

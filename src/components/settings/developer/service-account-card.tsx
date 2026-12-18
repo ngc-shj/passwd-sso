@@ -71,7 +71,7 @@ interface ServiceAccount {
   description: string | null;
   isActive: boolean;
   createdAt: string;
-  team?: { name: string } | null;
+  team?: { name: string; slug: string } | null;
 }
 
 // "No team" for the Select, which cannot carry an empty value.
@@ -111,7 +111,7 @@ export function ServiceAccountCard() {
   // The binding decides which team's entries the SA can be granted; it is set
   // at creation only (serviceAccountCreateSchema).
   const [createTeamId, setCreateTeamId] = useState(NO_TEAM);
-  const { teams, loadFailed: teamsLoadFailed } = useTenantTeamOptions();
+  const { teams, loadFailed: teamsLoadFailed, reload: reloadTeams } = useTenantTeamOptions();
 
   // Edit SA dialog
   const [editOpen, setEditOpen] = useState(false);
@@ -262,6 +262,8 @@ export function ServiceAccountCard() {
           toast.error(t("saLimitReached"));
         } else if (res.status === 404 && createTeamId !== NO_TEAM) {
           toast.error(t("saTeamNotFound"));
+          setCreateTeamId(NO_TEAM);
+          void reloadTeams();
         } else {
           toast.error(t("saCreateFailed"));
         }
@@ -513,7 +515,13 @@ export function ServiceAccountCard() {
           cancelLabel={tCommon("cancel")}
         />
         <section className="space-y-3">
-          <Button size="sm" onClick={() => setCreateOpen(true)}>
+          <Button
+            size="sm"
+            onClick={() => {
+              setCreateOpen(true);
+              void reloadTeams();
+            }}
+          >
             <Plus className="mr-1 h-4 w-4" />
             {t("createServiceAccount")}
           </Button>
@@ -556,8 +564,8 @@ export function ServiceAccountCard() {
                           </span>
                         )}
                         {sa.team && (
-                          <Badge variant="outline" className="shrink-0">
-                            {t("saBoundTeam", { name: sa.team.name })}
+                          <Badge variant="outline" className="min-w-0 max-w-[50%] truncate">
+                            {t("saBoundTeam", { name: tenantTeamOptionLabel(sa.team) })}
                           </Badge>
                         )}
                         <Badge variant={sa.isActive ? "default" : "secondary"} className="shrink-0">
@@ -736,8 +744,8 @@ export function ServiceAccountCard() {
                                 </span>
                               )}
                               {sa.team && (
-                                <Badge variant="outline" className="shrink-0">
-                                  {t("saBoundTeam", { name: sa.team.name })}
+                                <Badge variant="outline" className="min-w-0 max-w-[50%] truncate">
+                                  {t("saBoundTeam", { name: tenantTeamOptionLabel(sa.team) })}
                                 </Badge>
                               )}
                               <Badge variant="secondary" className="shrink-0">

@@ -122,7 +122,9 @@ describe("tenant team list — real-DB integration", () => {
 
     const res = await serviceAccountsGet(get("/api/tenant/service-accounts"));
     expect(res.status).toBe(200);
-    const accounts = (await res.json()) as { id: string; teamId: string | null; team: { name: string } | null }[];
-    expect(accounts.find((a) => a.id === saId)).toMatchObject({ teamId: ops, team: { name: "Ops" } });
+    const accounts = (await res.json()) as { id: string; teamId: string | null; team: { name: string; slug: string } | null }[];
+    const bound = accounts.find((a) => a.id === saId);
+    expect(bound).toMatchObject({ teamId: ops, team: { name: "Ops" } });
+    expect(bound?.team?.slug).toMatch(/^ops-/);
   });
 });
