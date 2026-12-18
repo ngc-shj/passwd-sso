@@ -18,7 +18,7 @@ import { errorResponse, handleAuthError, unauthorized } from "@/lib/http/api-res
 import { checkRateLimitOrFail } from "@/lib/security/rate-limit-audit";
 import { createRateLimiter } from "@/lib/security/rate-limit";
 import { z } from "zod";
-import { SA_TOKEN_PREFIX, SA_TOKEN_SCOPE, SA_TOKEN_SCOPES } from "@/lib/constants/auth/service-account";
+import { SA_TOKEN_PREFIX, SA_TOKEN_SCOPE, SA_TOKEN_ISSUABLE_SCOPES } from "@/lib/constants/auth/service-account";
 import { MS_PER_HOUR, MS_PER_MINUTE, MIN_PER_HOUR, MIN_PER_DAY } from "@/lib/constants/time";
 
 const accessRequestCreateLimiter = createRateLimiter({
@@ -39,7 +39,7 @@ const VALID_ACCESS_REQUEST_STATUSES = [
 // Admin creates request on behalf of SA
 const adminCreateSchema = z.object({
   serviceAccountId: z.string().uuid(),
-  requestedScope: z.array(z.enum(SA_TOKEN_SCOPES as [string, ...string[]])).min(1)
+  requestedScope: z.array(z.enum(SA_TOKEN_ISSUABLE_SCOPES)).min(1)
     .transform((v) => [...new Set(v)]),
   justification: z.string().max(1000).optional(),
   expiresInMinutes: z.number().int().min(5).max(MIN_PER_DAY).default(MIN_PER_HOUR),
@@ -47,7 +47,7 @@ const adminCreateSchema = z.object({
 
 // SA self-service request (serviceAccountId inferred from token)
 const saCreateSchema = z.object({
-  requestedScope: z.array(z.enum(SA_TOKEN_SCOPES as [string, ...string[]])).min(1)
+  requestedScope: z.array(z.enum(SA_TOKEN_ISSUABLE_SCOPES)).min(1)
     .transform((v) => [...new Set(v)]),
   justification: z.string().max(1000).optional(),
   expiresInMinutes: z.number().int().min(5).max(MIN_PER_DAY).default(MIN_PER_HOUR),

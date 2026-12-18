@@ -21,7 +21,8 @@ const { mockFetch, mockToast, mockCanUsePasskeyRecovery, mockReauthenticateWithP
 }));
 
 vi.mock("next-intl", () => ({
-  useTranslations: () => (key: string) => key,
+  useTranslations: () => (key: string, params?: Record<string, unknown>) =>
+    params && "count" in params ? `${key}:${String(params.count)}` : key,
   useLocale: () => "en",
 }));
 
@@ -53,6 +54,14 @@ vi.mock("@/lib/auth/webauthn/can-use-passkey-recovery", () => ({
 
 vi.mock("@/lib/auth/webauthn/passkey-reauth-client", () => ({
   reauthenticateWithPasskey: mockReauthenticateWithPasskey,
+}));
+
+// The public-key panel has its own tests (service-account-public-key-panel.test.tsx);
+// its textarea would collide with this file's empty-display-value queries.
+vi.mock("@/components/settings/developer/service-account-public-key-panel", () => ({
+  ServiceAccountPublicKeyPanel: ({ serviceAccountId }: { serviceAccountId: string }) => (
+    <div data-testid="sa-public-key-panel-stub">{serviceAccountId}</div>
+  ),
 }));
 
 vi.mock("@/components/settings/account/section-card-header", () => ({
@@ -916,6 +925,57 @@ describe("ServiceAccountCard", () => {
 
     await waitFor(() => {
       expect(mockToast.error).toHaveBeenCalledWith("tokenCreateFailed");
+    });
+  });
+
+  describe("reactivation note", () => {
+    const INACTIVE = {
+      id: "sa-inactive",
+      name: "inactive-sa",
+      description: null,
+      isActive: false,
+      createdAt: "2025-01-01T00:00:00Z",
+    };
+
+    async function openInactiveEdit(detail: () => Promise<unknown>) {
+      mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+        if (!init?.method || init.method === "GET") {
+          if (url.endsWith("/sa-inactive")) return detail();
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ serviceAccounts: [INACTIVE] }),
+          });
+        }
+        return Promise.resolve({ ok: false });
+      });
+      await act(async () => {
+        render(<ServiceAccountCard />);
+      });
+      await expandInactiveSection();
+      const row = screen.getByText("inactive-sa").closest("button")?.parentElement?.parentElement;
+      const editButton = within(row as HTMLElement)
+        .getAllByRole("button")
+        .find((b) => b.textContent?.trim() === "");
+      await act(async () => {
+        fireEvent.click(editButton as HTMLElement);
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("switch"));
+      });
+    }
+
+    it("states how many paused grants reactivation resumes", async () => {
+      await openInactiveEdit(() =>
+        Promise.resolve({ ok: true, json: () => Promise.resolve({ resumableGrantCount: 3 }) }),
+      );
+      expect(await screen.findByText("saReactivateNoteCount:3")).toBeInTheDocument();
+      expect(mockFetch).toHaveBeenCalledWith(expect.stringMatching(/\/sa-inactive$/));
+    });
+
+    it("falls back to the generic note when the count cannot be loaded", async () => {
+      await openInactiveEdit(() => Promise.resolve({ ok: false, json: () => Promise.resolve({}) }));
+      expect(await screen.findByText("saReactivateNote")).toBeInTheDocument();
+      expect(screen.queryByText(/saReactivateNoteCount/)).not.toBeInTheDocument();
     });
   });
 

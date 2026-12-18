@@ -1,0 +1,52 @@
+{
+  "generator": "generate-sa-grant-vectors.mjs",
+  "recipientPrivateJwk": {
+    "kty": "EC",
+    "crv": "P-256",
+    "x": "MyrwVsPwDGMy-gImCJLv6d7k8NhmxvSmm3d6toRiHUQ",
+    "y": "NZK7khxllLop6AJmgkYliTC2AhFkgegdxgJC6evb8ME",
+    "d": "BlmtVgeH4CN7v_jwNQwpCyqzwXtkILal08FGe6Ms8tg"
+  },
+  "recipientPublicKey": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"MyrwVsPwDGMy-gImCJLv6d7k8NhmxvSmm3d6toRiHUQ\",\"y\":\"NZK7khxllLop6AJmgkYliTC2AhFkgegdxgJC6evb8ME\"}",
+  "recipientFingerprint": "1aabdd20fe2a21682e596fd5916d8ef23eb69a9362e5a61c59f20a3c65541e2d",
+  "ctx": {
+    "teamId": "11111111-1111-4111-8111-111111111111",
+    "entryId": "22222222-2222-4222-8222-222222222222",
+    "serviceAccountId": "33333333-3333-4333-8333-333333333333",
+    "itemKeyId": "44444444-4444-4444-8444-444444444444",
+    "wrapVersion": 1
+  },
+  "itemKey": "80220192f9f1825ed87436383aecf08f525a6daf56c1d76d344370558c42b674",
+  "wrap": {
+    "ephemeralPublicKey": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"CRFhDNS5Naq5aW-crAUOu5s4Ein50sJ8SOZrWEPCYNE\",\"y\":\"BSHT9IFbbpjxdCnVxAoi6ZETbuhxZhsFe_1B_myGh_4\"}",
+    "hkdfSalt": "9bce38caa6d17bebd9308f2e44ae916d51be22656ec120858b94afaa8c48d710",
+    "encryptedItemKey": "aa1988825842b0f42788f0d1ea33ed9ddcad6be38adec83b52e35a19cf2aebb7",
+    "itemKeyIv": "6177e4d4800e1a73035e1cc8",
+    "itemKeyAuthTag": "bf5171f982d7373f06e0ace86ec798f8",
+    "wrapVersion": 1
+  },
+  "entry": {
+    "id": "22222222-2222-4222-8222-222222222222",
+    "teamId": "11111111-1111-4111-8111-111111111111",
+    "encryptedBlob": "0209f0429d2f725e5b07f4efbfdb772add2e9e8339e8e618b77b5940e8e4d6a0d7847fb945d3789917b812dd28aea2b252087f52aa79f807ca6e",
+    "blobIv": "a71554da03212393d78623ab",
+    "blobAuthTag": "bfac0f66a2bd3b7bdbbc8a788d731e71",
+    "aadVersion": 1,
+    "itemKeyVersion": 2,
+    "itemKeyId": "44444444-4444-4444-8444-444444444444"
+  },
+  "plaintext": "{\"title\":\"vector\",\"username\":\"svc\",\"password\":\"p@ss-w0rd\"}",
+  "aad": {
+    "sg": "53470105002431313131313131312d313131312d343131312d383131312d313131313131313131313131002432323232323232322d323232322d343232322d383232322d323232323232323232323232002433333333333333332d333333332d343333332d383333332d333333333333333333333333002434343434343434342d343434342d343434342d383434342d343434343434343434343434000131",
+    "ov": "4f560104002431313131313131312d313131312d343131312d383131312d313131313131313131313131002432323232323232322d323232322d343232322d383232322d3232323232323232323232320004626c6f62000132"
+  },
+  "reasons": [
+    "entry_trashed",
+    "item_key_changed",
+    "item_key_mismatch",
+    "sa_inactive",
+    "sa_key_changed",
+    "sa_key_mismatch",
+    "sa_key_missing"
+  ]
+}

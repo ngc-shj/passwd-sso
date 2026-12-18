@@ -59,5 +59,11 @@
     "crossCodebase": true,
     "parity": "src/__tests__/aad-parity.test.ts",
     "roundTrip": "src/lib/crypto/crypto-team.test.ts"
+  },
+  "SG": {
+    "description": "Service-account entry grant wrap (ItemKey wrapped to a service account's ECDH key; web + CLI) — scope \"SG\"",
+    "crossCodebase": true,
+    "parity": "src/__tests__/sa-grant-parity.test.ts",
+    "roundTrip": "src/lib/crypto/crypto-sa-grant.test.ts"
   }
 }

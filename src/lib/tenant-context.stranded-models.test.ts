@@ -35,6 +35,7 @@ const NOT_STRANDED: Record<string, string> = {
   ScimToken: "tenant-owned credential; createdById is who minted it",
   ServiceAccount: "tenant-owned identity; createdById is who created it",
   ServiceAccountToken: "tenant-owned credential of a service account; createdById is who minted it",
+  ServiceAccountEntryGrant: "tenant-owned grant to a service account, pinned to its tenant by the composite FK; createdById / refreshedById are who wrote it",
   McpClient: "tenant-owned OAuth client; createdById is who registered it",
   MasterKeyRotation: "tenant-owned operation; every user column is who initiated, approved, executed or revoked it",
   AdminVaultReset:

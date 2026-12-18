@@ -156,13 +156,13 @@ export async function deriveSharedKey(
   );
 
   // Step 2: Import as HKDF key material
-  const hkdfKey = await crypto.subtle.importKey(
-    "raw",
-    sharedBits,
-    "HKDF",
-    false,
-    ["deriveKey"]
-  );
+  let hkdfKey: CryptoKey;
+  try {
+    hkdfKey = await crypto.subtle.importKey("raw", sharedBits, "HKDF", false, ["deriveKey"]);
+  } finally {
+    // importKey keeps its own copy; the raw ECDH secret is not needed again.
+    new Uint8Array(sharedBits).fill(0);
+  }
 
   // Step 3: HKDF → AES-256-GCM key (with version-specific info)
   return crypto.subtle.deriveKey(

@@ -2179,6 +2179,38 @@
         }
       }
     },
+    "src/app/api/teams/[teamId]/passwords/[id]/sa-grants/[grantId]/route.ts": {
+      "kind": "api-session-required",
+      "methods": [
+        "DELETE"
+      ],
+      "auth": [
+        "session"
+      ],
+      "sessionPasskeyGate": {
+        "DELETE": {
+          "value": "gated"
+        }
+      }
+    },
+    "src/app/api/teams/[teamId]/passwords/[id]/sa-grants/route.ts": {
+      "kind": "api-session-required",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "auth": [
+        "session"
+      ],
+      "sessionPasskeyGate": {
+        "GET": {
+          "value": "gated"
+        },
+        "POST": {
+          "value": "gated"
+        }
+      }
+    },
     "src/app/api/teams/[teamId]/passwords/bulk-archive/route.ts": {
       "kind": "api-session-required",
       "methods": [
@@ -2366,6 +2398,34 @@
           "value": "gated"
         },
         "DELETE": {
+          "value": "gated"
+        }
+      }
+    },
+    "src/app/api/teams/[teamId]/sa-grants/route.ts": {
+      "kind": "api-session-required",
+      "methods": [
+        "GET"
+      ],
+      "auth": [
+        "session"
+      ],
+      "sessionPasskeyGate": {
+        "GET": {
+          "value": "gated"
+        }
+      }
+    },
+    "src/app/api/teams/[teamId]/service-accounts/route.ts": {
+      "kind": "api-session-required",
+      "methods": [
+        "GET"
+      ],
+      "auth": [
+        "session"
+      ],
+      "sessionPasskeyGate": {
+        "GET": {
           "value": "gated"
         }
       }
@@ -2915,6 +2975,24 @@
         }
       }
     },
+    "src/app/api/tenant/service-accounts/[id]/public-key/route.ts": {
+      "kind": "api-session-required",
+      "methods": [
+        "PUT",
+        "DELETE"
+      ],
+      "auth": [
+        "session"
+      ],
+      "sessionPasskeyGate": {
+        "PUT": {
+          "value": "gated"
+        },
+        "DELETE": {
+          "value": "gated"
+        }
+      }
+    },
     "src/app/api/tenant/service-accounts/[id]/route.ts": {
       "kind": "api-session-required",
       "methods": [
@@ -3250,6 +3328,36 @@
           "reason": "api-v1 early return (API-key surface); a session-accepting v1 route gates the passkey itself"
         },
         "POST": {
+          "value": "early-return",
+          "reason": "api-v1 early return (API-key surface); a session-accepting v1 route gates the passkey itself"
+        }
+      }
+    },
+    "src/app/api/v1/sa/grants/[entryId]/route.ts": {
+      "kind": "api-v1",
+      "methods": [
+        "GET"
+      ],
+      "auth": [
+        "service-account-token"
+      ],
+      "sessionPasskeyGate": {
+        "GET": {
+          "value": "early-return",
+          "reason": "api-v1 early return (API-key surface); a session-accepting v1 route gates the passkey itself"
+        }
+      }
+    },
+    "src/app/api/v1/sa/grants/route.ts": {
+      "kind": "api-v1",
+      "methods": [
+        "GET"
+      ],
+      "auth": [
+        "service-account-token"
+      ],
+      "sessionPasskeyGate": {
+        "GET": {
           "value": "early-return",
           "reason": "api-v1 early return (API-key surface); a session-accepting v1 route gates the passkey itself"
         }

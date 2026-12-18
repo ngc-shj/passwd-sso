@@ -15,7 +15,7 @@ import { NO_STORE_HEADERS } from "@/lib/http/cache-headers";
 import { errorResponse, errorResponseWithMessage, handleAuthError, notFound, unauthorized } from "@/lib/http/api-response";
 import { checkRateLimitOrFail } from "@/lib/security/rate-limit-audit";
 import { createRateLimiter } from "@/lib/security/rate-limit";
-import { SA_TOKEN_PREFIX, MAX_SA_TOKENS_PER_ACCOUNT } from "@/lib/constants/auth/service-account";
+import { SA_TOKEN_PREFIX, MAX_SA_TOKENS_PER_ACCOUNT, SA_TOKEN_ISSUABLE_SCOPES } from "@/lib/constants/auth/service-account";
 import { parseSaTokenScopes } from "@/lib/auth/tokens/service-account-token";
 import { randomBytes } from "node:crypto";
 import { requireRecentCurrentAuthMethod } from "@/lib/auth/session/recent-current-auth-method";
@@ -136,7 +136,13 @@ async function handlePOST(req: NextRequest, { params }: Params) {
   const maxTtlSec = Math.min(tenant?.jitTokenMaxTtlSec ?? JIT_TOKEN_TTL_MAX, JIT_TOKEN_TTL_MAX);
   const ttlSec = Math.min(defaultTtlSec, maxTtlSec);
 
-  let result: { plaintext: string; expiresAt: Date; tokenId: string };
+  let result: {
+    plaintext: string;
+    expiresAt: Date;
+    tokenId: string;
+    issuedScopes: string[];
+    droppedScopes: string[];
+  };
   try {
     result = await withTenantRls(prisma, actor.tenantId, async (tx) => {
       await lockFootholdWriter(tx, req, {
@@ -184,8 +190,14 @@ async function handlePOST(req: NextRequest, { params }: Params) {
         throw new Error("Already processed or wrong tenant");
       }
 
-      // Re-validate scope against SA allowlist at approval time
-      const validatedScopes = parseSaTokenScopes(request.requestedScope);
+      // Re-validate scope against the SA issuable allowlist at approval time
+      // and drop scopes that are no longer issuable (stored requests may predate
+      // the issuable set); the parse stays on the full set for stored tokens.
+      const parsedScopes = parseSaTokenScopes(request.requestedScope);
+      const validatedScopes = parsedScopes.filter((s) =>
+        (SA_TOKEN_ISSUABLE_SCOPES as readonly string[]).includes(s),
+      );
+      const droppedScopes = parsedScopes.filter((s) => !validatedScopes.includes(s));
       if (validatedScopes.length === 0) {
         throw new Error("No valid scopes after re-validation");
       }
@@ -215,7 +227,13 @@ async function handlePOST(req: NextRequest, { params }: Params) {
         data: { grantedTokenId: token.id, grantedTokenTtlSec: ttlSec },
       });
 
-      return { plaintext, expiresAt, tokenId: token.id };
+      return {
+        plaintext,
+        expiresAt,
+        tokenId: token.id,
+        issuedScopes: validatedScopes,
+        droppedScopes,
+      };
     });
   } catch (err) {
     if (err instanceof Error && err.message === "Already processed or wrong tenant") {
@@ -241,6 +259,8 @@ async function handlePOST(req: NextRequest, { params }: Params) {
       serviceAccountId: request.serviceAccountId,
       tokenId: result.tokenId,
       ttlSec,
+      scopes: result.issuedScopes,
+      ...(result.droppedScopes.length > 0 && { droppedScopes: result.droppedScopes }),
     },
   });
 
@@ -250,6 +270,8 @@ async function handlePOST(req: NextRequest, { params }: Params) {
       token: result.plaintext,
       expiresAt: result.expiresAt,
       ttlSec,
+      scopes: result.issuedScopes,
+      ...(result.droppedScopes.length > 0 && { droppedScopes: result.droppedScopes }),
     },
     { headers: { ...NO_STORE_HEADERS } },
   );

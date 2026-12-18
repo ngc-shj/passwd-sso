@@ -23,6 +23,12 @@ vi.mock("@/components/team/forms/team-attachment-section", () => ({
   ),
 }));
 
+vi.mock("@/components/team/security/machine-access-panel", () => ({
+  MachineAccessPanel: ({ teamId, entryId }: { teamId: string; entryId: string }) => (
+    <div data-testid="machine-access-panel">{teamId}/{entryId}</div>
+  ),
+}));
+
 vi.mock("../entry/entry-history-section", () => ({
   EntryHistorySection: ({ canRestore }: { canRestore?: boolean }) => (
     <div data-testid="history-section" data-can-restore={String(canRestore)} />
@@ -199,5 +205,20 @@ describe("PasswordDetailInline", () => {
     );
     expect(screen.getByTestId("team-attachment-section")).toBeInTheDocument();
     expect(screen.queryByTestId("attachment-section")).not.toBeInTheDocument();
+  });
+
+  it("renders the machine-access panel for a team entry only, never read-only or personal", () => {
+    const { rerender } = render(
+      <PasswordDetailInline data={{ ...baseData, entryType: ENTRY_TYPE.LOGIN }} teamId="team-1" />,
+    );
+    expect(screen.getByTestId("machine-access-panel")).toHaveTextContent(`team-1/${baseData.id}`);
+
+    rerender(
+      <PasswordDetailInline data={{ ...baseData, entryType: ENTRY_TYPE.LOGIN }} teamId="team-1" readOnly />,
+    );
+    expect(screen.queryByTestId("machine-access-panel")).not.toBeInTheDocument();
+
+    rerender(<PasswordDetailInline data={{ ...baseData, entryType: ENTRY_TYPE.LOGIN }} />);
+    expect(screen.queryByTestId("machine-access-panel")).not.toBeInTheDocument();
   });
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { encryptData, hexDecode, hexEncode, type EncryptedData } from "../../lib/crypto";
 import {
@@ -237,6 +237,34 @@ describe("ECDH key derivation round-trip", () => {
 });
 
 // ─── Team Key Unwrap Round-trip ──────────────────────────────
+
+/**
+ * Records the raw key material handed to WebCrypto `importKey(raw, ..., HKDF)`:
+ * a live view (to check it was zeroed afterwards) and its bytes at call time.
+ */
+function spyOnHkdfImports() {
+  const seen: { view: Uint8Array; atCall: number[] }[] = [];
+  const importKey = crypto.subtle.importKey.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, "importKey").mockImplementation(((...args: Parameters<SubtleCrypto["importKey"]>) => {
+    const [format, keyData, algorithm] = args;
+    if (format === "raw" && algorithm === "HKDF") {
+      const data = keyData as BufferSource;
+      const view = ArrayBuffer.isView(data)
+        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+        : new Uint8Array(data);
+      seen.push({ view, atCall: Array.from(view) });
+    }
+    return importKey(...args);
+  }) as SubtleCrypto["importKey"]);
+  return seen;
+}
+
+function expectZeroedAfterUse(seen: { view: Uint8Array; atCall: number[] }[]) {
+  expect(seen).toHaveLength(1);
+  // Positive control: it held a real secret when it was used.
+  expect(seen[0].atCall.some((b) => b !== 0)).toBe(true);
+  expect(Array.from(seen[0].view).every((b) => b === 0)).toBe(true);
+}
 
 describe("unwrapTeamKey round-trip", () => {
   it("wraps and unwraps a 256-bit team key via ECDH", async () => {
@@ -629,5 +657,31 @@ describe("team-key fixture: itemKeyVersion 2 entry and TW attachment", () => {
   it("rejects the TW-wrapped CEK under the version-1 AAD", async () => {
     const cekWrapKey = await deriveItemCekWrapKey(await itemKeyV2());
     await expect(unwrapTeamAttachmentCek(f.encryptedCek, cekWrapKey, twCtx(1))).rejects.toThrow();
+  });
+});
+
+describe("unwrapTeamKey key material hygiene", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("zeroes the ECDH shared secret once the HKDF key is imported", async () => {
+    const member = await makeEcdhKeyPair();
+    const ephemeral = await makeEcdhKeyPair();
+    const salt = crypto.getRandomValues(new Uint8Array(32));
+    const ctx: TeamKeyWrapContext = { teamId: "team-abc", toUserId: "user-xyz", keyVersion: 1, wrapVersion: 0 };
+    const sharedBits = await crypto.subtle.deriveBits({ name: "ECDH", public: member.publicKey }, ephemeral.privateKey, 256);
+    const hkdfKey = await crypto.subtle.importKey("raw", sharedBits, "HKDF", false, ["deriveKey"]);
+    const wrappingKey = await crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt, info: new TextEncoder().encode("passwd-sso-team-v1") },
+      hkdfKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"],
+    );
+    const encrypted = await aesEncrypt(crypto.getRandomValues(new Uint8Array(32)), wrappingKey, buildTeamKeyWrapAAD(ctx));
+    const ephemeralPubJwk = JSON.stringify(await crypto.subtle.exportKey("jwk", ephemeral.publicKey));
+
+    const seen = spyOnHkdfImports();
+    await unwrapTeamKey(encrypted, ephemeralPubJwk, member.privateKey, hexEncode(salt), ctx);
+    expectZeroedAfterUse(seen);
   });
 });

@@ -14,7 +14,7 @@
 
 import { spawn } from "node:child_process";
 import { apiRequest, assertLoggedIn } from "../lib/api-client.js";
-import { decryptData, hexEncode } from "../lib/crypto.js";
+import { decryptData, hexEncode, parseDecryptedJson } from "../lib/crypto.js";
 import { buildPersonalEntryAAD, VAULT_TYPE } from "../lib/crypto-aad.js";
 import {
   getEncryptionKey,
@@ -115,7 +115,7 @@ async function loadSshKeys(): Promise<number> {
         ? buildPersonalEntryAAD(userId, entry.id, VAULT_TYPE.BLOB)
         : undefined;
       const plaintext = await decryptData(entry.encryptedBlob, encryptionKey, aad);
-      const blob: SshKeyBlob = JSON.parse(plaintext);
+      const blob = parseDecryptedJson<SshKeyBlob>(plaintext, "The entry");
 
       if (!blob.privateKey || !blob.publicKey) continue;
 

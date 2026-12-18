@@ -1,6 +1,7 @@
 {
   "title": "ゴミ箱",
   "description": "30日後にアイテムは自動的に完全削除されます。",
+  "restoreResumesGrants": "エントリを復元すると、付与先のサービスアカウントへの提供が再開されます。",
   "restore": "復元",
   "deletePermanently": "完全に削除",
   "deleteConfirm": "「{title}」を完全に削除しますか？この操作は取り消せません。",

@@ -121,4 +121,4 @@ src/app/api/webauthn/register/options/route.ts	1
 src/app/api/webauthn/register/verify/route.ts	1
 src/auth.config.ts	1
 src/lib/scim/rate-limit.ts	1
-src/lib/security/rate-limiters.ts	1
+src/lib/security/rate-limiters.ts	2

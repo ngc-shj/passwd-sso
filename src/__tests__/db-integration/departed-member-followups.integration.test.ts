@@ -21,6 +21,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } 
 import { randomUUID, randomBytes } from "node:crypto";
 import { NextRequest } from "next/server";
 import type { Prisma } from "@prisma/client";
+import { FAILING_AUDIT_MARKER, withFailingAudit as withFailingAuditShared } from "./failing-audit";
 import { assertRlsApplies, createTestContext, recipientKey, setBypassRlsGucs, writeRefusedState, type TestContext } from "./helpers";
 
 const mockAuth = vi.fn();
@@ -42,10 +43,6 @@ import { prisma } from "@/lib/prisma";
 import { AUDIT_ACTION } from "@/lib/constants/audit/audit";
 
 const hex = (n: number) => randomBytes(n).toString("hex");
-
-// Fixed name: check-bypass-rls allowlists exactly this routine in this file.
-const PROBE_FN = "c1_audit_outbox_raise_probe";
-const PROBE_MARKER = "c1 audit outbox probe";
 
 function jsonRequest(url: string, method: string, body?: unknown): NextRequest {
   return new NextRequest(url, {
@@ -163,30 +160,12 @@ describe("departed-member follow-ups — real-DB integration", () => {
     return n;
   }
 
-  /**
-   * Runs `fn` while every audit_outbox INSERT for this cell's tenant and `action`
-   * raises (default SQLSTATE, PROBE_MARKER). The function is dropped in finally;
-   * the trigger name is unique per cell.
-   */
-  async function withFailingAudit<T>(action: string, fn: () => Promise<T>): Promise<T> {
-    const trigger = `c1_probe_trg_${randomBytes(6).toString("hex")}`;
-    await sql(`DROP FUNCTION IF EXISTS public.${PROBE_FN}() CASCADE`);
-    await sql(`CREATE FUNCTION c1_audit_outbox_raise_probe() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION '${PROBE_MARKER}'; END $$`);
-    try {
-      await sql(
-        `CREATE TRIGGER ${trigger} BEFORE INSERT ON audit_outbox FOR EACH ROW
-           WHEN (NEW.tenant_id = '${tenantId}'::uuid AND NEW.payload->>'action' = '${action}')
-           EXECUTE FUNCTION public.${PROBE_FN}()`,
-      );
-      return await fn();
-    } finally {
-      await sql(`DROP TRIGGER IF EXISTS ${trigger} ON audit_outbox`);
-      await sql(`DROP FUNCTION IF EXISTS public.${PROBE_FN}()`);
-    }
-  }
+  /** The shared helper, bound to this file's superuser `sql` and tenant. */
+  const withFailingAudit = <T,>(action: string, fn: () => Promise<T>): Promise<T> =>
+    withFailingAuditShared(sql, tenantId, action, fn);
 
   async function expectRejectsWithMarker(call: Promise<unknown>) {
-    await expect(call).rejects.toThrow(PROBE_MARKER);
+    await expect(call).rejects.toThrow(FAILING_AUDIT_MARKER);
   }
 
   // ── Entry points ──────────────────────────────────────────────

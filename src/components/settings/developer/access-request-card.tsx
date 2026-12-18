@@ -40,12 +40,12 @@ import {
 import { Loader2, CheckCircle, XCircle, Plus, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { apiPath, AR_STATUS } from "@/lib/constants";
-import { SA_TOKEN_SCOPES } from "@/lib/constants/auth/service-account";
+import { SA_TOKEN_ISSUABLE_SCOPES } from "@/lib/constants/auth/service-account";
 import { formatDateTime } from "@/lib/format/format-datetime";
 import { ScopeBadges } from "@/components/settings/developer/scope-badges";
 import { fetchApi } from "@/lib/url-helpers";
 import { parseJsonBodyOnce, readApiErrorBody } from "@/lib/http/read-api-error-body";
-import { readNonEmptyStringField } from "@/lib/http/read-body-field";
+import { readNonEmptyStringField, readStringArrayField } from "@/lib/http/read-body-field";
 import { API_ERROR } from "@/lib/http/api-error-codes";
 import { RecentSessionRequiredDialog } from "@/components/auth/recent-session-required-dialog";
 import { PasskeyReauthDialog } from "@/components/auth/passkey-reauth-dialog";
@@ -92,6 +92,7 @@ export function AccessRequestCard() {
   const [statusFilter, setStatusFilter] = useState<"ALL" | AccessRequestStatus>("ALL");
   const [approving, setApproving] = useState<string | null>(null);
   const [jitToken, setJitToken] = useState<string | null>(null);
+  const [jitScopes, setJitScopes] = useState<string[]>([]);
   const [jitTokenOpen, setJitTokenOpen] = useState(false);
   // The retry arg (owned by the hook) carries which mutation and request id so
   // the post-reauth retry replays the same action on the same request.
@@ -237,7 +238,9 @@ export function AccessRequestCard() {
       toast.success(t("arApproved"));
       fetchRequests();
       // A null token opens the dialog on its "could not be shown" message.
-      setJitToken(readNonEmptyStringField(await parseJsonBodyOnce(res), "token"));
+      const approved = await parseJsonBodyOnce(res);
+      setJitToken(readNonEmptyStringField(approved, "token"));
+      setJitScopes(readStringArrayField(approved, "scopes"));
       setJitTokenOpen(true);
     } catch {
       toast.error(t("arApproveFailed"));
@@ -444,7 +447,7 @@ export function AccessRequestCard() {
             <div className="space-y-2">
               <Label>{t("arScope")}</Label>
               <div className="border rounded-md p-3 space-y-1 max-h-48 overflow-y-auto">
-                {SA_TOKEN_SCOPES.map((scope) => (
+                {SA_TOKEN_ISSUABLE_SCOPES.map((scope) => (
                   <label key={scope} className="flex items-center gap-2 text-sm py-0.5">
                     <Checkbox
                       checked={selectedScopes.has(scope)}
@@ -499,7 +502,7 @@ export function AccessRequestCard() {
         open={jitTokenOpen}
         onOpenChange={(open) => {
           setJitTokenOpen(open);
-          if (!open) setJitToken(null);
+          if (!open) { setJitToken(null); setJitScopes([]); }
         }}
       >
         <DialogContent>
@@ -517,11 +520,17 @@ export function AccessRequestCard() {
                   {t("arJitTokenWarning")}
                 </p>
                 <p className="text-xs text-muted-foreground">{t("arJitTokenTtl")}</p>
+                {jitScopes.length > 0 && (
+                  <div className="space-y-1">
+                    <p className="text-xs text-muted-foreground">{t("arJitTokenScopes")}</p>
+                    <ScopeBadges scopes={jitScopes.join(",")} />
+                  </div>
+                )}
               </>
             ) : (
               <p role="alert" className="text-sm">{t("arJitTokenUnavailable")}</p>
             )}
-            <Button variant="outline" size="sm" onClick={() => { setJitTokenOpen(false); setJitToken(null); }}>
+            <Button variant="outline" size="sm" onClick={() => { setJitTokenOpen(false); setJitToken(null); setJitScopes([]); }}>
               OK
             </Button>
           </div>

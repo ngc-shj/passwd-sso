@@ -140,6 +140,17 @@ describe("API_PATH", () => {
       "/api/teams/team-1/passwords/pw-1/rekey"
     );
     expect(apiPath.teamRekey("team-1")).toBe("/api/teams/team-1/rekey");
+    expect(apiPath.teamServiceAccounts("team-1")).toBe("/api/teams/team-1/service-accounts");
+    expect(apiPath.teamSaGrants("team-1")).toBe("/api/teams/team-1/sa-grants");
+    expect(apiPath.teamPasswordSaGrants("team-1", "pw-1")).toBe(
+      "/api/teams/team-1/passwords/pw-1/sa-grants"
+    );
+    expect(apiPath.teamPasswordSaGrantById("team-1", "pw-1", "g-1")).toBe(
+      "/api/teams/team-1/passwords/pw-1/sa-grants/g-1"
+    );
+    expect(apiPath.tenantServiceAccountPublicKey("sa-1")).toBe(
+      "/api/tenant/service-accounts/sa-1/public-key"
+    );
     expect(apiPath.teamTags("team-1")).toBe("/api/teams/team-1/tags");
     expect(apiPath.teamAuditLogs("team-1")).toBe("/api/teams/team-1/audit-logs");
     expect(apiPath.emergencyGrantById("gr-1")).toBe("/api/emergency-access/gr-1");

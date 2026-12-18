@@ -41,7 +41,7 @@ import {
   createParams,
   parseResponse,
 } from "@/__tests__/helpers/request-builder";
-import { SA_TOKEN_SCOPE, SA_TOKEN_SCOPES } from "@/lib/constants/auth/service-account";
+import { SA_TOKEN_SCOPE, SA_TOKEN_ISSUABLE_SCOPES } from "@/lib/constants/auth/service-account";
 import { varCharWidth } from "@/__tests__/helpers/schema-column-width";
 import { requestWithSession, seedSession } from "./session-request";
 
@@ -106,15 +106,15 @@ describe.skipIf(!hasDatabase)("access-request approve: scope dedup (real DB)", (
     await ctx.deleteTestData(tenantId);
   });
 
-  it("approves a maximum-size request (full SA_TOKEN_SCOPES set) created through the bounded ingress", async () => {
+  it("approves a maximum-size request (full SA_TOKEN_ISSUABLE_SCOPES set) created through the bounded ingress", async () => {
     mockAuth.mockResolvedValue({ user: { id: creatorId } });
     const createReq = createRequest("POST", "http://localhost/api/tenant/access-requests", {
-      body: { serviceAccountId: saId, requestedScope: [...SA_TOKEN_SCOPES] },
+      body: { serviceAccountId: saId, requestedScope: [...SA_TOKEN_ISSUABLE_SCOPES] },
     });
     const createRes = await createAccessRequest(createReq);
     const { status: createStatus, json: created } = await parseResponse(createRes);
     expect(createStatus).toBe(201);
-    expect(created.requestedScope).toBe(SA_TOKEN_SCOPES.join(","));
+    expect(created.requestedScope).toBe(SA_TOKEN_ISSUABLE_SCOPES.join(","));
 
     mockAuth.mockResolvedValue({ user: { id: approverId } });
     // The approve gate re-reads the approver's own session row.
@@ -130,7 +130,7 @@ describe.skipIf(!hasDatabase)("access-request approve: scope dedup (real DB)", (
     const token = await ctx.su.prisma.serviceAccountToken.findFirst({
       where: { serviceAccountId: saId },
     });
-    expect(token?.scope).toBe(SA_TOKEN_SCOPES.join(","));
+    expect(token?.scope).toBe(SA_TOKEN_ISSUABLE_SCOPES.join(","));
     // Width read from prisma/schema.prisma, not spelled here: a literal is a
     // second copy of one schema decision, and widening the column would leave
     // this asserting the old bound while staying green.
@@ -141,7 +141,7 @@ describe.skipIf(!hasDatabase)("access-request approve: scope dedup (real DB)", (
   });
 
   it("approves a PENDING row seeded with 200 repetitions of one legal scope, via the parseSaTokenScopes dedup", async () => {
-    const repeated = Array(200).fill(SA_TOKEN_SCOPE.PASSWORDS_READ).join(",");
+    const repeated = Array(200).fill(SA_TOKEN_SCOPE.VAULT_STATUS).join(",");
     // The un-deduped join already exceeds service_account_tokens.scope's
     // width — this is the shape that rolls back the approval transition
     // without the parseSaTokenScopes dedup (CF16). Read from the schema for
@@ -178,7 +178,7 @@ describe.skipIf(!hasDatabase)("access-request approve: scope dedup (real DB)", (
     const token = await ctx.su.prisma.serviceAccountToken.findFirst({
       where: { serviceAccountId: saId },
     });
-    expect(token?.scope).toBe(SA_TOKEN_SCOPE.PASSWORDS_READ);
+    expect(token?.scope).toBe(SA_TOKEN_SCOPE.VAULT_STATUS);
 
     const request = await ctx.su.prisma.accessRequest.findUnique({ where: { id: reqId } });
     expect(request?.status).toBe("APPROVED");

@@ -6,6 +6,7 @@ import {
 } from "@/lib/validations/service-account";
 import {
   SA_TOKEN_SCOPES,
+  SA_TOKEN_ISSUABLE_SCOPES,
   MAX_SA_TOKEN_EXPIRY_DAYS,
 } from "@/lib/constants/auth/service-account";
 import { NAME_MAX_LENGTH } from "@/lib/validations/common";
@@ -148,9 +149,16 @@ describe("saTokenCreateSchema", () => {
     expiresAt: string;
   } => ({
     name: "ci-token",
-    scope: [SA_TOKEN_SCOPES[0]],
+    scope: [SA_TOKEN_ISSUABLE_SCOPES[0]],
     expiresAt: futureDate(30),
   });
+
+  it.each(SA_TOKEN_SCOPES.filter((x) => !(SA_TOKEN_ISSUABLE_SCOPES as readonly string[]).includes(x)))(
+    "rejects %s, which authorises nothing for a service account",
+    (scope) => {
+      expect(saTokenCreateSchema.safeParse({ ...valid(), scope: [scope] }).success).toBe(false);
+    },
+  );
 
   it("accepts valid input", () => {
     expect(saTokenCreateSchema.safeParse(valid()).success).toBe(true);
@@ -159,23 +167,23 @@ describe("saTokenCreateSchema", () => {
   it("accepts every supported scope in one token", () => {
     const result = saTokenCreateSchema.safeParse({
       ...valid(),
-      scope: [...SA_TOKEN_SCOPES],
+      scope: [...SA_TOKEN_ISSUABLE_SCOPES],
     });
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.scope).toHaveLength(SA_TOKEN_SCOPES.length);
+      expect(result.data.scope).toHaveLength(SA_TOKEN_ISSUABLE_SCOPES.length);
     }
   });
 
   it("dedups a duplicate scope, storing each value once", () => {
     const result = saTokenCreateSchema.safeParse({
       ...valid(),
-      scope: [...SA_TOKEN_SCOPES, SA_TOKEN_SCOPES[0]],
+      scope: [...SA_TOKEN_ISSUABLE_SCOPES, SA_TOKEN_ISSUABLE_SCOPES[0]],
     });
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.scope).toHaveLength(SA_TOKEN_SCOPES.length);
-      expect(new Set(result.data.scope).size).toBe(SA_TOKEN_SCOPES.length);
+      expect(result.data.scope).toHaveLength(SA_TOKEN_ISSUABLE_SCOPES.length);
+      expect(new Set(result.data.scope).size).toBe(SA_TOKEN_ISSUABLE_SCOPES.length);
     }
   });
 
@@ -250,7 +258,7 @@ describe("saTokenCreateSchema", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-02T00:00:01Z"));
     try {
-      const base = { name: "t", scope: [SA_TOKEN_SCOPES[0]] };
+      const base = { name: "t", scope: [SA_TOKEN_ISSUABLE_SCOPES[0]] };
       // The card's max day (UTC 2027-11-01) ends inside 365 × 24 h; the next one does not.
       expect(saTokenCreateSchema.safeParse({ ...base, expiresAt: "2027-11-01T23:59:59Z" }).success).toBe(true);
       expect(saTokenCreateSchema.safeParse({ ...base, expiresAt: "2027-11-02T23:59:59Z" }).success).toBe(false);
@@ -278,7 +286,7 @@ describe("saTokenCreateSchema", () => {
   it("rejects when scope is a string instead of an array", () => {
     const result = saTokenCreateSchema.safeParse({
       ...valid(),
-      scope: SA_TOKEN_SCOPES[0],
+      scope: SA_TOKEN_ISSUABLE_SCOPES[0],
     });
     expect(result.success).toBe(false);
   });

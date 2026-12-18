@@ -104,7 +104,7 @@ const TOKEN_ID = "tok-00000001";
 const makeToken = (overrides: Record<string, unknown> = {}) => ({
   id: TOKEN_ID,
   name: "deploy-token",
-  scope: "passwords:read",
+  scope: "vault:status",
   prefix: "sa_abcd",
   expiresAt: new Date(Date.now() + 90 * 24 * 3600 * 1000),
   createdAt: new Date("2026-02-01T00:00:00Z"),
@@ -123,7 +123,7 @@ const makeTransactionSuccess = () => {
     tokenHash: "hashed-token",
     prefix: "sa_abcd",
     name: "deploy-token",
-    scope: "passwords:read",
+    scope: "vault:status",
     expiresAt: new Date(Date.now() + 90 * 24 * 3600 * 1000),
     createdAt: new Date(),
   });
@@ -259,7 +259,7 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
       createRequest("POST", `http://localhost/api/tenant/service-accounts/${SA_ID}/tokens`, {
         body: {
           name: "deploy-token",
-          scope: ["passwords:read"],
+          scope: ["vault:status"],
           expiresAt: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(),
         },
       }),
@@ -282,6 +282,47 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
     arrange: arrangeMint,
     call: postMint,
     assertNoWrite: () => expect(mockServiceAccountTokenCreate).not.toHaveBeenCalled(),
+  });
+
+  describe("issuable scopes", () => {
+    const mintWith = (scope: string[]) => {
+      arrangeMint();
+      return POST(
+        createRequest("POST", `http://localhost/api/tenant/service-accounts/${SA_ID}/tokens`, {
+          body: {
+            name: "deploy-token",
+            scope,
+            expiresAt: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(),
+          },
+        }),
+        createParams({ id: SA_ID }),
+      );
+    };
+
+    it.each([
+      "passwords:read",
+      "passwords:write",
+      "passwords:list",
+      "tags:read",
+      "folders:read",
+      "folders:write",
+      "team:passwords:read",
+      "team:passwords:write",
+    ])("refuses %s with 400 and writes nothing", async (scope) => {
+      const res = await mintWith([scope]);
+      expect(res.status).toBe(400);
+      expect(mockServiceAccountTokenCreate).not.toHaveBeenCalled();
+      expect(mockLogAudit).not.toHaveBeenCalled();
+    });
+
+    it.each(["vault:status", "access-request:create", "grants:read"])(
+      "issues %s with 201",
+      async (scope) => {
+        const res = await mintWith([scope]);
+        expect(res.status).toBe(201);
+        expect(mockServiceAccountTokenCreate).toHaveBeenCalledTimes(1);
+      },
+    );
   });
 
   it("takes the foothold write gate before the advisory lock", async () => {
@@ -309,7 +350,7 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
       {
         body: {
           name: "deploy-token",
-          scope: ["passwords:read"],
+          scope: ["vault:status"],
           expiresAt,
         },
       },
@@ -339,7 +380,7 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
     const req = createRequest("POST", `http://localhost/api/tenant/service-accounts/${SA_ID}/tokens`, {
       body: {
         name: "deploy-token",
-        scope: ["passwords:read"],
+        scope: ["vault:status"],
         expiresAt: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(),
       },
     });
@@ -373,7 +414,7 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
     const req = createRequest(
       "POST",
       `http://localhost/api/tenant/service-accounts/${SA_ID}/tokens`,
-      { body: { name: "deploy-token", scope: ["passwords:read"], expiresAt } },
+      { body: { name: "deploy-token", scope: ["vault:status"], expiresAt } },
     );
     await POST(req, createParams({ id: SA_ID }));
 
@@ -399,7 +440,7 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
       {
         body: {
           name: "deploy-token",
-          scope: ["passwords:read"],
+          scope: ["vault:status"],
           expiresAt,
         },
       },
@@ -424,7 +465,7 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
       {
         body: {
           name: "deploy-token",
-          scope: ["passwords:read"],
+          scope: ["vault:status"],
           expiresAt,
         },
       },
@@ -456,7 +497,7 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
       {
         body: {
           name: "deploy-token",
-          scope: ["passwords:read"],
+          scope: ["vault:status"],
           expiresAt,
         },
       },
@@ -481,7 +522,7 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
     mockServiceAccountTokenCreate.mockResolvedValue({
       id: "tok-new",
       name: "deploy-token",
-      scope: ["passwords:read"],
+      scope: ["vault:status"],
       expiresAt: new Date(Date.now() + 30 * 24 * 3600 * 1000),
       createdAt: new Date(),
     });
@@ -490,7 +531,7 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
     const req = createRequest(
       "POST",
       `http://localhost/api/tenant/service-accounts/${SA_ID}/tokens`,
-      { body: { name: "deploy-token", scope: ["passwords:read"], expiresAt } },
+      { body: { name: "deploy-token", scope: ["vault:status"], expiresAt } },
     );
     await POST(req, createParams({ id: SA_ID }));
 
@@ -521,7 +562,7 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
         tokenHash: "hashed-token",
         prefix: "sa_abcd",
         name: "deploy-token",
-        scope: "passwords:read",
+        scope: "vault:status",
         expiresAt: data.expiresAt,
         createdAt: new Date(),
       });
@@ -534,7 +575,7 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
       {
         body: {
           name: "deploy-token",
-          scope: ["passwords:read"],
+          scope: ["vault:status"],
           expiresAt,
         },
       },
@@ -570,7 +611,7 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
         tokenHash: "hashed-token",
         prefix: "sa_abcd",
         name: "deploy-token",
-        scope: "passwords:read",
+        scope: "vault:status",
         expiresAt: data.expiresAt,
         createdAt: new Date(),
       });
@@ -583,7 +624,7 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
       {
         body: {
           name: "deploy-token",
-          scope: ["passwords:read"],
+          scope: ["vault:status"],
           expiresAt: requestedExpiresAt.toISOString(),
         },
       },
@@ -606,7 +647,7 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
       {
         body: {
           name: "deploy-token",
-          scope: ["passwords:read"],
+          scope: ["vault:status"],
           expiresAt,
         },
       },

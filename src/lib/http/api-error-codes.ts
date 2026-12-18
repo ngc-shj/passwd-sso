@@ -218,6 +218,8 @@ export const API_ERROR = {
   SA_TOKEN_NOT_FOUND: "SA_TOKEN_NOT_FOUND",
   SA_TOKEN_ALREADY_REVOKED: "SA_TOKEN_ALREADY_REVOKED",
   SA_ACCESS_REQUEST_EXPIRED: "SA_ACCESS_REQUEST_EXPIRED",
+  SA_GRANT_STALE_INPUT: "SA_GRANT_STALE_INPUT",
+  SA_GRANT_NOT_LIVE: "SA_GRANT_NOT_LIVE",
 
   // ── MCP Clients ──────────────────────────────────────────
   MCP_CLIENT_NAME_CONFLICT: "MCP_CLIENT_NAME_CONFLICT",
@@ -545,6 +547,8 @@ export const API_ERROR_STATUS = {
   SA_TOKEN_NOT_FOUND: 404,
   SA_TOKEN_ALREADY_REVOKED: 409,
   SA_ACCESS_REQUEST_EXPIRED: 410,
+  SA_GRANT_STALE_INPUT: 409,
+  SA_GRANT_NOT_LIVE: 409,
 
   // ── MCP Clients ───────────────────────────────────────────
   // 422 chosen over 409 for tenant-quota rejection; UI consumer at
@@ -778,6 +782,8 @@ const API_ERROR_I18N: Record<ApiErrorCode, string> = {
   SA_TOKEN_NOT_FOUND: "saTokenNotFound",
   SA_TOKEN_ALREADY_REVOKED: "saTokenAlreadyRevoked",
   SA_ACCESS_REQUEST_EXPIRED: "saAccessRequestExpired",
+  SA_GRANT_STALE_INPUT: "saGrantStaleInput",
+  SA_GRANT_NOT_LIVE: "saGrantNotLive",
   MCP_CLIENT_NAME_CONFLICT: "mcpClientNameConflict",
   MCP_CLIENT_LIMIT_EXCEEDED: "mcpClientLimitExceeded",
   MCP_TOKEN_NOT_FOUND: "mcpTokenNotFound",

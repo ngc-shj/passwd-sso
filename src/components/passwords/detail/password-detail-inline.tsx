@@ -6,6 +6,7 @@ import { useTranslations, useLocale } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { AttachmentSection, type AttachmentMeta } from "../entry/attachment-section";
 import { TeamAttachmentSection, type TeamAttachmentMeta } from "@/components/team/forms/team-attachment-section";
+import { MachineAccessPanel } from "@/components/team/security/machine-access-panel";
 import { EntryHistorySection } from "../entry/entry-history-section";
 import { ENTRY_TYPE } from "@/lib/constants";
 import { apiPath } from "@/lib/constants";
@@ -136,6 +137,11 @@ export function PasswordDetailInline({ data, onEdit, onRefresh, teamId: scopedTe
             readOnly={!onEdit}
           />
         )
+      )}
+
+      {/* Machine access — team entries only; the panel hides itself below OWNER/ADMIN */}
+      {!readOnly && scopedTeamId && (
+        <MachineAccessPanel teamId={scopedTeamId} entryId={data.id} />
       )}
 
       {/* Timestamps + Edit */}

@@ -189,6 +189,20 @@ describe("TeamRotateKeyButton", () => {
     expect(screen.getByRole("button", { name: "rotateKeyButton" })).toBeEnabled();
   });
 
+  it("tells the admin how many live machine-access grants a rotation leaves untouched", async () => {
+    mockFetch.mockImplementation((url: string) =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify(url.endsWith("/sa-grants") ? { grants: [{ status: "live" }, { status: "live" }, { status: "paused" }] } : {}),
+          { status: 200 },
+        ),
+      ),
+    );
+    render(<TeamRotateKeyButton teamId={TEAM_ID} />);
+    fireEvent.click(screen.getByRole("button", { name: "rotateKeyButton" }));
+    expect(await screen.findByTestId("sa-live-grants-notice")).toHaveTextContent('saGrantLiveNotice:{"count":2}');
+  });
+
   it("disables confirm until 'rotate' is typed", async () => {
     render(<TeamRotateKeyButton teamId={TEAM_ID} />);
     fireEvent.click(screen.getByRole("button", { name: "rotateKeyButton" }));

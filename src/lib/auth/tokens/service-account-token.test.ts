@@ -173,7 +173,7 @@ describe("validateServiceAccountToken", () => {
     expect(result).toEqual({ ok: false, error: "SA_TOKEN_INVALID" });
   });
 
-  it("returns valid result for a valid token", async () => {
+  it("returns valid result for a token carrying scopes that are no longer issuable", async () => {
     mockPrisma.serviceAccountToken.findUnique.mockResolvedValue({
       id: TOKEN_ID,
       serviceAccountId: SA_ID,

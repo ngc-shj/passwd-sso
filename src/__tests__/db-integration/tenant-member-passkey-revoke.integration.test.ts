@@ -1359,7 +1359,7 @@ describe("tenant admin revokes a member's passkey — real-DB integration", () =
     const requestId = randomUUID();
     await sql(
       `INSERT INTO access_requests (id, tenant_id, service_account_id, requested_scope, status, requester_user_id, expires_at, created_at)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, 'passwords:read', 'PENDING', $4::uuid, now() + interval '1 hour', now())`,
+       VALUES ($1::uuid, $2::uuid, $3::uuid, 'vault:status', 'PENDING', $4::uuid, now() + interval '1 hour', now())`,
       requestId, tenantId, sa, creator,
     );
     mockAuth.mockResolvedValue({ user: { id: approver } });

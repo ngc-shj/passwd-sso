@@ -99,16 +99,18 @@ export async function deriveTeamEncryptionKey(
 // ─── ECDH Wrapping Key Derivation ───────────────────────────────
 
 /**
- * Derive AES-256-GCM wrapping key from ECDH shared secret.
- * HKDF(sharedBits, info="passwd-sso-team-v1", salt=random per-escrow salt)
+ * Derive an AES-256-GCM wrapping key from an ECDH shared secret.
+ * HKDF(sharedBits, info, salt=random per-wrap salt)
  *
- * The random salt is generated per key-wrapping operation and stored in TeamMemberKey.
- * Team-level domain separation is enforced via AAD (which includes teamId).
+ * The caller names the HKDF info: it is the domain separator between the
+ * team-key wrap and the service-account grant wrap. The random salt is
+ * generated per wrapping operation and stored with the wrapped key.
  */
-async function deriveTeamWrappingKey(
+export async function deriveEcdhAesKey(
   privateKey: CryptoKey,
   publicKey: CryptoKey,
-  salt: Uint8Array
+  salt: Uint8Array,
+  info: string
 ): Promise<CryptoKey> {
   // ECDH → shared bits (256 bits)
   const sharedBits = await crypto.subtle.deriveBits(
@@ -117,20 +119,20 @@ async function deriveTeamWrappingKey(
     256
   );
 
-  const hkdfKey = await crypto.subtle.importKey(
-    "raw",
-    sharedBits,
-    "HKDF",
-    false,
-    ["deriveKey"]
-  );
+  let hkdfKey: CryptoKey;
+  try {
+    hkdfKey = await crypto.subtle.importKey("raw", sharedBits, "HKDF", false, ["deriveKey"]);
+  } finally {
+    // importKey keeps its own copy; the raw ECDH secret is not needed again.
+    new Uint8Array(sharedBits).fill(0);
+  }
 
   return crypto.subtle.deriveKey(
     {
       name: "HKDF",
       hash: "SHA-256",
       salt: toArrayBuffer(salt),
-      info: textEncode(HKDF_TEAM_WRAP_INFO),
+      info: textEncode(info),
     },
     hkdfKey,
     { name: "AES-GCM", length: AES_KEY_LENGTH },
@@ -187,10 +189,11 @@ export async function wrapTeamKeyForMember(
   hkdfSalt: Uint8Array,
   ctx: TeamKeyWrapContext
 ): Promise<EncryptedData> {
-  const wrappingKey = await deriveTeamWrappingKey(
+  const wrappingKey = await deriveEcdhAesKey(
     ephemeralPrivateKey,
     memberPublicKey,
-    hkdfSalt
+    hkdfSalt,
+    HKDF_TEAM_WRAP_INFO
   );
 
   const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH));
@@ -233,10 +236,11 @@ export async function unwrapTeamKey(
   const ephemeralPublicKey = await importPublicKey(ephemeralPublicKeyJwk);
   const salt = hexDecode(hkdfSalt);
 
-  const wrappingKey = await deriveTeamWrappingKey(
+  const wrappingKey = await deriveEcdhAesKey(
     memberPrivateKey,
     ephemeralPublicKey,
-    salt
+    salt,
+    HKDF_TEAM_WRAP_INFO
   );
 
   const ciphertext = hexDecode(encrypted.ciphertext);

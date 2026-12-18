@@ -48,6 +48,7 @@ import {
 } from "@/lib/team/rekey-report";
 import type { RekeyListResponse } from "@/lib/team/rekey-runner";
 import { RekeyReportView } from "@/components/team/security/rekey-report-view";
+import { SaLiveGrantsNotice } from "@/components/team/security/sa-live-grants-notice";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -400,6 +401,7 @@ export function TeamRotateKeyButton({ teamId, onSuccess, disabled = false }: Tea
                 <li>{t("rotateKeyWarning2")}</li>
                 <li>{t("rotateKeyWarning3")}</li>
               </ul>
+              <SaLiveGrantsNotice teamId={teamId} context="rotation" />
               <div className="space-y-1 pt-2">
                 <p className="text-sm font-medium">{t("rotateKeyTypePrompt")}</p>
                 <Input

@@ -61,6 +61,7 @@ export {
   AUDIT_ACTION,
   AUDIT_ACTION_VALUES,
   AUDIT_ACTION_GROUP,
+  AUDIT_ACTION_GROUP_LABEL,
   AUDIT_ACTION_GROUPS_PERSONAL,
   AUDIT_ACTION_GROUPS_TEAM,
   AUDIT_ACTION_GROUPS_TENANT,
@@ -72,7 +73,7 @@ export {
   TENANT_WEBHOOK_EVENT_GROUPS,
   mergeActionGroups,
 } from "./audit/audit";
-export type { AuditScopeValue, AuditActionValue } from "./audit/audit";
+export type { AuditScopeValue, AuditActionValue, AuditActionGroupValue } from "./audit/audit";
 
 
 export {

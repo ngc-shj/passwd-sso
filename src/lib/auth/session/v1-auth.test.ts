@@ -138,6 +138,8 @@ describe("validateV1Auth", () => {
         tenantId: "tenant-1",
         rateLimitKey: "sa-1",
         actorType: "service_account",
+        serviceAccountId: "sa-1",
+        tokenId: "tok-1",
       },
     });
   });

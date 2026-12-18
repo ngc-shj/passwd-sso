@@ -148,7 +148,7 @@ const makeAccessRequest = (overrides: Record<string, unknown> = {}) => ({
   id: REQUEST_ID,
   tenantId: "tenant-1",
   serviceAccountId: SA_ID,
-  requestedScope: "passwords:read",
+  requestedScope: "vault:status",
   status: "PENDING",
   // C1: approve handler now enforces expiresAt. Default fixtures use a
   // future deadline so non-expiry scenarios still succeed; expiry tests
@@ -168,7 +168,7 @@ const makeTransactionSuccess = () => {
     tokenHash: "hashed-token",
     prefix: "sa_abcd",
     name: `JIT-${REQUEST_ID.slice(0, 8)}`,
-    scope: "passwords:read",
+    scope: "vault:status",
     expiresAt,
   });
   mockAccessRequestUpdateMany.mockResolvedValue({ count: 1 });
@@ -487,6 +487,62 @@ describe("POST /api/tenant/access-requests/[id]/approve", () => {
 
     expect(status).toBe(400);
     expect(json.error).toBe("SA_INVALID_SCOPE");
+  });
+
+  describe("issuable scope narrowing (C10)", () => {
+    const approve = () =>
+      POST(
+        createRequest("POST", `http://localhost/api/tenant/access-requests/${REQUEST_ID}/approve`),
+        createParams({ id: REQUEST_ID }),
+      );
+    const arrange = (requestedScope: string) => {
+      mockAuth.mockResolvedValue(DEFAULT_SESSION);
+      mockRequireTenantPermission.mockResolvedValue(ACTOR);
+      mockAccessRequestFindUnique.mockResolvedValue(makeAccessRequest({ requestedScope }));
+      mockTenantFindUnique.mockResolvedValue(null);
+      makeTransactionSuccess();
+    };
+
+    it("issuable-only request returns the issued scopes without droppedScopes", async () => {
+      arrange("vault:status,grants:read");
+      const { status, json } = await parseResponse(await approve());
+
+      expect(status).toBe(200);
+      expect(json.scopes).toEqual(["vault:status", "grants:read"]);
+      expect(json).not.toHaveProperty("droppedScopes");
+      expect(mockSaTokenCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({ scope: "vault:status,grants:read" }),
+      });
+      const audit = mockLogAudit.mock.calls[0][0];
+      expect(audit.metadata.scopes).toEqual(["vault:status", "grants:read"]);
+      expect(audit.metadata).not.toHaveProperty("droppedScopes");
+    });
+
+    it("mixed request issues only the issuable scopes and reports both lists", async () => {
+      arrange("vault:status,passwords:read,folders:write");
+      const { status, json } = await parseResponse(await approve());
+
+      expect(status).toBe(200);
+      expect(json.scopes).toEqual(["vault:status"]);
+      expect(json.droppedScopes).toEqual(["passwords:read", "folders:write"]);
+      expect(mockSaTokenCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({ scope: "vault:status" }),
+      });
+      const audit = mockLogAudit.mock.calls[0][0];
+      expect(audit.metadata.scopes).toEqual(["vault:status"]);
+      expect(audit.metadata.droppedScopes).toEqual(["passwords:read", "folders:write"]);
+    });
+
+    it("unbacked-only request is refused with SA_INVALID_SCOPE and writes no token or audit", async () => {
+      arrange("passwords:read,team:passwords:write");
+      const { status, json } = await parseResponse(await approve());
+
+      expect(status).toBe(400);
+      expect(json.error).toBe("SA_INVALID_SCOPE");
+      expect(json).not.toHaveProperty("token");
+      expect(mockSaTokenCreate).not.toHaveBeenCalled();
+      expect(mockLogAudit).not.toHaveBeenCalled();
+    });
   });
 
   // C1 regression: state-machine transition() gates only on status=PENDING,

@@ -36,7 +36,8 @@ vi.mock("../../lib/api-client.js", () => ({
   assertLoggedIn: vi.fn(),
 }));
 
-vi.mock("../../lib/crypto.js", () => ({
+vi.mock("../../lib/crypto.js", async (importOriginal) => ({
+  parseDecryptedJson: (await importOriginal<typeof import("../../lib/crypto.js")>()).parseDecryptedJson,
   decryptData: vi.fn(),
   hexEncode: vi.fn(() => "deadbeef"),
   hexDecode: vi.fn(() => new Uint8Array(0)),
@@ -202,6 +203,32 @@ describe("agentCommand", () => {
     expect(output.error).toHaveBeenCalledWith(
       expect.stringContaining("No valid SSH keys could be loaded"),
     );
+  });
+
+  it("warns about a blob that is not JSON without printing any of its text", async () => {
+    const mockKey = { type: "secret" } as unknown as CryptoKey;
+    vi.mocked(autoUnlockIfNeeded).mockResolvedValue(true);
+    vi.mocked(getEncryptionKey).mockReturnValue(mockKey);
+    vi.mocked(getUserId).mockReturnValue("user-1");
+    vi.mocked(apiRequest).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: [
+        {
+          id: "entry-1",
+          entryType: "SSH_KEY",
+          encryptedBlob: { ciphertext: "aa", iv: "bb", authTag: "cc" },
+          aadVersion: 0,
+        },
+      ],
+    });
+    vi.mocked(decryptData).mockResolvedValue('{"privateKey":S3cr3t-Passw0rd-VeryLong}');
+
+    await expect(agentCommand({})).rejects.toThrow("process.exit(1)");
+
+    const warned = vi.mocked(output.warn).mock.calls.map((c) => String(c[0])).join("\n");
+    expect(warned).toContain("not valid JSON");
+    expect(warned).not.toContain("S3cr3t");
   });
 
   it("exits when decrypted blob has no privateKey or publicKey", async () => {

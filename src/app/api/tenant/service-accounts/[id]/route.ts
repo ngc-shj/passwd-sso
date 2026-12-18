@@ -17,6 +17,7 @@ import { serviceAccountUpdateSchema } from "@/lib/validations/service-account";
 import { BYPASS_GRANT } from "@/lib/tenant-rls-grants";
 import { lockFootholdWriter } from "@/lib/tenant/foothold-write-gate";
 import { footholdWriteErrorResponse } from "@/lib/http/lock-conflict-response";
+import { classifySaGrant, SA_GRANT_STATUS } from "@/lib/team/sa-grant-status";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -43,8 +44,8 @@ async function handleGET(req: NextRequest, { params }: Params) {
 
   const { id } = await params;
 
-  const sa = await withTenantRls(prisma, actor.tenantId, async (tx) =>
-    tx.serviceAccount.findUnique({
+  const result = await withTenantRls(prisma, actor.tenantId, async (tx) => {
+    const account = await tx.serviceAccount.findUnique({
       where: { id },
       select: {
         id: true,
@@ -54,6 +55,9 @@ async function handleGET(req: NextRequest, { params }: Params) {
         isActive: true,
         teamId: true,
         tenantId: true,
+        ecdhPublicKey: true,
+        ecdhPublicKeyFingerprint: true,
+        ecdhPublicKeyRegisteredAt: true,
         createdAt: true,
         updatedAt: true,
         createdById: true,
@@ -63,14 +67,37 @@ async function handleGET(req: NextRequest, { params }: Params) {
           },
         },
       },
-    }),
-  );
+    });
+    if (!account || account.tenantId !== actor.tenantId) return null;
+    const grants = await tx.serviceAccountEntryGrant.findMany({
+      where: { serviceAccountId: account.id },
+      select: {
+        itemKeyId: true,
+        recipientKeyFingerprint: true,
+        invalidatedAt: true,
+        invalidatedReason: true,
+        entry: { select: { itemKeyId: true, deletedAt: true } },
+      },
+    });
+    return { account, grants };
+  });
 
-  if (!sa || sa.tenantId !== actor.tenantId) {
+  if (!result) {
     return notFound();
   }
 
-  return NextResponse.json(await withCreatorIdentity(sa));
+  // Grants that would be served were the account active — what the
+  // reactivation confirmation tells the admin resumes (plan C3).
+  const { account, grants } = result;
+  const resumableGrantCount = grants.filter(
+    (g) =>
+      classifySaGrant(g, g.entry, {
+        isActive: true,
+        ecdhPublicKeyFingerprint: account.ecdhPublicKeyFingerprint,
+      }).status === SA_GRANT_STATUS.LIVE,
+  ).length;
+
+  return NextResponse.json({ ...(await withCreatorIdentity(account)), resumableGrantCount });
 }
 
 /**

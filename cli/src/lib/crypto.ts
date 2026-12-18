@@ -234,6 +234,18 @@ export async function decryptData(
   return textDecode(decrypted);
 }
 
+/**
+ * Parse decrypted plaintext as JSON. V8's SyntaxError message embeds a prefix
+ * of its input, so a failure throws a fixed message naming only `what`.
+ */
+export function parseDecryptedJson<T>(plaintext: string, what: string): T {
+  try {
+    return JSON.parse(plaintext) as T;
+  } catch {
+    throw new Error(`${what} is not valid JSON.`);
+  }
+}
+
 // ─── Passphrase Verifier ──────────────────────────────────────
 
 export async function deriveVerifierSalt(

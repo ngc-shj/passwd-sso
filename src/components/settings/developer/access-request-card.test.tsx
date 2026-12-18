@@ -38,7 +38,7 @@ vi.mock("@/lib/format/format-datetime", () => ({
 }));
 
 vi.mock("@/lib/constants/auth/service-account", () => ({
-  SA_TOKEN_SCOPES: ["passwords:read", "passwords:write", "passwords:list"],
+  SA_TOKEN_ISSUABLE_SCOPES: ["vault:status", "access-request:create", "grants:read"],
 }));
 
 vi.mock("@/components/passwords/shared/copy-button", () => ({
@@ -466,6 +466,38 @@ describe("AccessRequestCard", () => {
     expect(screen.queryByDisplayValue("sa_xxx_test_token")).not.toBeInTheDocument();
   });
 
+  it("shows the scopes the approval issued next to the token", async () => {
+    setupFetchRequests();
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).includes("/approve")) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({ token: "sa_scoped_token", scopes: ["vault:status", "grants:read"] }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ requests: sampleRequests }) });
+    });
+
+    await act(async () => {
+      render(<AccessRequestCard />);
+    });
+    await waitFor(() => {
+      expect(screen.getByText("deploy-bot")).toBeInTheDocument();
+    });
+    const approve = screen
+      .getAllByRole("button")
+      .find((b) => b.textContent?.includes("arApprove"));
+    if (!approve) throw new Error("approve button not rendered");
+    await act(async () => {
+      fireEvent.click(approve);
+    });
+
+    await screen.findByDisplayValue("sa_scoped_token");
+    expect(screen.getByText("arJitTokenScopes")).toBeInTheDocument();
+    expect(screen.getAllByText("grants:read").length).toBeGreaterThan(0);
+  });
+
   describe("when the approval's response body cannot be read", () => {
     function setupApprove(approveBody: () => Promise<unknown>) {
       mockFetch.mockImplementation((url: string, init?: RequestInit) => {
@@ -811,6 +843,6 @@ describe("AccessRequestCard", () => {
     // For this test, we verify the POST is attempted when SA + scope selected
     // Since Select mock doesn't call onValueChange, we verify the dialog renders correctly
     expect(screen.getByText("arScope")).toBeInTheDocument();
-    expect(screen.getByText("passwords:read")).toBeInTheDocument();
+    expect(screen.getByText("vault:status")).toBeInTheDocument();
   });
 });

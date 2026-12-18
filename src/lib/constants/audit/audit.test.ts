@@ -246,6 +246,19 @@ describe("audit constants", () => {
     expect(AUDIT_ACTION_GROUPS_TEAM[AUDIT_ACTION_GROUP.TEAM]).toContain(action);
   });
 
+  it.each([
+    AUDIT_ACTION.SA_ENTRY_GRANT_CREATE,
+    AUDIT_ACTION.SA_ENTRY_GRANT_REFRESH,
+    AUDIT_ACTION.SA_ENTRY_GRANT_REVOKE,
+    AUDIT_ACTION.SA_ENTRY_GRANT_ACCESS,
+    AUDIT_ACTION.SA_ENTRY_GRANT_ACCESS_REFUSED,
+  ])("delivers %s through group:machineAccess only, not to group:team subscribers", (action) => {
+    expect(TEAM_WEBHOOK_EVENT_GROUPS[AUDIT_ACTION_GROUP.MACHINE_ACCESS]).toContain(action);
+    expect(TEAM_WEBHOOK_EVENT_GROUPS[AUDIT_ACTION_GROUP.TEAM]).not.toContain(action);
+    expect(AUDIT_ACTION_GROUPS_TEAM[AUDIT_ACTION_GROUP.MACHINE_ACCESS]).toContain(action);
+    expect(AUDIT_ACTION_GROUPS_TEAM[AUDIT_ACTION_GROUP.TEAM]).not.toContain(action);
+  });
+
   it("delivers the team re-key actions in the team admin group and to team webhooks", () => {
     const rekeyActions = [
       AUDIT_ACTION.TEAM_KEY_ROTATION_CARRY,

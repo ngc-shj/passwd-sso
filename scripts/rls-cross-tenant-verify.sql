@@ -63,7 +63,10 @@ SET app.expected_tables TO :'expected_tables';
 --                                 allowlisted share_creator_admitted (#990),
 --                                 departed_member_guard (#1060),
 --                                 team_key_recipient_guard and
---                                 users_ecdh_key_guard (#1076); every
+--                                 users_ecdh_key_guard (#1076),
+--                                 sa_entry_grant_guard and the two
+--                                 sa_grants_invalidate_* triggers
+--                                 (service-account-entry-grants); every
 --                                 routine that grants itself the bypass pins
 --                                 its search_path
 -- =====================================================================
@@ -438,6 +441,21 @@ BEGIN
   --       FOR UPDATE and reads their team_member_keys / team_members rows; grants
   --       itself exactly users, team_members, team_member_keys, restores before
   --       any RAISE, EXECUTE revoked from PUBLIC.
+  --   - sa_entry_grant_guard() (service-account-entry-grants, 20261217000000)
+  --       Trigger function on service_account_entry_grants. Reads the grant's
+  --       team_password_entries row FOR UPDATE, its service_accounts row FOR
+  --       SHARE and its teams row; grants itself exactly
+  --       team_password_entries,service_accounts,teams, restores before any
+  --       RAISE, EXECUTE revoked from PUBLIC.
+  --   - sa_grants_invalidate_item_key() and sa_grants_invalidate_sa_key()
+  --       (same migration). Trigger functions on team_password_entries and
+  --       service_accounts. The first routines that WRITE under a bypass: each
+  --       runs one UPDATE of service_account_entry_grants matched by NEW.id
+  --       (entry_id / service_account_id, never a caller-supplied tenant value)
+  --       and grants itself exactly service_account_entry_grants, so a writer
+  --       whose tenant context hides the grant rows still invalidates them
+  --       instead of updating 0 rows. Restore before returning, EXECUTE revoked
+  --       from PUBLIC.
   -- A review tripwire for accidents, not a boundary — any role may set these
   -- settings itself. Known bypasses: dynamic names (EXECUTE, variables), a
   -- double-quoted setting name, E'' / dollar-quoted literals, concatenation.
@@ -454,6 +472,9 @@ BEGIN
       AND pr.oid <> 'public.departed_member_guard()'::regprocedure
       AND pr.oid <> 'public.team_key_recipient_guard()'::regprocedure
       AND pr.oid <> 'public.users_ecdh_key_guard()'::regprocedure
+      AND pr.oid <> 'public.sa_entry_grant_guard()'::regprocedure
+      AND pr.oid <> 'public.sa_grants_invalidate_item_key()'::regprocedure
+      AND pr.oid <> 'public.sa_grants_invalidate_sa_key()'::regprocedure
   ),
     format('[E-RLS-BYPASS-ROUTINE] routines set an app.bypass_* setting: %s — each reads past RLS for every caller. Add an allowlist entry + justification next to this ASSERT before merging.', (
       SELECT string_agg(pr.oid::regprocedure::text, ',')
@@ -467,6 +488,9 @@ BEGIN
         AND pr.oid <> 'public.departed_member_guard()'::regprocedure
         AND pr.oid <> 'public.team_key_recipient_guard()'::regprocedure
         AND pr.oid <> 'public.users_ecdh_key_guard()'::regprocedure
+        AND pr.oid <> 'public.sa_entry_grant_guard()'::regprocedure
+        AND pr.oid <> 'public.sa_grants_invalidate_item_key()'::regprocedure
+        AND pr.oid <> 'public.sa_grants_invalidate_sa_key()'::regprocedure
     ));
   -- The allowlisted routine's bypass stays exactly its seven tables: it writes
   -- app.bypass_tables exactly twice, and those two writes are the grant of this
@@ -500,6 +524,26 @@ BEGIN
             FROM pg_catalog.pg_proc pr
            WHERE pr.oid = 'public.users_ecdh_key_guard()'::regprocedure),
     '[E-RLS-BYPASS-ROUTINE] users_ecdh_key_guard no longer sets exactly users,team_members,team_member_keys';
+  -- The service-account grant routines: the guard reads three tables, the two
+  -- invalidation triggers write one; each grants once and restores once.
+  ASSERT (SELECT regexp_count(pr.prosrc, $re$set_config\s*\(\s*'app\.bypass_tables'$re$, 1, 'i') = 2
+                 AND strpos(pr.prosrc, $t$set_config('app.bypass_tables', 'team_password_entries,service_accounts,teams', true)$t$) > 0
+                 AND strpos(pr.prosrc, $t$set_config('app.bypass_tables', COALESCE(v_prev_tables, ''), true)$t$) > 0
+            FROM pg_catalog.pg_proc pr
+           WHERE pr.oid = 'public.sa_entry_grant_guard()'::regprocedure),
+    '[E-RLS-BYPASS-ROUTINE] sa_entry_grant_guard no longer sets exactly team_password_entries,service_accounts,teams';
+  ASSERT (SELECT regexp_count(pr.prosrc, $re$set_config\s*\(\s*'app\.bypass_tables'$re$, 1, 'i') = 2
+                 AND strpos(pr.prosrc, $t$set_config('app.bypass_tables', 'service_account_entry_grants', true)$t$) > 0
+                 AND strpos(pr.prosrc, $t$set_config('app.bypass_tables', COALESCE(v_prev_tables, ''), true)$t$) > 0
+            FROM pg_catalog.pg_proc pr
+           WHERE pr.oid = 'public.sa_grants_invalidate_item_key()'::regprocedure),
+    '[E-RLS-BYPASS-ROUTINE] sa_grants_invalidate_item_key no longer sets exactly service_account_entry_grants';
+  ASSERT (SELECT regexp_count(pr.prosrc, $re$set_config\s*\(\s*'app\.bypass_tables'$re$, 1, 'i') = 2
+                 AND strpos(pr.prosrc, $t$set_config('app.bypass_tables', 'service_account_entry_grants', true)$t$) > 0
+                 AND strpos(pr.prosrc, $t$set_config('app.bypass_tables', COALESCE(v_prev_tables, ''), true)$t$) > 0
+            FROM pg_catalog.pg_proc pr
+           WHERE pr.oid = 'public.sa_grants_invalidate_sa_key()'::regprocedure),
+    '[E-RLS-BYPASS-ROUTINE] sa_grants_invalidate_sa_key no longer sets exactly service_account_entry_grants';
   -- A routine that grants itself the bypass (in its body or its SET clause, the
   -- forms counted above) and resolves names through the caller's search_path reads a caller's TEMP table in place of the real one
   -- (pg_temp is searched first): every such routine pins search_path. Readers

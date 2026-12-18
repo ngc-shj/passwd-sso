@@ -11,6 +11,7 @@ import {
   decryptData,
   verifyKey,
   computePassphraseVerifier,
+  parseDecryptedJson,
 } from "../../lib/crypto.js";
 
 describe("crypto", () => {
@@ -204,5 +205,22 @@ describe("crypto", () => {
       const v2 = await computePassphraseVerifier("pass2", salt);
       expect(v1).not.toBe(v2);
     });
+  });
+});
+
+describe("parseDecryptedJson", () => {
+  it("returns the parsed object", () => {
+    expect(parseDecryptedJson('{"password":"x"}', "Entry e1")).toEqual({ password: "x" });
+  });
+
+  it("fails with a fixed message that carries none of the plaintext", () => {
+    const plaintext = '{"username":"bob","password":S3cr3t-Passw0rd-VeryLong}';
+    expect(() => parseDecryptedJson(plaintext, "Entry e1")).toThrow("Entry e1 is not valid JSON.");
+    try {
+      parseDecryptedJson(plaintext, "Entry e1");
+    } catch (err) {
+      expect(String((err as Error).message)).not.toContain("S3cr3t");
+      expect((err as Error).cause).toBeUndefined();
+    }
   });
 });

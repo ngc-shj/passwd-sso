@@ -108,6 +108,7 @@ const CLASSIFICATION = {
   "PasswordShare.masterKeyVersion": { class: CLASS.EXCLUDED, reason: "Server master key version (share links are sealed server-side)." },
   "PasswordShare.accessPasswordHashVersion": { class: CLASS.EXCLUDED, reason: "Access-password hash format." },
   "AuditDeliveryTarget.masterKeyVersion": { class: CLASS.EXCLUDED, reason: "Server master key version." },
+  "ServiceAccountEntryGrant.wrapVersion": { class: CLASS.EXCLUDED, reason: "ECDH wrap format of an ItemKey wrapped to a service account, not a team key version." },
   "EmergencyAccessGrant.wrapVersion": { class: CLASS.EXCLUDED, reason: "Emergency-access wrap format." },
   "EmergencyAccessGrant.keyVersion": { class: CLASS.EXCLUDED, reason: "Grantor's personal vault key version." },
   "TeamWebhook.masterKeyVersion": { class: CLASS.EXCLUDED, reason: "Server master key version." },

@@ -5,6 +5,7 @@ import {
   buildItemKeyWrapAAD as appBuildItemKeyWrapAAD,
   buildAttachmentAAD as appBuildAttachmentAAD,
   buildTeamAttachmentCekWrapAAD as appBuildTeamAttachmentCekWrapAAD,
+  buildSaGrantWrapAAD as appBuildSaGrantWrapAAD,
   VAULT_TYPE as APP_VAULT_TYPE,
 } from "@/lib/crypto/crypto-aad";
 import {
@@ -179,6 +180,25 @@ describe("team attachment CEK wrap AAD parity (app ↔ extension; iOS shares the
     expect(toHex(extBuildTeamAttachmentCekWrapAAD("チーム", "エントリ", "添付", 3, 1))).toBe(
       toHex(appBuildTeamAttachmentCekWrapAAD("チーム", "エントリ", "添付", 3, 1)),
     );
+  });
+});
+
+describe("service-account grant wrap AAD (app, CLI twin: sa-grant-parity.test.ts)", () => {
+  // SG is implemented by the app and the CLI only; the extension and iOS do not.
+  const GOLDEN_SG = "5347010500017400016500017300016b000131";
+
+  it("SG (SA grant wrap) AAD matches the frozen golden vector", () => {
+    expect(
+      toHex(
+        appBuildSaGrantWrapAAD({
+          teamId: "t",
+          entryId: "e",
+          serviceAccountId: "s",
+          itemKeyId: "k",
+          wrapVersion: 1,
+        }),
+      ),
+    ).toBe(GOLDEN_SG);
   });
 });
 

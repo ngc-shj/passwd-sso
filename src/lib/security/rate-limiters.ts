@@ -87,3 +87,43 @@ export const teamRotateKeyFailureLimiter = createRateLimiter({
   windowMs: 15 * MS_PER_MINUTE,
   max: TEAM_ROTATE_KEY_FAILURE_LIMIT,
 });
+
+/**
+ * Per-(tenant, user) limiter for `PUT|DELETE
+ * /api/tenant/service-accounts/[id]/public-key`: a key change invalidates
+ * grants, so it is bounded well below the generic admin write rate.
+ */
+export const saPublicKeyLimiter = createRateLimiter({
+  windowMs: MS_PER_MINUTE,
+  max: 10,
+});
+
+/**
+ * Per-(team, user) limiter for the team-side service-account grant reads
+ * (`GET /api/teams/[teamId]/service-accounts`, `…/sa-grants`,
+ * `…/passwords/[id]/sa-grants`).
+ */
+export const saGrantReadLimiter = createRateLimiter({
+  windowMs: MS_PER_MINUTE,
+  max: 60,
+});
+
+/**
+ * Per-(team, user) limiter for `POST|DELETE
+ * /api/teams/[teamId]/passwords/[id]/sa-grants`. A bulk refresh after a rekey
+ * pass issues one POST per grant, so the budget covers a full team's entries.
+ */
+export const saGrantWriteLimiter = createRateLimiter({
+  windowMs: TEAM_REKEY_WINDOW_MS,
+  max: TEAM_ENTRY_REKEY_LIMIT,
+});
+
+/**
+ * Per-service-account limiter for `GET /api/v1/sa/grants[/…]`, keyed by the
+ * account id (not the token) so minting tokens does not reset it.
+ */
+export const saGrantFetchLimiter = createRateLimiter({
+  windowMs: MS_PER_MINUTE,
+  max: 60,
+  failClosedOnRedisError: true,
+});

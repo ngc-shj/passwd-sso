@@ -4,7 +4,7 @@
 
 import { apiRequest } from "../lib/api-client.js";
 import { getEncryptionKey, getUserId } from "../lib/vault-state.js";
-import { decryptData } from "../lib/crypto.js";
+import { decryptData, parseDecryptedJson } from "../lib/crypto.js";
 import { buildPersonalEntryAAD, VAULT_TYPE } from "../lib/crypto-aad.js";
 import { generateTOTPCode } from "../lib/totp.js";
 import { copyToClipboard } from "../lib/clipboard.js";
@@ -57,7 +57,7 @@ export async function totpCommand(
       key,
       aad,
     );
-    const blob: EntryBlob = JSON.parse(plaintext);
+    const blob = parseDecryptedJson<EntryBlob>(plaintext, "The entry");
 
     if (!blob.totp?.secret) {
       output.error("No TOTP configured for this entry.");

@@ -647,6 +647,9 @@ export function EntryListView<E extends PasswordRowEntry & PasswordDetailPaneEnt
     <div className="flex flex-col items-center justify-center h-full py-16 text-center gap-4 px-6">
       <Trash2 className="h-10 w-10 text-muted-foreground/40" />
       <p className="max-w-md text-sm text-muted-foreground">{tTrash("description")}</p>
+      {adapter.kind === "team" && (
+        <p className="max-w-md text-sm text-muted-foreground">{tTrash("restoreResumesGrants")}</p>
+      )}
       <Button variant="destructive" size="sm" onClick={() => setEmptyTrashConfirmOpen(true)}>
         {tTrash("emptyTrash")}
       </Button>
@@ -726,7 +729,9 @@ export function EntryListView<E extends PasswordRowEntry & PasswordDetailPaneEnt
         : pendingAction === "unarchive"
           ? t("bulkUnarchiveConfirm", { count: selectedIds.size })
           : pendingAction === "restore"
-            ? tTrash("bulkRestoreConfirm", { count: selectedIds.size })
+            ? adapter.kind === "team"
+              ? `${tTrash("bulkRestoreConfirm", { count: selectedIds.size })} ${tTrash("restoreResumesGrants")}`
+              : tTrash("bulkRestoreConfirm", { count: selectedIds.size })
             : pendingAction === "deletePermanently"
               ? tTrash("bulkDeleteConfirm", { count: selectedIds.size })
               : t("bulkMoveConfirm", { count: selectedIds.size }),
@@ -756,7 +761,12 @@ export function EntryListView<E extends PasswordRowEntry & PasswordDetailPaneEnt
       {/* Accordion only: master-detail hosts this in the detail pane (emptyTrashInPane). */}
       {showEmptyTrashButton && !emptyTrashInPane && (
         <div className="flex items-center justify-between">
-          <p className="text-sm text-muted-foreground">{tTrash("description")}</p>
+          <div className="space-y-1">
+            <p className="text-sm text-muted-foreground">{tTrash("description")}</p>
+            {adapter.kind === "team" && (
+              <p className="text-sm text-muted-foreground">{tTrash("restoreResumesGrants")}</p>
+            )}
+          </div>
           <Button
             variant="destructive"
             size="sm"

@@ -41,6 +41,10 @@ const { mockLockFootholdWriter } = vi.hoisted(() => ({
   mockLockFootholdWriter: vi.fn(async () => new Map()),
 }));
 
+const { mockGrantFindMany } = vi.hoisted(() => ({
+  mockGrantFindMany: vi.fn().mockResolvedValue([]),
+}));
+
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/tenant/foothold-write-gate", () => ({ lockFootholdWriter: mockLockFootholdWriter }));
 vi.mock("@/lib/auth/access/tenant-auth", () => {
@@ -67,6 +71,7 @@ vi.mock("@/lib/prisma", () => ({
     serviceAccountToken: {
       updateMany: mockServiceAccountTokenUpdateMany,
     },
+    serviceAccountEntryGrant: { findMany: mockGrantFindMany },
     $transaction: mockPrismaArrayTransaction,
     user: { findMany: mockUserFindMany },
   },
@@ -117,6 +122,36 @@ const makeSA = (overrides: Record<string, unknown> = {}) => ({
 describe("GET /api/tenant/service-accounts/[id]", () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it("selects the public key fields and returns them", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+    const registeredAt = new Date("2026-12-01T00:00:00Z");
+    mockServiceAccountFindUnique.mockResolvedValue(
+      makeSA({
+        ecdhPublicKey: '{"crv":"P-256"}',
+        ecdhPublicKeyFingerprint: "a".repeat(64),
+        ecdhPublicKeyRegisteredAt: registeredAt,
+      }),
+    );
+
+    const res = await GET(
+      createRequest("GET", `http://localhost/api/tenant/service-accounts/${SA_ID}`),
+      createParams({ id: SA_ID }),
+    );
+    const { status, json } = await parseResponse(res);
+
+    expect(status).toBe(200);
+    expect(json.ecdhPublicKey).toBe('{"crv":"P-256"}');
+    expect(json.ecdhPublicKeyFingerprint).toBe("a".repeat(64));
+    expect(json.ecdhPublicKeyRegisteredAt).toBe(registeredAt.toISOString());
+    const select = mockServiceAccountFindUnique.mock.calls[0][0].select;
+    expect(select).toMatchObject({
+      ecdhPublicKey: true,
+      ecdhPublicKeyFingerprint: true,
+      ecdhPublicKeyRegisteredAt: true,
+    });
+  });
+
   it("returns single service account", async () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockRequireTenantPermission.mockResolvedValue(ACTOR);
@@ -153,6 +188,57 @@ describe("GET /api/tenant/service-accounts/[id]", () => {
     expect(status).toBe(200);
     expect(json.createdBy).toEqual({ id: "user-departed", name: null, email: null });
     expect(mockServiceAccountFindUnique.mock.calls[0][0].select).not.toHaveProperty("createdBy");
+  });
+
+  describe("resumableGrantCount", () => {
+    const FP = "a".repeat(64);
+    const grant = (overrides: Record<string, unknown> = {}) => ({
+      itemKeyId: "ik-1",
+      recipientKeyFingerprint: FP,
+      invalidatedAt: null,
+      invalidatedReason: null,
+      entry: { itemKeyId: "ik-1", deletedAt: null },
+      ...overrides,
+    });
+
+    async function countFor(sa: Record<string, unknown>, grants: unknown[]) {
+      mockAuth.mockResolvedValue(DEFAULT_SESSION);
+      mockRequireTenantPermission.mockResolvedValue(ACTOR);
+      mockServiceAccountFindUnique.mockResolvedValue(makeSA(sa));
+      mockGrantFindMany.mockResolvedValue(grants);
+      const res = await GET(
+        createRequest("GET", `http://localhost/api/tenant/service-accounts/${SA_ID}`),
+        createParams({ id: SA_ID }),
+      );
+      const { status, json } = await parseResponse(res);
+      expect(status).toBe(200);
+      return json.resumableGrantCount;
+    }
+
+    it("counts an inactive account's grants that reactivation would serve", async () => {
+      expect(
+        await countFor({ isActive: false, ecdhPublicKeyFingerprint: FP }, [grant(), grant()]),
+      ).toBe(2);
+      expect(mockGrantFindMany.mock.calls[0][0].where).toEqual({ serviceAccountId: SA_ID });
+    });
+
+    it("leaves out grants that would stay unserved after reactivation", async () => {
+      expect(
+        await countFor({ isActive: false, ecdhPublicKeyFingerprint: FP }, [
+          grant(),
+          grant({ invalidatedAt: new Date(), invalidatedReason: "ITEM_KEY_CHANGED" }),
+          grant({ entry: { itemKeyId: "ik-2", deletedAt: null } }),
+          grant({ recipientKeyFingerprint: "b".repeat(64) }),
+          grant({ entry: { itemKeyId: "ik-1", deletedAt: new Date() } }),
+        ]),
+      ).toBe(1);
+    });
+
+    it("counts none when the account has no registered key", async () => {
+      expect(
+        await countFor({ isActive: false, ecdhPublicKeyFingerprint: null }, [grant()]),
+      ).toBe(0);
+    });
   });
 
   it("returns 404 when service account not found", async () => {

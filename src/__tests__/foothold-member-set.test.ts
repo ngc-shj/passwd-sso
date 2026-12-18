@@ -139,6 +139,8 @@ const WRITER_EXEMPT: WriterExempt = {
     "revocation: only sets revokedAt and clears the token",
   "src/app/api/tenant/scim-tokens/[tokenId]/route.ts::handleDELETE::scimToken.update":
     "revocation: only sets revokedAt",
+  "src/app/api/tenant/service-accounts/[id]/public-key/route.ts::handleDELETE::serviceAccount.update":
+    "key clear: only removes the account's public key, which invalidates its grants",
   "src/app/api/tenant/service-accounts/[id]/tokens/[tokenId]/route.ts::handleDELETE::serviceAccountToken.update":
     "revocation: only sets revokedAt",
   "src/app/api/vault/admin-reset/route.ts::handlePOST::adminVaultReset.updateMany":
@@ -217,6 +219,7 @@ const NOT_CONTAINABLE: NotContainable = {
   AccessRequest: "the issued token goes to the approver, not the requester's creator relation",
   MasterKeyRotation: "operator-driven master-key rotation; not a member's foothold",
   TeamWebhook: "team domain: paused at delivery once its creator lost team authority, #1043",
+  ServiceAccountEntryGrant: "a grant binds a service account to a team entry and is read through that SA's token, not through its creator; createdById / refreshedById are provenance (service-account-entry-grants plan C9: not a departure foothold)",
 };
 
 /**
@@ -233,6 +236,7 @@ const FK_LESS_UUID: Readonly<Record<string, string>> = {
   "McpRefreshToken.familyId": "rotation family id grouping one token's refresh chain; names no user",
   "TeamPasswordEntry.itemKeyId": "id of the item key that wraps the entry; a key reference, not a user",
   "TeamPasswordEntryHistory.itemKeyId": "id of the item key that wraps the history row; a key reference, not a user",
+  "ServiceAccountEntryGrant.itemKeyId": "id of the item key the grant wraps; a key reference, not a user",
   "Attachment.cekItemKeyId": "id of the item key that wraps the attachment key; a key reference, not a user",
   "AuditLog.userId": "the actor recorded for provenance; the row is a record, not a credential that acts",
   "AuditLog.outboxId": "id of the outbox row the log was drained from; names no user",

@@ -198,3 +198,41 @@ describe("loadSecretsConfig", () => {
     );
   });
 });
+
+describe("loadSecretsConfig serviceAccount refs", () => {
+  function configWithRefs(tokenRef: string, keyRef: string): string {
+    return writeConfigFile(JSON.stringify({
+      serviceAccount: { id: "11111111-1111-4111-8111-111111111111", tokenRef, keyRef },
+      secrets: { DB: { entry: "22222222-2222-4222-8222-222222222222", field: "password" } },
+    }));
+  }
+
+  it("resolves a relative file: ref against the config's directory, whatever the cwd", () => {
+    const filePath = configWithRefs("file:sa/token", "file:./sa/key");
+    const dir = join(filePath, "..");
+    const cwd = process.cwd();
+    const seen: unknown[] = [];
+    try {
+      for (const at of ["/", tmpdir()]) {
+        process.chdir(at);
+        seen.push(loadSecretsConfig(filePath).serviceAccount);
+      }
+    } finally {
+      process.chdir(cwd);
+    }
+    for (const sa of seen) {
+      expect(sa).toMatchObject({
+        tokenRef: `file:${join(dir, "sa/token")}`,
+        keyRef: `file:${join(dir, "sa/key")}`,
+      });
+    }
+  });
+
+  it("leaves an absolute file: ref and a keychain: ref unchanged", () => {
+    const filePath = configWithRefs("file:/etc/psso/token", "keychain:psso-sa-key");
+    expect(loadSecretsConfig(filePath).serviceAccount).toMatchObject({
+      tokenRef: "file:/etc/psso/token",
+      keyRef: "keychain:psso-sa-key",
+    });
+  });
+});

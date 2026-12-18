@@ -20,6 +20,11 @@ vi.mock("../../lib/vault-state.js", () => ({
   getUserId: vi.fn(),
 }));
 
+vi.mock("../../lib/crypto.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/crypto.js")>()),
+  decryptData: vi.fn(),
+}));
+
 vi.mock("../../lib/output.js", () => ({
   error: vi.fn(),
   warn: vi.fn(),
@@ -35,6 +40,7 @@ const { getToken, getTokenServerUrl } = await import("../../lib/api-client.js");
 const { autoUnlockIfNeeded } = await import("../../commands/unlock.js");
 const { getEncryptionKey, getUserId } = await import("../../lib/vault-state.js");
 const output = await import("../../lib/output.js");
+const { decryptData } = await import("../../lib/crypto.js");
 const { runCommand } = await import("../../commands/run.js");
 
 describe("runCommand", () => {
@@ -160,6 +166,29 @@ describe("runCommand", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe("https://issuer.example.com/api/passwords/entry-1");
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer login-token");
+  });
+
+  it("fails on a decrypted blob that is not JSON without surfacing any of its text", async () => {
+    vi.mocked(loadSecretsConfig).mockReturnValue({
+      secrets: { FOO: { entry: "entry-1", field: "password" } },
+    });
+    vi.mocked(getSecretsServerUrl).mockReturnValue("https://config.example.com");
+    vi.mocked(getTokenServerUrl).mockReturnValue("https://issuer.example.com");
+    vi.mocked(getToken).mockResolvedValue("login-token" as never);
+    vi.mocked(getPasswordPath).mockReturnValue("/api/passwords/entry-1");
+    vi.mocked(autoUnlockIfNeeded).mockResolvedValue(true);
+    vi.mocked(getEncryptionKey).mockReturnValue({} as never);
+    vi.mocked(getUserId).mockReturnValue("user-1");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: "entry-1", aadVersion: 1, encryptedBlob: { ciphertext: "aa", iv: "bb", authTag: "cc" } }),
+    }));
+    vi.mocked(decryptData).mockResolvedValue('{"password":S3cr3t-Passw0rd-VeryLong}');
+
+    const err = await runCommand({ command: ["true"] }).then(() => null, (e: unknown) => e);
+    expect(String((err as Error).message)).toBe("Entry entry-1 is not valid JSON.");
+    expect(String((err as Error).message)).not.toContain("S3cr3t");
   });
 
   it("reports a refused redirect on the entry fetch with the server and the fix", async () => {

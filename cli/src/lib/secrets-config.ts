@@ -4,28 +4,41 @@
  * Schema:
  * {
  *   "apiKey?": "api_...",         // optional — uses /api/v1/ path
+ *   "serviceAccount?": { "id": "<uuid>", "tokenRef": "file:<path>|keychain:<service>", "keyRef": "..." },
  *   "secrets": {
- *     "ENV_VAR_NAME": { "entry": "<entryId>", "field": "password" }
+ *     "ENV_VAR_NAME": { "entry": "<entryId>", "field": "password", "team?": "<teamId>" }
  *   }
  * }
  *
  * Auth flow:
  *   apiKey present → /api/v1/passwords (Bearer api_key)
  *   apiKey absent  → /api/passwords   (Bearer extension token via login)
+ *   serviceAccount → /api/v1/sa/grants/<entryId> (Bearer sa_ token, never the vault);
+ *                    not combinable with apiKey
  */
 
 import { readFileSync, existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { loadConfig } from "./config.js";
 import { validateServerUrl } from "./oauth.js";
+import { parseSecretRef } from "./secret-store.js";
 
 export interface SecretMapping {
   entry: string;
   field: string;
+  /** Service-account mode only: when set, the entry must belong to this team. */
+  team?: string;
+}
+
+export interface ServiceAccountConfig {
+  id: string;
+  tokenRef: string;
+  keyRef: string;
 }
 
 export interface SecretsConfig {
   apiKey?: string;
+  serviceAccount?: ServiceAccountConfig;
   secrets: Record<string, SecretMapping>;
 }
 
@@ -58,6 +71,35 @@ function assertValidEnvName(envName: string): void {
   }
 }
 
+/**
+ * A relative `file:` ref names a file next to the config, not one under
+ * whatever directory the job was started from (launchd starts it at /).
+ */
+function resolveFileRefAgainst(ref: string, configDir: string): string {
+  if (!ref.startsWith("file:")) return ref;
+  const path = ref.slice("file:".length);
+  return isAbsolute(path) ? ref : `file:${resolve(configDir, path)}`;
+}
+
+function validateServiceAccount(raw: unknown, configDir: string): ServiceAccountConfig {
+  const sa = raw as Partial<ServiceAccountConfig> | null;
+  if (!sa || typeof sa !== "object") {
+    throw new Error("'serviceAccount' must be an object with 'id', 'tokenRef' and 'keyRef'.");
+  }
+  for (const field of ["id", "tokenRef", "keyRef"] as const) {
+    if (typeof sa[field] !== "string" || sa[field].trim().length === 0) {
+      throw new Error(`'serviceAccount.${field}' must be a non-empty string.`);
+    }
+  }
+  const id = (sa as ServiceAccountConfig).id;
+  const tokenRef = resolveFileRefAgainst((sa as ServiceAccountConfig).tokenRef, configDir);
+  const keyRef = resolveFileRefAgainst((sa as ServiceAccountConfig).keyRef, configDir);
+  // Throws the store's named error for a malformed reference (no echo of a secret: refs are paths/service names).
+  parseSecretRef(tokenRef);
+  parseSecretRef(keyRef);
+  return { id: id.trim(), tokenRef, keyRef };
+}
+
 export function loadSecretsConfig(configPath?: string): SecretsConfig {
   const filePath = configPath
     ? resolve(configPath)
@@ -74,6 +116,13 @@ export function loadSecretsConfig(configPath?: string): SecretsConfig {
     throw new Error("Config file must have a 'secrets' field.");
   }
 
+  if (parsed.serviceAccount !== undefined) {
+    if (parsed.apiKey) {
+      throw new Error("Config file cannot set both 'apiKey' and 'serviceAccount'.");
+    }
+    parsed.serviceAccount = validateServiceAccount(parsed.serviceAccount, dirname(filePath));
+  }
+
   for (const [envName, mapping] of Object.entries(parsed.secrets)) {
     assertValidEnvName(envName);
     if (!mapping || typeof mapping !== "object") {
@@ -87,15 +136,24 @@ export function loadSecretsConfig(configPath?: string): SecretsConfig {
     if (typeof rawMapping.field !== "string" || rawMapping.field.trim().length === 0) {
       throw new Error(`Secret mapping for '${envName}' must have a non-empty 'field' string.`);
     }
+    if (rawMapping.team !== undefined && (typeof rawMapping.team !== "string" || rawMapping.team.trim().length === 0)) {
+      throw new Error(`Secret mapping for '${envName}' has an empty or non-string 'team'.`);
+    }
     const entry = rawMapping.entry.trim();
     const field = rawMapping.field.trim();
+    const team = rawMapping.team?.trim();
     if (isPlaceholderEntryId(entry)) {
       throw new Error(
         `Secret mapping for '${envName}' uses placeholder entry ID "${entry}". Replace it with a real vault entry ID.`,
       );
     }
-    // Preserve unknown keys (e.g. user-added comment fields) while normalising entry/field.
-    parsed.secrets[envName] = { ...rawMapping, entry, field } as SecretMapping;
+    // Preserve unknown keys (e.g. user-added comment fields) while normalising entry/field/team.
+    parsed.secrets[envName] = {
+      ...rawMapping,
+      entry,
+      field,
+      ...(team !== undefined ? { team } : {}),
+    } as SecretMapping;
   }
 
   return parsed;

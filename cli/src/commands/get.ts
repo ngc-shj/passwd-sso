@@ -4,7 +4,7 @@
 
 import { apiRequest } from "../lib/api-client.js";
 import { getEncryptionKey, getUserId } from "../lib/vault-state.js";
-import { decryptData } from "../lib/crypto.js";
+import { decryptData, parseDecryptedJson } from "../lib/crypto.js";
 import { buildPersonalEntryAAD, VAULT_TYPE } from "../lib/crypto-aad.js";
 import { copyToClipboard } from "../lib/clipboard.js";
 import * as output from "../lib/output.js";
@@ -64,7 +64,7 @@ export async function getCommand(
       key,
       aad,
     );
-    const blob: EntryBlob = JSON.parse(plaintext);
+    const blob = parseDecryptedJson<EntryBlob>(plaintext, "The entry");
 
     if (options.field) {
       const value = blob[options.field];

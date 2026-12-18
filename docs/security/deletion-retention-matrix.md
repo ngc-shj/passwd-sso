@@ -76,6 +76,7 @@ Every remaining Prisma model, i.e. models with no row in the registry above. Wha
 | `TeamWebhook` | `team_webhooks` |
 | `TenantWebhook` | `tenant_webhooks` |
 | `ServiceAccount` | `service_accounts` |
+| `ServiceAccountEntryGrant` | `service_account_entry_grants` |
 | `TenantClaim` | `tenant_claims` |
 | `TenantClaimEvent` | `tenant_claim_events` |
 | `WebAuthnCredential` | `webauthn_credentials` |

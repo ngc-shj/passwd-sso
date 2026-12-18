@@ -75,7 +75,7 @@ const HELPER_NAMES = new Set([
 // not a fake-shape blacklist, so novel fake constructions cannot slip through
 // (external review 2026-07-19, round 4).
 const RESULT_LIMITER_MODULE_SUFFIX = "lib/security/rate-limiters";
-const RESULT_LIMITER_EXPORTS = new Set(["v1ApiKeyLimiter"]);
+const RESULT_LIMITER_EXPORTS = new Set(["v1ApiKeyLimiter", "saGrantFetchLimiter"]);
 // Suffix match target after normalization (extension stripped, relative
 // specifiers resolved against the test file's directory) — catches alias
 // forms (`@/lib/...`) and relative forms (`../../../lib/security/...`) alike.

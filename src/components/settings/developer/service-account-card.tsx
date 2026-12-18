@@ -40,9 +40,10 @@ import { Bot, ChevronDown, Loader2, Plus, Trash2, Pencil, KeyRound } from "lucid
 import { toast } from "sonner";
 import { Separator } from "@/components/ui/separator";
 import { apiPath } from "@/lib/constants";
-import { MAX_SA_TOKEN_EXPIRY_DAYS, SA_TOKEN_SCOPES } from "@/lib/constants/auth/service-account";
+import { MAX_SA_TOKEN_EXPIRY_DAYS, SA_TOKEN_ISSUABLE_SCOPES } from "@/lib/constants/auth/service-account";
 import { formatDateTime } from "@/lib/format/format-datetime";
 import { ScopeBadges } from "@/components/settings/developer/scope-badges";
+import { ServiceAccountPublicKeyPanel } from "@/components/settings/developer/service-account-public-key-panel";
 import { fetchApi } from "@/lib/url-helpers";
 import { parseJsonBodyOnce, readApiErrorBody } from "@/lib/http/read-api-error-body";
 import { readNonEmptyStringField } from "@/lib/http/read-body-field";
@@ -104,6 +105,9 @@ export function ServiceAccountCard() {
   const [editDescription, setEditDescription] = useState("");
   const [editIsActive, setEditIsActive] = useState(true);
   const [editNameError, setEditNameError] = useState("");
+  // Paused grants reactivation resumes; null until loaded (or when the load fails).
+  const [editResumableCount, setEditResumableCount] = useState<number | null>(null);
+  const editSaIdRef = useRef<string | null>(null);
   const [editInitial, setEditInitial] = useState<Record<string, unknown> | null>(null);
 
   const editCurrent = useMemo(() => ({
@@ -255,6 +259,20 @@ export function ServiceAccountCard() {
     }
   };
 
+  // Paused grants a reactivation resumes; the generic note stays if this fails.
+  const loadResumableCount = async (saId: string) => {
+    try {
+      const res = await fetchApi(apiPath.tenantServiceAccountById(saId));
+      if (!res.ok) return;
+      const data = (await res.json()) as { resumableGrantCount?: unknown };
+      if (editSaIdRef.current === saId && typeof data.resumableGrantCount === "number") {
+        setEditResumableCount(data.resumableGrantCount);
+      }
+    } catch {
+      // The count is advisory.
+    }
+  };
+
   const openEdit = (sa: ServiceAccount) => {
     const desc = sa.description ?? "";
     setEditSa(sa);
@@ -263,7 +281,10 @@ export function ServiceAccountCard() {
     setEditIsActive(sa.isActive);
     setEditNameError("");
     setEditInitial({ name: sa.name, description: desc, isActive: sa.isActive });
+    setEditResumableCount(null);
+    editSaIdRef.current = sa.id;
     setEditOpen(true);
+    if (!sa.isActive) void loadResumableCount(sa.id);
   };
 
   const handleEdit = async () => {
@@ -655,6 +676,8 @@ export function ServiceAccountCard() {
                         ))}
                       </div>
                     )}
+                    <Separator />
+                    <ServiceAccountPublicKeyPanel serviceAccountId={sa.id} />
                   </div>
                 </CollapsibleContent>
               </div>
@@ -832,6 +855,8 @@ export function ServiceAccountCard() {
                               ))}
                             </div>
                           )}
+                          <Separator />
+                          <ServiceAccountPublicKeyPanel serviceAccountId={sa.id} />
                         </div>
                       </CollapsibleContent>
                     </div>
@@ -949,6 +974,13 @@ export function ServiceAccountCard() {
                   {t("saDeactivateWarning")}
                 </p>
               )}
+              {editIsActive && editSa && !editSa.isActive && (
+                <p className="text-xs text-muted-foreground">
+                  {editResumableCount === null
+                    ? t("saReactivateNote")
+                    : t("saReactivateNoteCount", { count: editResumableCount })}
+                </p>
+              )}
             </div>
           </div>
           <DialogFooter className="flex items-center justify-between sm:justify-between">
@@ -1051,7 +1083,7 @@ export function ServiceAccountCard() {
                 <div className="space-y-2">
                   <Label>{t("tokenScope")}</Label>
                   <div className="border rounded-md p-3 space-y-1 max-h-48 overflow-y-auto">
-                    {SA_TOKEN_SCOPES.map((scope) => (
+                    {SA_TOKEN_ISSUABLE_SCOPES.map((scope) => (
                       <label
                         key={scope}
                         className="flex items-center gap-2 text-sm py-0.5"

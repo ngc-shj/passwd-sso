@@ -238,6 +238,8 @@ Routes are grouped by their top-level API area for readability (grouping is cosm
 | `src/app/api/teams/[teamId]/passwords/[id]/rekey/route.ts` | api-session-required | GET, POST | session | - | GET gated, POST gated | - | - |
 | `src/app/api/teams/[teamId]/passwords/[id]/restore/route.ts` | api-session-required | POST | session | - | POST gated | - | - |
 | `src/app/api/teams/[teamId]/passwords/[id]/route.ts` | api-session-required | GET, PUT, DELETE | session, extension-token | GET | GET gated, PUT gated, DELETE gated | destructive | - |
+| `src/app/api/teams/[teamId]/passwords/[id]/sa-grants/[grantId]/route.ts` | api-session-required | DELETE | session | - | DELETE gated | - | - |
+| `src/app/api/teams/[teamId]/passwords/[id]/sa-grants/route.ts` | api-session-required | GET, POST | session | - | GET gated, POST gated | - | - |
 | `src/app/api/teams/[teamId]/passwords/bulk-archive/route.ts` | api-session-required | POST | session | - | POST gated | - | - |
 | `src/app/api/teams/[teamId]/passwords/bulk-import/route.ts` | api-session-required | POST | session | - | POST gated | - | - |
 | `src/app/api/teams/[teamId]/passwords/bulk-purge/route.ts` | api-session-required | POST | session | - | POST gated | destructive | - |
@@ -250,6 +252,8 @@ Routes are grouped by their top-level API area for readability (grouping is cosm
 | `src/app/api/teams/[teamId]/rotate-key/data/route.ts` | api-session-required | GET | session | - | GET gated | - | - |
 | `src/app/api/teams/[teamId]/rotate-key/route.ts` | api-session-required | POST | session | - | POST gated | - | - |
 | `src/app/api/teams/[teamId]/route.ts` | api-session-required | GET, PUT, DELETE | session | - | GET gated, PUT gated, DELETE gated | destructive | - |
+| `src/app/api/teams/[teamId]/sa-grants/route.ts` | api-session-required | GET | session | - | GET gated | - | - |
+| `src/app/api/teams/[teamId]/service-accounts/route.ts` | api-session-required | GET | session | - | GET gated | - | - |
 | `src/app/api/teams/[teamId]/tags/[id]/route.ts` | api-session-required | PUT, DELETE | session | - | PUT gated, DELETE gated | - | - |
 | `src/app/api/teams/[teamId]/tags/route.ts` | api-session-required | GET, POST | session | - | GET gated, POST gated | - | - |
 | `src/app/api/teams/[teamId]/webhooks/[webhookId]/route.ts` | api-session-required | DELETE | session | - | DELETE gated | - | - |
@@ -289,6 +293,7 @@ Routes are grouped by their top-level API area for readability (grouping is cosm
 | `src/app/api/tenant/role/route.ts` | api-session-required | GET | session | - | GET gated | - | - |
 | `src/app/api/tenant/scim-tokens/[tokenId]/route.ts` | api-session-required | DELETE | session | - | DELETE gated | - | - |
 | `src/app/api/tenant/scim-tokens/route.ts` | api-session-required | GET, POST | session | - | GET gated, POST gated | - | - |
+| `src/app/api/tenant/service-accounts/[id]/public-key/route.ts` | api-session-required | PUT, DELETE | session | - | PUT gated, DELETE gated | - | - |
 | `src/app/api/tenant/service-accounts/[id]/route.ts` | api-session-required | GET, PUT, DELETE | session | - | GET gated, PUT gated, DELETE gated | - | - |
 | `src/app/api/tenant/service-accounts/[id]/tokens/[tokenId]/route.ts` | api-session-required | DELETE | session | - | DELETE gated | - | - |
 | `src/app/api/tenant/service-accounts/[id]/tokens/route.ts` | api-session-required | GET, POST | session | - | GET gated, POST gated | - | - |
@@ -325,6 +330,8 @@ Routes are grouped by their top-level API area for readability (grouping is cosm
 | `src/app/api/v1/openapi.json/route.ts` | api-v1 | GET | api-key, service-account-token | - | GET early-return | - | - |
 | `src/app/api/v1/passwords/[id]/route.ts` | api-v1 | GET, PUT, DELETE | api-key, service-account-token | - | GET early-return, PUT early-return, DELETE early-return | - | - |
 | `src/app/api/v1/passwords/route.ts` | api-v1 | GET, POST | api-key, service-account-token | - | GET early-return, POST early-return | - | - |
+| `src/app/api/v1/sa/grants/[entryId]/route.ts` | api-v1 | GET | service-account-token | - | GET early-return | - | - |
+| `src/app/api/v1/sa/grants/route.ts` | api-v1 | GET | service-account-token | - | GET early-return | - | - |
 | `src/app/api/v1/tags/route.ts` | api-v1 | GET | api-key, service-account-token | - | GET early-return | - | - |
 | `src/app/api/v1/vault/status/route.ts` | api-v1 | GET | api-key, service-account-token | - | GET early-return | - | - |
 
