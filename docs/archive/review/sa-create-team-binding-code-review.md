@@ -146,3 +146,8 @@ Justification:
 - Both items fall within round 2's fix range: the N1 badge and the N2 unchosen state.
 - Both are inline: one is test-only, and the other is a redundant guard behind an already-disabled control.
 - Neither touches a security boundary: the server still validates `teamId`, and nothing in auth, RLS or permissions changed.
+
+## Final verification (commit `d35efc9b3`)
+- `npm run pre-pr`: 99/99 passed. It covers lint, vitest, `next build`, the static gates, and the CLI and extension builds.
+- `npm run test:integration -- tenant-teams-route`: 3/3. The last server-side change (C2 `slug`) is in round 1.
+- E2E `sa-entry-grant.spec.ts`: 7/7 on the round-2 commit. Round 3 changed only a unit test and a guard behind a disabled button.

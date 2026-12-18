@@ -16,4 +16,4 @@ The plan pointed at `service-account-grant-routes.integration.test.ts`, which us
 With the SA created through the dialog, the spec's `api` request context and its cookie/origin wiring were unused and were removed. Lint forbids the unused binding.
 
 ## CF1 — Carried-forward plan finding
-Settled by red-proof: see the Phase 2 mutant results recorded in the code review log.
+Settled by red-proof in Phase 2: the "always render the team filter" and "drop the slug" mutants each failed the audit-card test, so the native-select mock forwards the trigger's accessible name as planned.
