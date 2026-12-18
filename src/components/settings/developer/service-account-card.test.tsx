@@ -108,11 +108,13 @@ vi.mock("@/components/ui/badge", () => ({
   Badge: ({
     children,
     variant,
+    title,
   }: {
     children: ReactNode;
     variant?: string;
+    title?: string;
   }) => (
-    <span data-testid="badge" data-variant={variant}>
+    <span data-testid="badge" data-variant={variant} title={title}>
       {children}
     </span>
   ),
@@ -643,10 +645,14 @@ describe("ServiceAccountCard", () => {
     });
     await screen.findByText("deploy-bot");
     const badges = () => screen.getAllByTestId("badge").map((b) => b.textContent);
+    // The title carries the full label once the badge truncates it.
+    const teamBadge = (text: string) => screen.getAllByTestId("badge").find((b) => b.textContent === text);
     expect(badges().filter((b) => b?.startsWith("saBoundTeam"))).toEqual(["saBoundTeam:Ops (ops)"]);
+    expect(teamBadge("saBoundTeam:Ops (ops)")).toHaveAttribute("title", "Ops (ops)");
 
     await expandInactiveSection();
     expect(badges()).toContain("saBoundTeam:Payments (payments)");
+    expect(teamBadge("saBoundTeam:Payments (payments)")).toHaveAttribute("title", "Payments (payments)");
   });
 
   it("shows name conflict error on 409 SA_NAME_CONFLICT", async () => {

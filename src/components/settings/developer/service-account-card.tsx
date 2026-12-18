@@ -237,6 +237,9 @@ export function ServiceAccountCard() {
   };
 
   const handleCreate = async () => {
+    // Create is disabled meanwhile; refuse here too, so no other submit path
+    // can turn a vanished team into an unbound account.
+    if (createTeamId === TEAM_UNCHOSEN) return;
     if (!createName.trim()) {
       setCreateNameError(t("saNameRequired"));
       return;
