@@ -508,7 +508,7 @@ if command -v docker >/dev/null 2>&1 && docker exec passwd-sso-db-1 pg_isready -
     set -uo pipefail
     # sed (not awk) — bash -c "..." double-escapes positional vars and breaks awk $1 references.
     EXPECTED_TABLES=$(sed -E "/^#/d; /^[[:space:]]*$/d; s/^[[:space:]]+//; s/[[:space:]]+$//" \
-      scripts/rls-cross-tenant-tables.manifest | paste -sd,)
+      scripts/rls-cross-tenant-tables.manifest | paste -sd, -)
     out=$(cat scripts/rls-cross-tenant-verify.sql | scripts/rls-verify-run.sh -- docker exec -i passwd-sso-db-1 \
       psql -U passwd_app -d passwd_sso -v ON_ERROR_STOP=1 -v expected_tables="$EXPECTED_TABLES") && ec=0 || ec=$?
     if (( ec == 0 )); then
@@ -542,7 +542,7 @@ if command -v docker >/dev/null 2>&1 && docker exec passwd-sso-db-1 pg_isready -
     # above. Drop pipefail and that pipeline reports paste-s status — 0 with no
     # match — which would whitelist ANY failure, including a genuine parse
     # error. Testing the captured string instead holds either way.
-    matched=$(grep -oE "\[E-RLS-(COUNT-A|COUNT-B|BYPASS|TENANTS-SEED)\]" <<<"$out" | sort -u | paste -sd" ") || true
+    matched=$(grep -oE "\[E-RLS-(COUNT-A|COUNT-B|BYPASS|TENANTS-SEED)\]" <<<"$out" | sort -u | paste -sd" " -) || true
     if [ -n "$matched" ]; then
       # Deliberately NOT "parse OK": ON_ERROR_STOP=1 aborts psql at the first
       # failing block, so every statement after it went unparsed. Claiming the

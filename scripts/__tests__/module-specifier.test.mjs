@@ -11,7 +11,7 @@
  * with the `<pkg>` a runtime loads, as react and @types/react are.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Project, SyntaxKind } from "ts-morph";
@@ -340,7 +340,9 @@ const isScanned = (rel) => rel.startsWith("src/") && !rel.startsWith("src/app/ap
 
 beforeAll(() => {
   // The repository is a directory of `base`, so a specifier can resolve outside it.
-  base = mkdtempSync(join(tmpdir(), "module-specifier-"));
+  // realpath: macOS tmpdir() is /var/..., a symlink to /private/var, and the
+  // resolver reports the real path of a copy above the root.
+  base = realpathSync(mkdtempSync(join(tmpdir(), "module-specifier-")));
   root = join(base, "repo");
   writeFileSync(join(base, "outside.ts"), "export * from './repo/src/lib/url-helpers';\n");
   for (const [rel, content] of Object.entries(TREE)) {
