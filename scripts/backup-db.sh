@@ -160,8 +160,9 @@ cleanup() {
   # the winner's lock. rm -rf, not rmdir: the lock directory holds a pid file.
   # `read`, not `$(cat …)`: bash 3.2 (macOS /bin/bash) keeps the buffer of a
   # builtin printf whose write failed — a warn() above to a reader-less stderr —
-  # and flushes it into the next command substitution, so the pid read back as
-  # "[backup-db] WARNING: …<pid>" and the lock outlived the run.
+  # and the next command substitution's subshell flushes it into its output on
+  # exit, so the pid read back as "<pid>\n[backup-db] WARNING: …" and the lock
+  # outlived the run.
   local lock_pid=""
   if [ -n "$LOCK_DIR" ] && [ -d "$LOCK_DIR" ]; then
     read -r lock_pid 2>/dev/null <"$LOCK_DIR/pid" || :

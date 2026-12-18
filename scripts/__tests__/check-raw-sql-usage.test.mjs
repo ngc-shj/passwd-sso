@@ -33,12 +33,21 @@ function mkRoot() {
 // A fixture holding two paths that differ only in case (src/lib/prisma vs
 // src/lib/Prisma) collapses into one directory on a case-insensitive
 // filesystem (the macOS default), so it cannot be built there at all. Such
-// rows are skipped on that host and still run in CI (Linux).
+// rows are skipped on that host and still run in CI (Linux) — and CI refuses
+// to skip them, so a runner that ever lands on a case-insensitive filesystem
+// fails loudly instead of quietly dropping the rows.
 const TMP_IS_CASE_SENSITIVE = (() => {
-  const dir = mkRoot();
-  writeFileSync(join(dir, "case-probe"), "");
-  return !existsSync(join(dir, "CASE-PROBE"));
+  const dir = mkdtempSync(join(tmpdir(), "raw-sql-case-probe-"));
+  try {
+    writeFileSync(join(dir, "case-probe"), "");
+    return !existsSync(join(dir, "CASE-PROBE"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 })();
+if (process.env.CI && !TMP_IS_CASE_SENSITIVE) {
+  throw new Error("CI tmpdir is case-insensitive: the case-variant check-raw-sql-usage rows would be skipped");
+}
 
 // Layer 1 (unchanged, FR5) scans src/**/*.ts(x) and scripts/**/*.ts(x) by
 // PLAIN TEXT for `\$(queryRaw|executeRaw)(Unsafe)?\b` and requires an
