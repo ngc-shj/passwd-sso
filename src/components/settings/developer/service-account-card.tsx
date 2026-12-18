@@ -76,6 +76,9 @@ interface ServiceAccount {
 
 // "No team" for the Select, which cannot carry an empty value.
 const NO_TEAM = "__none__";
+// No choice made: after a 404 the chosen team is gone, and "no team" must be
+// chosen deliberately, since the binding cannot be added later.
+const TEAM_UNCHOSEN = "";
 
 interface SaToken {
   id: string;
@@ -251,7 +254,7 @@ export function ServiceAccountCard() {
         body: JSON.stringify({
           name: createName.trim(),
           ...(createDescription.trim() && { description: createDescription.trim() }),
-          ...(createTeamId !== NO_TEAM && { teamId: createTeamId }),
+          ...(createTeamId !== NO_TEAM && createTeamId !== TEAM_UNCHOSEN && { teamId: createTeamId }),
         }),
       });
       if (!res.ok) {
@@ -262,7 +265,7 @@ export function ServiceAccountCard() {
           toast.error(t("saLimitReached"));
         } else if (res.status === 404 && createTeamId !== NO_TEAM) {
           toast.error(t("saTeamNotFound"));
-          setCreateTeamId(NO_TEAM);
+          setCreateTeamId(TEAM_UNCHOSEN);
           void reloadTeams();
         } else {
           toast.error(t("saCreateFailed"));
@@ -564,8 +567,8 @@ export function ServiceAccountCard() {
                           </span>
                         )}
                         {sa.team && (
-                          <Badge variant="outline" className="min-w-0 max-w-[50%] truncate">
-                            {t("saBoundTeam", { name: tenantTeamOptionLabel(sa.team) })}
+                          <Badge variant="outline" className="max-w-[50%]" title={tenantTeamOptionLabel(sa.team)}>
+                            <span className="truncate">{t("saBoundTeam", { name: tenantTeamOptionLabel(sa.team) })}</span>
                           </Badge>
                         )}
                         <Badge variant={sa.isActive ? "default" : "secondary"} className="shrink-0">
@@ -744,8 +747,8 @@ export function ServiceAccountCard() {
                                 </span>
                               )}
                               {sa.team && (
-                                <Badge variant="outline" className="min-w-0 max-w-[50%] truncate">
-                                  {t("saBoundTeam", { name: tenantTeamOptionLabel(sa.team) })}
+                                <Badge variant="outline" className="max-w-[50%]" title={tenantTeamOptionLabel(sa.team)}>
+                                  <span className="truncate">{t("saBoundTeam", { name: tenantTeamOptionLabel(sa.team) })}</span>
                                 </Badge>
                               )}
                               <Badge variant="secondary" className="shrink-0">
@@ -942,7 +945,7 @@ export function ServiceAccountCard() {
               <Label htmlFor="sa-create-team">{t("saTeam")}</Label>
               <Select value={createTeamId} onValueChange={setCreateTeamId}>
                 <SelectTrigger id="sa-create-team" className="w-full">
-                  <SelectValue />
+                  <SelectValue placeholder={t("saTeamNotFound")} />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NO_TEAM}>{t("saTeamNone")}</SelectItem>
@@ -963,7 +966,7 @@ export function ServiceAccountCard() {
             <Button variant="outline" onClick={() => handleCreateOpenChange(false)}>
               {tCommon("cancel")}
             </Button>
-            <Button onClick={handleCreate} disabled={creating || !createName.trim()}>
+            <Button onClick={handleCreate} disabled={creating || !createName.trim() || createTeamId === TEAM_UNCHOSEN}>
               {creating && <Loader2 className="h-4 w-4 animate-spin mr-1" />}
               {tCommon("create")}
             </Button>

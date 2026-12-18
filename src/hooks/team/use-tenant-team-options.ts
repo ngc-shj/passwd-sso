@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { API_PATH } from "@/lib/constants";
 import { fetchApi } from "@/lib/url-helpers";
 
@@ -43,23 +43,25 @@ async function fetchTenantTeamOptions(): Promise<TenantTeamOption[] | null> {
 export function useTenantTeamOptions() {
   const [teams, setTeams] = useState<TenantTeamOption[]>([]);
   const [loadFailed, setLoadFailed] = useState(false);
+  // Only the latest load applies: the mount load and a reload on open can be
+  // in flight together, and an older answer must not overwrite a newer one.
+  const latestLoad = useRef(0);
 
-  const apply = useCallback((loaded: TenantTeamOption[] | null) => {
-    if (loaded === null) {
-      setLoadFailed(true);
-      return;
-    }
-    setTeams(loaded);
-    setLoadFailed(false);
+  const load = useCallback(async () => {
+    const id = ++latestLoad.current;
+    const loaded = await fetchTenantTeamOptions();
+    if (id !== latestLoad.current) return;
+    // A failed load drops the earlier list: offering teams the server may
+    // since have deleted is what reloading is meant to stop.
+    setTeams(loaded ?? []);
+    setLoadFailed(loaded === null);
   }, []);
 
-  const reload = useCallback(async () => {
-    apply(await fetchTenantTeamOptions());
-  }, [apply]);
-
   useEffect(() => {
-    void fetchTenantTeamOptions().then(apply);
-  }, [apply]);
+    void load();
+  }, [load]);
+
+  const reload = load;
 
   return { teams, loadFailed, reload };
 }

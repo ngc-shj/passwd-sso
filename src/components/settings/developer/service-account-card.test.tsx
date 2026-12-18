@@ -590,8 +590,32 @@ describe("ServiceAccountCard", () => {
     });
 
     expect(mockToast.error).toHaveBeenCalledWith("saTeamNotFound");
-    expect(screen.getByRole("combobox", { name: "saTeam" })).toHaveValue("__none__");
+    // The vanished team is cleared without assuming "no team": creating waits
+    // for a new choice (a native select shows its first option for a value
+    // none of its options carries, so the value itself is not observable here).
+    expect(screen.getByText("create")).toBeDisabled();
     expect(teamLoads()).toBe(beforeCreate + 1);
+  });
+
+  it("does not let a retry after a vanished team create an unbound account until no team is chosen deliberately", async () => {
+    failCreateWith404();
+    await openCreateDialog();
+    fireEvent.change(screen.getByPlaceholderText("saNamePlaceholder"), { target: { value: "ops-bot" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "saTeam" }), { target: { value: "team-ops" } });
+    await act(async () => {
+      fireEvent.click(screen.getByText("create"));
+    });
+    const posts = () => mockFetch.mock.calls.filter((c: unknown[]) => (c[1] as RequestInit | undefined)?.method === "POST");
+    expect(posts()).toHaveLength(1);
+
+    expect(screen.getByText("create")).toBeDisabled();
+    fireEvent.change(screen.getByRole("combobox", { name: "saTeam" }), { target: { value: "__none__" } });
+    expect(screen.getByText("create")).not.toBeDisabled();
+    await act(async () => {
+      fireEvent.click(screen.getByText("create"));
+    });
+    expect(posts()).toHaveLength(2);
+    expect(JSON.parse((posts()[1][1] as RequestInit).body as string)).not.toHaveProperty("teamId");
   });
 
   it("reports a 404 without a team as a plain creation failure", async () => {

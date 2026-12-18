@@ -72,6 +72,44 @@ describe("useTenantTeamOptions reload", () => {
   });
 });
 
+describe("useTenantTeamOptions failed reload and overlapping loads", () => {
+  beforeEach(() => {
+    mockFetchApi.mockReset();
+  });
+
+  it("drops the earlier list when a reload fails", async () => {
+    mockFetchApi.mockImplementationOnce(async () => json([OPS]));
+    const { result } = renderHook(() => useTenantTeamOptions());
+    await waitFor(() => expect(result.current.teams).toEqual([OPS]));
+
+    mockFetchApi.mockImplementationOnce(async () => json({}, 500));
+    await act(async () => {
+      await result.current.reload();
+    });
+
+    expect(result.current.loadFailed).toBe(true);
+    expect(result.current.teams).toEqual([]);
+  });
+
+  it("applies only the latest load when an older one answers last", async () => {
+    let answerMount: (r: Response) => void = () => {};
+    mockFetchApi.mockImplementationOnce(() => new Promise<Response>((resolve) => { answerMount = resolve; }));
+    const { result } = renderHook(() => useTenantTeamOptions());
+
+    const PAY = { id: "team-2", name: "Payments", slug: "payments" };
+    mockFetchApi.mockImplementationOnce(async () => json([PAY]));
+    await act(async () => {
+      await result.current.reload();
+    });
+    expect(result.current.teams).toEqual([PAY]);
+
+    await act(async () => {
+      answerMount(json([OPS]));
+    });
+    expect(result.current.teams).toEqual([PAY]);
+  });
+});
+
 describe("tenantTeamOptionLabel", () => {
   it("labels a team by name and slug", () => {
     expect(tenantTeamOptionLabel(OPS)).toBe("Ops (ops)");
