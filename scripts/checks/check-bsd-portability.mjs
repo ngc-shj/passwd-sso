@@ -69,9 +69,9 @@ function* walk(dir) {
  * Comments are dropped. A heredoc body is input to its command, not commands
  * of this script; but with an unquoted delimiter the shell still runs the
  * substitutions in it, so those are scanned (body mode: quotes are text, only
- * \$ \` \\ and \newline escape). Inside `$(( … ))` / `(( … ))` a `<<` is a
+ * \$ \` and \\ escape). Inside `$(( … ))` / `(( … ))` a `<<` is a
  * shift, not a heredoc; a `$( … )` or backticks there are commands again. In
- * an unquoted `${ … }`, parentheses, `#` and blanks are text. Not a shell
+ * a `${ … }`, parentheses, `#` and blanks are text. Not a shell
  * parser: enough to tell a command's own arguments from the next command's.
  *
  * Returns { segs, lost }: lost is [line, reason] when the scan ended inside a
@@ -121,6 +121,15 @@ function segments(text, firstLine = 1, body = false) {
     cur = "";
     have = false;
     q = "";
+  };
+  // A ${ … } whose brace is at j. Inside double quotes too: there a `"`
+  // nests a new quote, as in bash. bash 5.3's ${ cmd; } and ${| cmd; } run
+  // commands this scan does not read, so they fail closed.
+  const openParam = (j) => {
+    if (text[j + 1] !== undefined && " \t\n|".includes(text[j + 1]) && !lost) {
+      lost = [line, "a ${ command; } substitution is not scanned"];
+    }
+    open("}", true, false, true);
   };
   const closes = (c) => stack.length > 0 && stack[stack.length - 1].close === c;
   const close = () => {
@@ -239,6 +248,9 @@ function segments(text, firstLine = 1, body = false) {
       } else if (c === "$" && text[i + 1] === "(") {
         open(")", true, text[i + 2] === "(");
         i++;
+      } else if (c === "$" && text[i + 1] === "{") {
+        openParam(i + 1);
+        i++;
       } else if (c === "`") open("`", true);
       else {
         if (c === "\n") line++;
@@ -296,7 +308,7 @@ function segments(text, firstLine = 1, body = false) {
       }
     } else if (c === "{" && bareDollar === i - 1) {
       cur = cur.slice(0, -1);
-      open("}", true, false, true);
+      openParam(i);
     } else if (c === "}" && inParam()) {
       close();
     } else if (c === ")") {

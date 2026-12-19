@@ -282,6 +282,47 @@ describe("check-bsd-portability — round 5: quoting the way the shell reads it"
   }
 });
 
+describe("check-bsd-portability — round 6: ${ } and quoting inside it", () => {
+  // [name, body, expected marker, marker that must be absent]
+  const deny = [
+    ["grep -P after a ${ } holding a single-quoted }", "echo ${v:-'}'}\ngrep -P x f\n# '", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["grep -P after a ${ } holding a double-quoted }", 'echo ${v:-"}"}\ngrep -P x f\n# "', "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["grep -P in backticks inside ${ }", "echo ${v:-`grep -P x f`}", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["grep -P after a ${ } holding an escaped quote", "echo ${v:-\\'}\ngrep -P x f\n# '", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["grep -P after \\${ (not an expansion)", "echo \\${a; grep -P x f}", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["grep -P after a substitution followed by { (not an expansion)", "echo $(true){a; grep -P x f}", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["grep -P after a double-quoted ${ } nesting a quote", "echo \"${v:-\"'\"}\"\ngrep -P x f\necho \"'\" #\"", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["grep -P on the line of a double-quoted ${ } nesting a quote", "echo \"${x:-\"'\"}\" ; grep -P a ; echo \\'", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["a heredoc in quoted backticks inside arithmetic", "x=$(( \"`cat <<EOF\nit's\nEOF\ngrep -P x f\necho it\\'s\n`\" ))", "GREP_P: scripts/a.sh:5:", "SCAN_LOST"],
+    ["a body $( ) after a body backslash-newline, at its own line", "cat <<EOF\nx\\\n$(grep -P a f)\nEOF", "GREP_P: scripts/a.sh:4:", "SCAN_LOST"],
+    ["a ${ cmd; } substitution (not scanned)", "echo ${ echo a; }", "SCAN_LOST: scripts/a.sh:2:", "GREP_P"],
+    ["a quoted ${| cmd; } substitution (not scanned)", 'echo "${| REPLY=a; }"', "SCAN_LOST: scripts/a.sh:2:", "GREP_P"],
+  ];
+  for (const [name, body, marker, absent] of deny) {
+    it(`flags ${name}`, () => {
+      writeScript("a.sh", body);
+      const r = runGuard();
+      expect(r.code).toBe(1);
+      expect(r.out).toContain(marker);
+      expect(r.out).not.toContain(absent);
+    });
+  }
+
+  const allow = [
+    ["arithmetic in an unquoted heredoc body", "cat <<EOF\n$(( 1<<2 ))\nEOF"],
+    ["a ${ } nested in a ${ } default", "x=${a:-${b}; grep -P x f}"],
+    ["a ${ } glued to paste -sd's value", "cut -f1 x | paste -sd${d} f"],
+  ];
+  for (const [name, body] of allow) {
+    it(`passes ${name}`, () => {
+      writeScript("a.sh", body);
+      const r = runGuard();
+      expect(r.out).toContain("check-bsd-portability: OK");
+      expect(r.code).toBe(0);
+    });
+  }
+});
+
 describe("check-bsd-portability — scope", () => {
   it("scans only scripts/", () => {
     writeScript("ok.sh", "true");

@@ -1,13 +1,13 @@
 # Code Review: pre-pr-macos-portability
 Date: 2026-12-19
-Review round: 5 (code)
+Review round: 6 (code)
 
 Two branches were reviewed together, because the second exists to make the first pushable:
 
 - **A** — passwd-sso `fix/pre-pr-macos-portability` (commit `eba9d5e36` + review fixes): `scripts/pre-pr.sh` and its self-tests failed on macOS (BSD `paste`, no `grep -P`, bash 3.2, APFS case-insensitivity, `/var` → `/private/var`), so the Claude push hook blocked every push from a Mac.
 - **B** — claude-code-config `fix/pre-pr-push-target` (`hooks/check-pre-pr.sh`, `tests/check-pre-pr.bats`): the push hook gated `$CLAUDE_PROJECT_DIR`'s tree whatever was pushed, so a push from another worktree, or of a branch other than HEAD, was verified against the wrong tree.
 
-Round 1 is recorded first (findings, then its Resolution Status); rounds 2 to 5 follow under "Round 2" to "Round 5".
+Round 1 is recorded first (findings, then its Resolution Status); rounds 2 to 6 follow under "Round 2" to "Round 6".
 
 ## Changes from Previous Round
 Round 1: initial review. Three expert sub-agents (functionality, security, testing) reviewed both branches; seed pre-screening was unavailable.
@@ -668,3 +668,53 @@ N/A — no environment constraints declared in Phase 1. Local verification ran o
 ### Mutation verification (round 5)
 - **B:** 11 mutants of the new option resolver, run against the push-target tests; 10 killed. The survivor (accept the last candidate of an ambiguous abbreviation) is now pinned by the `--d` / `--no-d` test. A dead empty-word guard was removed. The full suite passes under bash 5 and 3.2 (175 tests).
 - **A:** 22 mutants of the new code, plus the 24 round-4 mutants still applicable. All are killed except two equivalents. These are keeping the `$` of `${` in the word, and testing `cur.endsWith("$")` for `$(`. The two differ only on inputs bash rejects as syntax errors (`\$(`, `"$"(`). Two other survivors were simplified away: the `\newline` body escape and the `!q` guard on the `${ }` branch.
+
+# Round 6
+
+## Changes from Previous Round
+Round 6 reviewed the round-5 fixes: A `4b6cea0e1..0d281cfa3`, B `ecc0e1e..709d518`. The security and testing experts reported. The functionality expert's report was still pending when these fixes were made, so its findings, if any, are carried into round 7.
+
+## Security Findings (round 6)
+- **S-R6-1 [Major]:** in B, `--end-of-options` is a parse-options builtin, so it is not in the `-h` table. The hook went on reading options after it, but git treats every later word as positional. With a dash-named remote (`git -c remote.-n.url=… <push> --end-of-options -n other:refs/heads/x`), git pushes `other` while the hook read a dry run (fails open; verified against a bare remote). The bug predates round 5.
+- **S-R6-2 [Minor]:** in A, a `"` nested in a double-quoted `${ … }` (`echo "${x:-"'"}" ; grep -P a ; echo \'`) put the scan out of step with bash. bash runs the grep, and the scan printed OK. Pre-existing.
+
+## Testing Findings (round 6)
+- **T-R6-1 [Major]:** in B, the short-cluster letters other than `f`, and the `break` after `o`, were unpinned. Dropping `u` lets `-uo -n` read as a dry run (fails open).
+- **T-R6-2 [Minor]:** in B, the `--no-all` guard was unpinned (fails closed).
+- **T-R6-3 [Minor]:** in B, the round-5 allow loops did not prove the hook ran; a crash would pass them.
+- **T-R6-4 [Minor]:** in B, a test name said "the next word" but held `-o-n` and `-n --no-dry-`.
+- **T-R6-5 / T-R6-6 / T-R6-7 [Major]:** in A, these were unpinned and each fails open: the quote, backtick and backslash exclusions of the `${ }` text mode; the `bareDollar` trigger for `{` (`\${`, `$(true){`); and backticks in double quotes inside arithmetic.
+- **T-R6-8 / T-R6-9 [Minor]:** in A, body-mode arithmetic, the body backslash set, a nested `${`, and `${ }` joining its word were unpinned.
+- **T-R6-10:** the same as S-R6-2.
+- The round-5 doc's mutation counts were for a narrower mutant set than the reviewer's. The reviewer's 32 B and 37 A mutants left the survivors above, now pinned.
+
+## Recurring Issue Check (round 6)
+- **R47 / RT7:** recurs: git's parse-options builtin outside the `-h` table (S-R6-1), and bash's nested quoting in a double-quoted `${ }` (S-R6-2).
+- **RT5 / RT8:** T-R6-1..9.
+- The invariant "project + start tree always gated" held.
+
+## Environment Verification Report (round 6)
+N/A — no environment constraints declared in Phase 1. B was verified under bash 5 and `/bin/bash` 3.2.57.
+
+## Resolution Status (round 6)
+
+### S-R6-1 / T-R6-1..4 (B) — fixed
+- **Action:** `--end-of-options` ends option parsing like `--`. It is matched exactly, since git never abbreviates it.
+- **Tests:**
+  - deny: four `--end-of-options` spellings, including the dash-named remote;
+  - deny: every short flag before `-o` (`-uo`, `-vo`, `-qo`, `-4o`, `-6o`, `-fo`) followed by `-n`, and `-on`;
+  - allow: `--no-all` is not refused as a push of every branch;
+  - every round-5 allow loop now also asserts that the project gate ran;
+  - `-n --no-dry-` moved to the negation test, and the value-option test was renamed.
+- Proved red: the `--end-of-options` test fails with the fix removed.
+- 178 tests pass under bash 5 and 3.2.
+
+### S-R6-2 / T-R6-5..10 (A) — fixed
+- **`${ … }` inside double quotes:** it now opens the same parameter frame as the unquoted form. `open` saves the double-quote state, so a `"` inside it nests a new quote, and `}` returns to the string.
+- **bash 5.3 `${ cmd; }` / `${| cmd; }`:** a reviewer noted, unverified on this host's bash 3.2, that these run commands the scan does not read. They now fail closed as `SCAN_LOST`.
+- **Tests:** 142 cases (15 new):
+  - deny: every T-R6 witness;
+  - deny: both nested-quote reproductions;
+  - SCAN_LOST: both 5.3 forms;
+  - allow: three fail-closed witnesses.
+- 4 of the new cases fail on the round-5 scanner; the rest pin round-5 code. The real tree passes (53 scripts).
