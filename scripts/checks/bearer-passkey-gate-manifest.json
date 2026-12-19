@@ -272,6 +272,9 @@
     },
     "prisma/migrations/20261115000300_share_creator_leftover/migration.sql": {
       "reason": "Replaces share_creator_admitted with one more serve-time rule: a team share is refused when its creator departed the tenant at or after their team membership began (team_members.admitted_at or created_at against tenant_members.deactivated_at and tenant_member_departures.departed_at). Still reads password_shares by id and returns a boolean; no digest column is named."
+    },
+    "prisma/migrations/20261220000000_team_admin_service_accounts/migration.sql": {
+      "reason": "Defines the service_account_tokens guard (refuses setting creator_unrecorded and changing issued_via) and the revoked_reason fill as BEFORE triggers on the token table, and three C9 trigger functions that revoke service_account_tokens rows (set revoked_at and revoked_reason) matched by creator user id, issuer, tenant id and service account / team id. None reads or matches token_hash, and none looks a token up by a presented value."
     }
   },
   "pgPools": {
