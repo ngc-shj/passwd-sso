@@ -15,8 +15,8 @@ import { assertOrigin } from "@/lib/auth/session/csrf";
 import { NIL_UUID } from "@/lib/constants/app";
 import { extractClientIp } from "@/lib/auth/policy/ip-access";
 import { checkIpRateLimit } from "@/lib/security/ip-rate-limit";
-import { generateAuthenticationOpts, buildPrfExtensions, generateChallengeId } from "@/lib/auth/webauthn/webauthn-server";
-import { randomBytes } from "node:crypto";
+import { generateAuthenticationOpts, derivePrfSalt, generateChallengeId } from "@/lib/auth/webauthn/webauthn-server";
+import { dummyCredentialIdsForEmail } from "@/lib/auth/webauthn/passkey-dummy-credentials";
 import { EMAIL_MAX_LENGTH } from "@/lib/validations/common";
 import { PASSKEY_DUMMY_CREDENTIALS_MAX } from "@/lib/validations/common.server";
 import { MS_PER_MINUTE, SEC_PER_MINUTE } from "@/lib/constants/time";
@@ -34,32 +34,6 @@ const CHALLENGE_TTL_SECONDS = 5 * SEC_PER_MINUTE;
 const emailSchema = z.object({
   email: z.string().email().max(EMAIL_MAX_LENGTH),
 });
-
-/**
- * Generate dummy allowCredentials for user enumeration mitigation.
- * Returns 1-3 random credential IDs so the response shape is
- * indistinguishable from a real user's credentials.
- */
-function uniformRandom(max: number): number {
-  // Rejection sampling: discard values >= largest multiple of max to avoid bias
-  const limit = 256 - (256 % max);
-  let value: number;
-  do {
-    value = randomBytes(1)[0];
-  } while (value >= limit);
-  return value % max;
-}
-
-function generateDummyCredentials(): Array<{
-  credentialId: string;
-  transports: string[];
-}> {
-  const count = 1 + uniformRandom(PASSKEY_DUMMY_CREDENTIALS_MAX);
-  return Array.from({ length: count }, () => ({
-    credentialId: randomBytes(32).toString("base64url"),
-    transports: ["usb"] as string[],
-  }));
-}
 
 // POST /api/auth/passkey/options/email
 // Unauthenticated — generates authentication options with allowCredentials
@@ -98,7 +72,7 @@ async function handlePOST(req: NextRequest) {
   const { email } = result.data;
 
   // Look up user and their credentials (cross-tenant, unauthenticated)
-  let allowCredentials: Array<{ credentialId: string; transports: string[] }>;
+  let credentialIds: string[];
 
   // The bootstrap check has to be against the tenant the user actually belongs
   // to. Traversing `user.tenant` follows the `User.tenantId` column, which is a
@@ -107,48 +81,36 @@ async function handlePOST(req: NextRequest) {
   // one, and this gate is what keeps passkey sign-in out of SSO tenants.
   const user = await withBypassRls(prisma, async (tx) => {
     const found = await tx.user.findFirst({ where: { email }, select: { id: true } });
-    if (!found) return null;
+    // Timing: every read below runs whether or not the address matched (on the
+    // nil id when it did not), so an unknown address costs the same round-trips
+    // as a known one instead of returning after the first.
+    //
     // An unresolvable tenant is treated as not-found, the same way the verify
     // route treats it. The comment below promises these two agree; splitting the
     // relation traversal into two reads made that arm reachable, and it landed on
     // the ALLOW side here while verify rejects — the credential list and PRF
     // salts would have been returned pre-auth on a state verify refuses.
-    const tenantId = await resolveOwningTenantIdFromClient(tx, found.id);
-    if (!tenantId) return null;
+    const tenantId = await resolveOwningTenantIdFromClient(tx, found?.id ?? NIL_UUID);
     const tenant = await tx.tenant.findUnique({
-      where: { id: tenantId },
+      where: { id: tenantId ?? NIL_UUID },
       select: { isBootstrap: true },
     });
-    if (!tenant) return null;
+    if (!found || !tenantId || !tenant) return null;
     return { id: found.id, tenant };
   }, BYPASS_GRANT.AUTH_SIGNIN_TENANT_LOOKUP);
 
   // SSO tenant users are rejected by the verify route's tenant guard,
   // so treat them the same as "not found" to avoid leaking info.
-  // A02-8: include prfSalt in the SELECT so buildPrfExtensions can route
-  // per-credential v2 salts and v1 fallback. Single source of truth for the
-  // credential list so allowCredentials and PRF extension stay in lockstep.
-  let credentialsForPrf: Array<{ credentialId: string; prfSalt: string | null }> = [];
-
   if (user && user.tenant.isBootstrap) {
     const credentials = await withBypassRls(prisma, async (tx) =>
       tx.webAuthnCredential.findMany({
         where: { userId: user.id },
-        select: { credentialId: true, transports: true, prfSalt: true },
+        select: { credentialId: true },
       }),
     BYPASS_GRANT.PASSKEY_EMAIL_OPTIONS);
-    if (credentials.length > 0) {
-      allowCredentials = credentials.map((c) => ({
-        credentialId: c.credentialId,
-        transports: c.transports,
-      }));
-      credentialsForPrf = credentials.map((c) => ({
-        credentialId: c.credentialId,
-        prfSalt: c.prfSalt,
-      }));
-    } else {
-      allowCredentials = generateDummyCredentials();
-    }
+    credentialIds = credentials.length > 0
+      ? credentials.map((c) => c.credentialId)
+      : dummyCredentialIdsForEmail(email);
   } else {
     // Timing mitigation: run a dummy DB query so the response time is
     // indistinguishable from the real-user path (prevents user enumeration
@@ -156,13 +118,19 @@ async function handlePOST(req: NextRequest) {
     await withBypassRls(prisma, async (tx) =>
       tx.webAuthnCredential.findMany({
         where: { userId: NIL_UUID },
-        select: { credentialId: true, transports: true },
+        select: { credentialId: true },
         take: PASSKEY_DUMMY_CREDENTIALS_MAX,
       }),
     BYPASS_GRANT.PASSKEY_EMAIL_OPTIONS);
-    allowCredentials = generateDummyCredentials();
+    credentialIds = dummyCredentialIdsForEmail(email);
   }
 
+  // Everything below is the same for a real account and a stand-in, so that
+  // nothing but the IDs themselves differs. Transports are omitted for all:
+  // a real credential's hints (internal, hybrid, nfc...) against a stand-in's
+  // would tell the two apart; without hints the browser offers every option.
+  // Stand-in IDs are ordered among real ones by value, not by registration.
+  const allowCredentials = [...credentialIds].sort().map((credentialId) => ({ credentialId, transports: [] }));
   const options = await generateAuthenticationOpts(allowCredentials);
 
   const challengeId = generateChallengeId();
@@ -175,25 +143,19 @@ async function handlePOST(req: NextRequest) {
     CHALLENGE_TTL_SECONDS,
   );
 
-  // A02-8 F3: when the credentials list is empty (user not found or has no
-  // credentials), we still need a v1-shaped PRF extension response so the
-  // shape matches the real-user path and the timing-equalization branch
-  // doesn't accidentally introduce a user-enumeration oracle. Inject a
-  // single fake v1-style entry (`prfSalt: null`) so buildPrfExtensions
-  // emits `{ eval: { first: v1 RP-global } }` exactly like a real all-v1
-  // user. evalByCredential is omitted; v2 logic stays purely
-  // credential-driven for real users.
-  const prfExtInput =
-    credentialsForPrf.length > 0
-      ? credentialsForPrf
-      : [{ credentialId: "_timing-equalization-dummy_", prfSalt: null as string | null }];
-  const builtExt = buildPrfExtensions(prfExtInput);
-  // When the input list contains only dummy entries, strip evalByCredential
-  // (it would leak the dummy credentialId on the wire).
-  const prfExt = builtExt && credentialsForPrf.length === 0
-    ? (builtExt.eval ? { eval: builtExt.eval } : null)
-    : builtExt;
-  const prfSalt: string | null = prfExt?.eval?.first ?? null;
+  // Only the RP-global (v1) PRF salt, the same one the discoverable sign-in
+  // requests. Per-credential v2 salts (evalByCredential) are keyed by real
+  // credential IDs and exist only for real accounts, so offering them before
+  // the assertion is verified disclosed both. A v2 credential signs in without
+  // a PRF result here; the vault unlocks with its passkey after sign-in,
+  // through the authenticated options that do carry evalByCredential.
+  let prfSalt: string | null = null;
+  try {
+    prfSalt = derivePrfSalt();
+  } catch {
+    // PRF secret not configured — sign-in works without PRF
+  }
+  const prfExt = prfSalt ? { eval: { first: prfSalt } } : null;
   if (prfExt) {
     options.extensions = {
       ...options.extensions,

@@ -43,27 +43,11 @@ vi.mock("@/lib/security/rate-limit", () => ({
   createRateLimiter: mockCreateRateLimiter,
 }));
 
-// A02-8: route now calls buildPrfExtensions. Default mock returns the v1
-// shape for legacy NULL-prfSalt credentials so existing tests pass; A02-8
-// cases override per-test.
+// The real options builder runs by default (beforeEach), so the wire shape the
+// enumeration tests compare is the one a browser receives.
 vi.mock("@/lib/auth/webauthn/webauthn-server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/auth/webauthn/webauthn-server")>()),
   generateAuthenticationOpts: mockGenerateAuthenticationOpts,
-  buildPrfExtensions: vi.fn(
-    (creds: Array<{ credentialId: string; prfSalt: string | null }>) => {
-      const hasV1 = creds.length === 0 || creds.some((c) => c.prfSalt === null);
-      const hasV2 = creds.some((c) => c.prfSalt !== null);
-      const result: { eval?: { first: string }; evalByCredential?: Record<string, { first: string }> } = {};
-      if (hasV1) result.eval = { first: "a".repeat(64) };
-      if (hasV2) {
-        result.evalByCredential = {};
-        for (const c of creds) {
-          if (c.prfSalt) result.evalByCredential[c.credentialId] = { first: c.prfSalt };
-        }
-      }
-      return result;
-    },
-  ),
 }));
 
 vi.mock("@/lib/auth/session/csrf", () => ({
@@ -91,6 +75,12 @@ vi.mock("@/lib/http/with-request-log", () => ({
 }));
 
 import { POST } from "./route";
+import { _resetSubkeyCacheForTests } from "@/lib/auth/session/session-cache";
+import { _resetDummyKeyForTests } from "@/lib/auth/webauthn/passkey-dummy-credentials";
+import { PASSKEY_DUMMY_CREDENTIALS_MAX } from "@/lib/validations/common.server";
+
+const { generateAuthenticationOpts: realGenerateAuthenticationOpts } =
+  await vi.importActual<typeof import("@/lib/auth/webauthn/webauthn-server")>("@/lib/auth/webauthn/webauthn-server");
 
 const rateLimiterFactorySnapshot = snapshotFactory(mockCreateRateLimiter);
 const rateLimiter = mockCreateRateLimiter.mock.results[0]!.value as {
@@ -135,17 +125,16 @@ describe("POST /api/auth/passkey/options/email", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubEnv("WEBAUTHN_RP_ID", "localhost");
+    vi.stubEnv("WEBAUTHN_PRF_SECRET", "e".repeat(64));
+    vi.stubEnv("SESSION_TOKEN_HMAC_KEY", "5".repeat(64));
+    _resetSubkeyCacheForTests();
+    _resetDummyKeyForTests();
 
     mockAssertOrigin.mockReturnValue(null);
     mockRateLimiterCheck.mockResolvedValue({ allowed: true });
     mockGetRedis.mockReturnValue({ set: mockRedisSet });
     mockRedisSet.mockResolvedValue("OK");
-    mockGenerateAuthenticationOpts.mockResolvedValue({
-      challenge: "test-challenge-base64url",
-      rpId: "localhost",
-      allowCredentials: [{ id: "cred-1", type: "public-key" }],
-      userVerification: "required",
-    });
+    mockGenerateAuthenticationOpts.mockImplementation(realGenerateAuthenticationOpts);
     // withBypassRls: call the callback directly
     mockWithBypassRls.mockImplementation(
       (prisma: unknown, fn: (tx: unknown) => unknown) => fn(prisma),
@@ -166,12 +155,12 @@ describe("POST /api/auth/passkey/options/email", () => {
     expect(json.options).toBeDefined();
     expect(json.challengeId).toMatch(/^[0-9a-f]{32}$/);
     expect(json.prfSalt).toBeDefined();
-    // A02-8: the route strips `prfSalt` from the credentials list before
-    // passing to `generateAuthenticationOpts`. The full list (with prfSalt)
-    // is consulted separately by `buildPrfExtensions`.
-    expect(mockGenerateAuthenticationOpts).toHaveBeenCalledWith(
-      mockCredentials.map((c) => ({ credentialId: c.credentialId, transports: c.transports })),
-    );
+    // Real IDs, ordered by value, with no transport hints (see the
+    // enumeration cases below for why).
+    expect(json.options.allowCredentials).toEqual([
+      { id: "cred-1-base64url", type: "public-key", transports: [] },
+      { id: "cred-2-base64url", type: "public-key", transports: [] },
+    ]);
   });
 
   it("stores challenge in Redis with same key pattern as discoverable flow", async () => {
@@ -181,9 +170,13 @@ describe("POST /api/auth/passkey/options/email", () => {
     });
     await POST(req);
 
-    expect(mockRedisSet).toHaveBeenCalledWith(
+    const { json } = await parseResponse(await POST(createRequest("POST", ROUTE_URL, {
+      body: { email: "test@example.com" },
+      headers: { origin: "http://localhost:3000" },
+    })));
+    expect(mockRedisSet).toHaveBeenLastCalledWith(
       expect.stringMatching(/^webauthn:challenge:signin:[0-9a-f]{32}$/),
-      "test-challenge-base64url",
+      json.options.challenge,
       "EX",
       300,
     );
@@ -357,49 +350,26 @@ describe("POST /api/auth/passkey/options/email", () => {
       expect(json.prfSalt).toBe(json.options.extensions.prf.eval.first);
     });
 
-    it("(T07 all-v2) sends evalByCredential only when every credential has non-NULL prfSalt", async () => {
-      const V2A = "a".repeat(64);
-      const V2B = "b".repeat(64);
-      mockPrismaWebAuthnFindMany.mockResolvedValue([
-        { credentialId: "cred-A", transports: ["internal"], prfSalt: V2A },
-        { credentialId: "cred-B", transports: ["usb"], prfSalt: V2B },
-      ]);
-      const req = createRequest("POST", ROUTE_URL, {
-        body: { email: "test@example.com" },
-        headers: { origin: "http://localhost:3000" },
-      });
-      const { status, json } = await parseResponse(await POST(req));
+    it("offers no per-credential salt before the assertion, even to an all-v2 or mixed account", async () => {
+      // evalByCredential is keyed by real credential IDs and exists only for
+      // real accounts: offering it pre-auth disclosed both.
+      for (const creds of [
+        [{ credentialId: "cred-A", transports: ["internal"], prfSalt: "a".repeat(64) }],
+        [
+          { credentialId: "cred-legacy", transports: ["usb"], prfSalt: null },
+          { credentialId: "cred-v2", transports: ["internal"], prfSalt: "b".repeat(64) },
+        ],
+      ]) {
+        mockPrismaWebAuthnFindMany.mockResolvedValue(creds);
+        const { status, json } = await parseResponse(await POST(createRequest("POST", ROUTE_URL, {
+          body: { email: "test@example.com" },
+          headers: { origin: "http://localhost:3000" },
+        })));
 
-      expect(status).toBe(200);
-      expect(json.options.extensions?.prf?.eval).toBeUndefined();
-      expect(json.options.extensions?.prf?.evalByCredential).toBeDefined();
-      expect(Object.keys(json.options.extensions.prf.evalByCredential).sort()).toEqual(
-        ["cred-A", "cred-B"],
-      );
-      // Top-level prfSalt is null (no v1 fallback path); evalByCredential
-      // carries the v2 salts so the browser still has PRF eval input.
-      expect(json.prfSalt).toBeNull();
-    });
-
-    it("(T07 mixed) sends BOTH eval (for legacy NULL creds) AND evalByCredential (for v2)", async () => {
-      const V2 = "a".repeat(64);
-      mockPrismaWebAuthnFindMany.mockResolvedValue([
-        { credentialId: "cred-legacy", transports: ["usb"], prfSalt: null },
-        { credentialId: "cred-v2", transports: ["internal"], prfSalt: V2 },
-      ]);
-      const req = createRequest("POST", ROUTE_URL, {
-        body: { email: "test@example.com" },
-        headers: { origin: "http://localhost:3000" },
-      });
-      const { status, json } = await parseResponse(await POST(req));
-
-      expect(status).toBe(200);
-      expect(json.options.extensions?.prf?.eval?.first).toBeDefined();
-      // v2 cred is keyed; legacy cred is NOT keyed (falls through to eval).
-      expect(json.options.extensions?.prf?.evalByCredential).toHaveProperty("cred-v2");
-      expect(json.options.extensions?.prf?.evalByCredential).not.toHaveProperty(
-        "cred-legacy",
-      );
+        expect(status).toBe(200);
+        expect(json.options.extensions.prf).toEqual({ eval: { first: json.prfSalt } });
+        expect(json.prfSalt).toMatch(/^[0-9a-f]{64}$/);
+      }
     });
 
     it("(F3 enumeration mitigation) unknown-email branch emits v1-only PRF shape (no evalByCredential, no empty {})", async () => {
@@ -559,5 +529,80 @@ describe("POST /api/auth/passkey/options/email", () => {
     await POST(req);
 
     expect(mockWithBypassRls).toHaveBeenCalled();
+  });
+
+  describe("non-identifiability of an unknown address", () => {
+    const post = async (email: string) =>
+      (await parseResponse(await POST(createRequest("POST", ROUTE_URL, {
+        body: { email },
+        headers: { origin: "http://localhost:3000" },
+      })))).json;
+    const ids = (json: { options: { allowCredentials: { id: string }[] } }) =>
+      json.options.allowCredentials.map((c) => c.id);
+
+    beforeEach(() => {
+      mockPrismaUserFindFirst.mockResolvedValue(null);
+    });
+
+    it("answers the same unknown address with the same credential IDs every time", async () => {
+      const first = await post("nobody@example.com");
+      const second = await post("nobody@example.com");
+
+      expect(ids(first).length).toBeGreaterThan(0);
+      expect(ids(second)).toEqual(ids(first));
+    });
+
+    it("makes the same lookups for an unknown address as for a known one", async () => {
+      // Timing: the unknown path must not return after the first read.
+      const reads = () => ({
+        userById: mockPrismaUserFindUnique.mock.calls.length,
+        tenant: mockPrismaTenantFindUnique.mock.calls.length,
+        credentials: mockPrismaWebAuthnFindMany.mock.calls.length,
+      });
+      mockPrismaUserFindFirst.mockResolvedValue({ id: "user-1" });
+      await post("test@example.com");
+      const known = reads();
+      vi.clearAllMocks();
+      mockPrismaUserFindFirst.mockResolvedValue(null);
+      await post("nobody@example.com");
+
+      expect(reads()).toEqual(known);
+      expect(known).toEqual({ userById: 1, tenant: 1, credentials: 1 });
+    });
+
+    it("answers different unknown addresses with different credential IDs", async () => {
+      expect(ids(await post("nobody@example.com"))).not.toEqual(ids(await post("someone-else@example.com")));
+    });
+
+    it("gives an unknown address stand-ins of a bounded count and of real credential ID lengths", async () => {
+      const lengths = new Set<number>();
+      for (let i = 0; i < 40; i++) {
+        const got = ids(await post(`probe-${i}@example.com`));
+        expect(got.length).toBeGreaterThanOrEqual(1);
+        expect(got.length).toBeLessThanOrEqual(PASSKEY_DUMMY_CREDENTIALS_MAX);
+        for (const id of got) lengths.add(Buffer.from(id, "base64url").length);
+      }
+      // Byte lengths common authenticators issue; not one fixed length.
+      expect([...lengths].every((l) => [16, 20, 32, 48, 64].includes(l))).toBe(true);
+      expect(lengths.size).toBeGreaterThan(1);
+    });
+
+    it("shapes every allowCredentials entry and the PRF extension the same for a real account and a stand-in", async () => {
+      mockPrismaUserFindFirst.mockResolvedValue({ id: "user-1" });
+      mockPrismaWebAuthnFindMany.mockResolvedValue([
+        { credentialId: "cred-1-base64url", transports: ["internal", "hybrid"], prfSalt: "c".repeat(64) },
+      ]);
+      const known = await post("test@example.com");
+      mockPrismaUserFindFirst.mockResolvedValue(null);
+      const unknown = await post("nobody@example.com");
+
+      const entryShape = (j: typeof known) =>
+        j.options.allowCredentials.map((c: Record<string, unknown>) => ({ ...c, id: "<id>" }));
+      expect(new Set(entryShape(known).map((e: unknown) => JSON.stringify(e)))).toEqual(
+        new Set(entryShape(unknown).map((e: unknown) => JSON.stringify(e))),
+      );
+      expect(known.options.extensions).toEqual(unknown.options.extensions);
+      expect(Object.keys(known.options).sort()).toEqual(Object.keys(unknown.options).sort());
+    });
   });
 });
