@@ -62,6 +62,12 @@ describe("check-bsd-portability — deny", () => {
     ["a path-qualified grep -P", `/usr/bin/grep -P x f`, "GREP_P"],
     ["grep -P after a word with # inside it", `echo a#b; grep -P x f`, "GREP_P"],
     ["grep -P with -e taking the next word", `grep -e x -P f`, "GREP_P"],
+    ["grep -P with -e's value in its cluster", `grep -ex -P f`, "GREP_P"],
+    ["grep and -P separated by tabs", "grep\t-P x f", "GREP_P"],
+    ["a backslash-escaped grep", `\\grep -P x f`, "GREP_P"],
+    ["-P after a double-quoted $( ) argument", `grep -o "$(cat pat)" -P f`, "GREP_P"],
+    ["-P after an unquoted $( ) argument", `grep $(cat pat) -P f`, "GREP_P"],
+    ["paste with only an fd redirection after it", `cut -f1 x | paste -sd, 2>/dev/null`, "PASTE_NO_OPERAND"],
   ];
   for (const [name, body, code] of cases) {
     it(`flags ${name}`, () => {
@@ -84,6 +90,27 @@ describe("check-bsd-portability — deny", () => {
     const r = runGuard();
     expect(r.code).toBe(1);
     expect(r.out).toContain("PASTE_NO_OPERAND: scripts/a.sh:2:");
+  });
+
+  it("reports the line a command starts on after a multi-line quoted string", () => {
+    writeScript("a.sh", "msg='one\ntwo'\ngrep -P x f");
+    const r = runGuard();
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("GREP_P: scripts/a.sh:4:");
+  });
+
+  it("resumes after a heredoc body and reports the right line", () => {
+    writeScript("a.sh", "cat <<'EOF'\nbody\nEOF\ngrep -P x f");
+    const r = runGuard();
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("GREP_P: scripts/a.sh:5:");
+  });
+
+  it("does not end a <<- body at a delimiter its tab-strip would not reach", () => {
+    writeScript("a.sh", "cat <<EOF\n\tEOF\nEOF\ngrep -P x f");
+    const r = runGuard();
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("GREP_P: scripts/a.sh:5:");
   });
 
   it("scans nested directories", () => {
@@ -113,6 +140,14 @@ describe("check-bsd-portability — allow", () => {
     ["-P as grep's pattern after --", `grep -- -P file`],
     ["-P as the value of grep -e", `grep -e -P file`],
     ["paste --serial --delimiters , with a file", `paste --serial --delimiters , list.txt`],
+    ["paste -d with a quoted value and a file", `paste -d' ' a.txt`],
+    ["paste -sd with an empty separate value and -", `paste -sd '' -`],
+    ["-P as the value of grep --regexp", `grep --regexp -P f`],
+    ["another long option before a file", `paste --zero-terminated a.txt`],
+    ["paste - reading a here-string", `paste -sd, - <<<"$x"`],
+    ["grep -P inside a heredoc body", "cat <<'EOF'\ngrep -P x f\nEOF"],
+    ["grep -P inside a <<- body with a tab-indented delimiter", "cat <<-EOF\n\tgrep -P x f\n\tEOF"],
+    ["paste -sd, inside a multi-line quoted string", `echo "first\nx | paste -sd, ; y"`],
   ];
   for (const [name, body] of cases) {
     it(`passes ${name}`, () => {
@@ -125,6 +160,14 @@ describe("check-bsd-portability — allow", () => {
 });
 
 describe("check-bsd-portability — scope", () => {
+  it("scans only scripts/", () => {
+    writeScript("ok.sh", "true");
+    writeFileSync(join(root, "x.sh"), "grep -P x f\n");
+    const r = runGuard();
+    expect(r.out).toContain("check-bsd-portability: OK (1 shell scripts)");
+    expect(r.code).toBe(0);
+  });
+
   it("skips node_modules under scripts/", () => {
     writeScript("ok.sh", "true");
     writeScript("node_modules/dep/bad.sh", "grep -P x f");

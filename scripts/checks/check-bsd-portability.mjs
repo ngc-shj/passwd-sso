@@ -17,9 +17,10 @@
  * Use `perl -CSD -ne` for PCRE classes and `paste -sd, -` for stdin.
  *
  * Scope: every *.sh under scripts/ (fixtures included — they run on the same
- * hosts). Not .github/workflows: those steps run on ubuntu only. Comments are
- * skipped; the scan is per command segment of each logical line (continuations
- * joined), quote- and substitution-aware.
+ * hosts). Not .github/workflows: those steps run on ubuntu only. Comments and
+ * heredoc bodies are skipped; the scan is per command segment of the whole
+ * file (continuations joined, quotes spanning lines), quote- and
+ * substitution-aware.
  *
  * Run: node scripts/checks/check-bsd-portability.mjs
  * BSD_PORTABILITY_ROOT overrides the scan root (self-test fixtures only).
@@ -57,21 +58,29 @@ function* walk(dir) {
 }
 
 /**
- * Split a logical line into command segments of words. Quotes group (and are
- * removed); `|`, `;`, `&`, `(`, `)` and backticks end a segment, and a command
- * substitution — `$( … )` or backticks, inside double quotes too — is scanned
- * as segments of its own. A process substitution `<( … )` is kept as a word
- * (an operand) of the command it belongs to. Not a shell parser: enough to
- * tell a command's own arguments from the next command's.
+ * Split a file into command segments of words, each with the line it starts
+ * on. Quotes group (and are removed) and carry across newlines; `|`, `;`, `&`,
+ * `(`, `)`, backticks and unquoted newlines end a segment; a backslash-newline
+ * joins lines. A command substitution — `$( … )` or backticks, inside double
+ * quotes too — is scanned as segments of its own, and the command it sits in
+ * continues after it, so `grep "$(cat p)" -P f` stays one grep. A process
+ * substitution `<( … )` is kept as a word (an operand) of its command.
+ * Comments are dropped, and so are heredoc bodies: they are input to a
+ * command, not commands of this script. Not a shell parser: enough to tell a
+ * command's own arguments from the next command's.
  */
-function segments(line) {
+function segments(text) {
   const segs = [];
   let words = [];
   let cur = "";
   let have = false;
   let q = "";
-  // Open substitutions: the quote state to return to and the closing char.
+  let line = 1;
+  let segLine = 1;
+  // Open substitutions: the state of the command they interrupt.
   const stack = [];
+  // Heredoc delimiters whose bodies start after the current line.
+  const heredocs = [];
   const flush = () => {
     if (have) words.push(cur);
     cur = "";
@@ -79,60 +88,145 @@ function segments(line) {
   };
   const endSeg = () => {
     flush();
-    if (words.length) segs.push(words);
+    if (words.length) segs.push([segLine, words]);
     words = [];
   };
-  const open = (close) => {
-    endSeg();
-    stack.push({ q, close });
+  const startWord = () => {
+    if (words.length === 0 && !have) segLine = line;
+  };
+  // joins: the substitution's output is part of the word it sits in ($( ),
+  // backticks), not a subshell or a process substitution's own word.
+  const open = (close, joins) => {
+    stack.push({ q, close, joins, words, cur, have, segLine });
+    words = [];
+    cur = "";
+    have = false;
     q = "";
   };
   const closes = (c) => stack.length > 0 && stack[stack.length - 1].close === c;
   const close = () => {
     endSeg();
-    q = stack.pop().q;
-    // Back inside the word the substitution sat in (if quoted).
-    have = q !== "";
+    const s = stack.pop();
+    ({ q, words, cur, segLine } = s);
+    have = s.joins || s.have;
   };
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
+  const skipHeredocBodies = (i) => {
+    // i is at a newline; consume each pending body up to its delimiter line.
+    while (heredocs.length) {
+      const { word, strip } = heredocs.shift();
+      for (;;) {
+        if (i >= text.length) return i;
+        const end = text.indexOf("\n", i + 1);
+        const stop = end < 0 ? text.length : end;
+        let body = text.slice(i + 1, stop);
+        if (strip) body = body.replace(/^\t+/, "");
+        line++;
+        i = stop;
+        if (body === word) break;
+      }
+    }
+    return i;
+  };
+  // Reads the delimiter word after `<<`/`<<-` starting at i; returns the
+  // index of its last character.
+  const readDelimiter = (i, strip) => {
+    while (text[i] === " " || text[i] === "\t") i++;
+    let word = "";
+    let dq = "";
+    for (; i < text.length; i++) {
+      const c = text[i];
+      if (dq) {
+        if (c === dq) dq = "";
+        else word += c;
+      } else if (c === "'" || c === '"') dq = c;
+      else if (c === "\\") word += text[++i] ?? "";
+      else if (/[\s;&|<>()]/.test(c)) break;
+      else word += c;
+    }
+    if (word) heredocs.push({ word, strip });
+    return i - 1;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
     if (q === "'") {
       if (c === "'") q = "";
       else cur += c;
+      if (c === "\n") line++;
       continue;
     }
     if (q === '"') {
       if (c === '"') q = "";
-      else if (c === "\\") cur += line[++i] ?? "";
-      else if (c === "$" && line[i + 1] === "(") {
-        open(")");
+      else if (c === "\\") {
+        const n = text[++i] ?? "";
+        if (n === "\n") line++;
+        else cur += n;
+      } else if (c === "$" && text[i + 1] === "(") {
+        open(")", true);
         i++;
-      } else if (c === "`") open("`");
-      else cur += c;
+      } else if (c === "`") open("`", true);
+      else {
+        if (c === "\n") line++;
+        cur += c;
+      }
+      continue;
+    }
+    if (c === "\n") {
+      line++;
+      // A newline inside $( ) or backticks ends that inner command only.
+      endSeg();
+      i = skipHeredocBodies(i);
       continue;
     }
     if (c === "'" || c === '"') {
+      startWord();
       q = c;
       have = true;
     } else if (c === "\\") {
-      cur += line[++i] ?? "";
-      have = true;
+      const n = text[++i] ?? "";
+      if (n === "\n") line++;
+      else {
+        startWord();
+        cur += n;
+        have = true;
+      }
     } else if (c === " " || c === "\t") flush();
-    else if ((c === "<" || c === ">") && line[i + 1] === "(") {
+    else if (c === "<" && text.startsWith("<<<", i)) {
+      // A here-string: its word follows on the same line.
+      startWord();
+      cur += "<<<";
+      have = true;
+      i += 2;
+    } else if (c === "<" && text[i + 1] === "<") {
       flush();
+      const strip = text[i + 2] === "-";
+      i = readDelimiter(i + (strip ? 3 : 2), strip);
+    } else if ((c === "<" || c === ">") && text[i + 1] === "(") {
+      flush();
+      startWord();
       words.push(`${c}(`);
-      open(")");
+      open(")", false);
       i++;
-    } else if (c === "(") open(")");
-    else if (c === ")") {
+    } else if (c === "(") {
+      if (cur.endsWith("$")) {
+        // $( … ): the output becomes (part of) a word of this command.
+        cur = cur.slice(0, -1);
+        open(")", true);
+      } else {
+        endSeg();
+        open(")", false);
+      }
+    } else if (c === ")") {
       if (closes(")")) close();
       else endSeg();
     } else if (c === "`") {
       if (closes("`")) close();
-      else open("`");
+      else open("`", true);
     } else if ("|;&".includes(c)) endSeg();
-    else if (c === "#" && !have) break;
-    else {
+    else if (c === "#" && !have) {
+      // A comment runs to the end of the line.
+      while (i + 1 < text.length && text[i + 1] !== "\n") i++;
+    } else {
+      startWord();
       cur += c;
       have = true;
     }
@@ -193,36 +287,17 @@ function pasteNoOperand(words) {
   return true;
 }
 
-/** The file's logical lines (backslash-newline joined), with their first line number. */
-function logicalLines(text) {
-  const out = [];
-  let buf = "";
-  let first = 0;
-  text.split("\n").forEach((line, idx) => {
-    if (buf === "") first = idx + 1;
-    const trailing = line.match(/\\*$/)[0].length;
-    if (trailing % 2 === 1) {
-      buf += line.slice(0, -1);
-    } else {
-      out.push([first, buf + line]);
-      buf = "";
-    }
-  });
-  if (buf !== "") out.push([first, buf]);
-  return out;
-}
-
 const violations = [];
 let scanned = 0;
 for (const file of walk(scanDir)) {
   scanned++;
   const rel = relative(ROOT, file);
-  for (const [lineNo, line] of logicalLines(readFileSync(file, "utf8"))) {
-    // segments() drops comments, full-line or trailing.
-    for (const words of segments(line)) {
-      if (grepPerl(words)) violations.push(`GREP_P: ${rel}:${lineNo}: ${line.trim()}`);
-      if (pasteNoOperand(words)) violations.push(`PASTE_NO_OPERAND: ${rel}:${lineNo}: ${line.trim()}`);
-    }
+  const text = readFileSync(file, "utf8");
+  const lines = text.split("\n");
+  for (const [lineNo, words] of segments(text)) {
+    const line = (lines[lineNo - 1] ?? "").trim();
+    if (grepPerl(words)) violations.push(`GREP_P: ${rel}:${lineNo}: ${line}`);
+    if (pasteNoOperand(words)) violations.push(`PASTE_NO_OPERAND: ${rel}:${lineNo}: ${line}`);
   }
 }
 

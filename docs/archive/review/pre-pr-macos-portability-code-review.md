@@ -1,13 +1,13 @@
 # Code Review: pre-pr-macos-portability
 Date: 2026-12-19
-Review round: 2 (code)
+Review round: 3 (code)
 
 Two branches were reviewed together, because the second exists to make the first pushable:
 
 - **A** — passwd-sso `fix/pre-pr-macos-portability` (commit `eba9d5e36` + review fixes): `scripts/pre-pr.sh` and its self-tests failed on macOS (BSD `paste`, no `grep -P`, bash 3.2, APFS case-insensitivity, `/var` → `/private/var`), so the Claude push hook blocked every push from a Mac.
 - **B** — claude-code-config `fix/pre-pr-push-target` (`hooks/check-pre-pr.sh`, `tests/check-pre-pr.bats`): the push hook gated `$CLAUDE_PROJECT_DIR`'s tree whatever was pushed, so a push from another worktree, or of a branch other than HEAD, was verified against the wrong tree.
 
-Round 1 is recorded first (findings, then its Resolution Status); round 2 follows under "Round 2".
+Round 1 is recorded first (findings, then its Resolution Status); rounds 2 and 3 follow under "Round 2" and "Round 3".
 
 ## Changes from Previous Round
 Round 1: initial review. Three expert sub-agents (functionality, security, testing) reviewed both branches; seed pre-screening was unavailable.
@@ -363,3 +363,155 @@ N/A — no environment constraints declared in Phase 1. Local verification on ma
 - **A:**
   - 23 mutants: 22 killed.
   - The 23rd targeted the unquoted-`$(` branch, which was removed as redundant with `(`.
+
+# Round 3
+
+## Changes from Previous Round
+Round 2's fixes (B `e80dcf3`, A `2ce2555ad`) were re-reviewed. S-R3-1 and T-R3-3 share a root cause (the hook's own `cd` under an inherited `CDPATH`) and are handled together. S-R3-2 and F-R3-4 are one finding.
+
+## Functionality Findings (round 3)
+- **F-R3-1 [Major]:** a red project checkout blocks a green worktree push, and the message does not say why the project ran at all.
+- **F-R3-2 [Minor]:** N gated trees cost N pre-pr.sh runs within one hook timeout; this is undocumented.
+- **F-R3-3 [Minor]:** run mode gates only the tree it runs in; this is undocumented.
+- **F-R3-4 [Minor]:** a source that is HEAD of another same-repo worktree is refused instead of gated there.
+- **F-R3-5 [Minor]:** a `cd` inside a case arm or a function body is replayed as if it ran.
+- **F-R3-6 [Minor]:** inside double quotes the tokenizer does not open `$( … )`.
+- **F-R3-7 [Minor]:** `push -n`/`--dry-run` is judged for its source.
+- **F-R3-8 [Minor]:** a cd to a missing literal path blocks even when the command does not create it.
+- **F-R3-9 [Minor]:** A resets quote state per line and scans heredoc bodies as commands.
+
+## Security Findings (round 3)
+- The invariant holds: the project directory and the start tree are gated for every command.
+- **S-R3-1 [Minor]:** the hook's own `cd` honours an inherited `CDPATH`.
+- **S-R3-2 [Minor]:** same as F-R3-4.
+
+## Testing Findings (round 3)
+- **T-R3-1 [Major]:** tokenizer clauses that drop a push from the replay are unpinned: escaped dq quote, quoted heredoc delimiter, mid-word `#`, subshell `git_stack` restore, tab, stray `)`.
+- **T-R3-2 [Major]:** most reserved-word and wrapper alternatives are unpinned.
+- **T-R3-3 [Major, escalated]:** an inherited `CDPATH=.` drops the start tree and the worktrees (`_git_common_dir`'s `cd .git` prints the path).
+- **T-R3-4 [Minor]:** false-block mutants have no allow pair.
+- **T-R3-5 [Minor]:** per-tree cache plumbing is unpinned.
+- **T-R3-6 [Minor]:** run-mode `SKIP_PRE_PR_GATE`, the breadcrumb condition and the message text are unpinned.
+- **T-R3-7 [Minor]:** the `.cwd` fallback is unpinned.
+- **T-R3-8 [Minor]:** unfollowable-row tables are not self-validating, and `assert_blocked_not_run`'s status check is vacuous in a `||` context.
+- **T-R3-9 [Minor]:**
+  - R53 pins only on bash ≥ 4.
+  - The fixture has no remote.
+  - The git global config is not isolated.
+- **T-R3-10 [Minor]:** in A,
+  - tab, `\grep`, `-ex -P` and `paste … 2>/dev/null` are unpinned;
+  - false-positive forms are unpinned;
+  - `grep "$(…)" -P` is not detected.
+
+## Recurring Issue Check (round 3)
+- **R3:** T-R3-2.
+- **R16:** T-R3-9.
+- **R29:** R53 comment.
+- **R33:** B has no CI.
+- **R43:** T-R3-3.
+- **R44:** N15.
+- **R47:** T-R3-1, T-R3-10.
+- **R48:** T-R3-3.
+- **R49:** the "start tree ALWAYS gated" header (T-R3-3).
+- **R52 / R53:** verified as in round 2.
+- **RT2:** T-R3-6.
+- **RT5:** T-R3-1/2/5.
+- **RT7:** T-R3-1/2/4/10.
+- **RT8:** T-R3-4/10.
+- **RT10:** T-R3-9.
+- **RT11:** T-R3-3, T-R3-9.
+- **Others:** N/A or OK.
+
+## Environment Verification Report (round 3)
+N/A — no environment constraints declared in Phase 1. Local verification on macOS (`/bin/bash` 3.2.57): see Resolution Status.
+
+## Resolution Status (round 3)
+
+### S-R3-1 / T-R3-3 inherited CDPATH — fixed
+- **Action:** the hook saves `CDPATH` as `INHERITED_CDPATH` and unsets it at start, so its own `cd`s (and the pre-pr.sh it runs) are plain. The replay's "bare relative cd is unfollowable" rule reads the saved value.
+- **Tests:**
+  - `CDPATH=.` with `.cwd` in a worktree, and `cd $wt &&` under `CDPATH=.:…`, both gate project + worktree.
+  - `setup()` unsets `CDPATH`.
+
+### F-R3-1 project dir as safety net — fixed
+- **Action:** the project directory is gated last.
+  - A failure in a tree the command pushes is reported first.
+  - When the project directory fails after the other trees passed, the message names it as the safety net and says why it is always gated.
+  - No narrower escape was added: the invariant is that no command is gated on fewer trees than the old hook.
+
+### F-R3-4 / S-R3-2 source checked out elsewhere — fixed
+- **Action:** a source whose commit is the HEAD of another worktree of the repository adds that worktree (at the project prefix) instead of refusing. The refusal message points to checking it out "in a separate command".
+- **Tests:** three parse tests that relied on that refusal now discriminate by the trees a HEAD push gates. The symlinked-`..` test uses a third worktree, so the logical and physical readings gate different sets.
+
+### F-R3-7 dry run — fixed
+- **Action:** `-n` and `--dry-run` skip the source check, like `--delete`.
+
+### F-R3-2 / F-R3-3 — fixed (documented)
+- **Action:** the hook header states the per-tree cost, the project-last order, and run mode's single tree.
+
+### F-R3-5 / F-R3-6 / F-R3-8 — Accepted
+- **Anti-Deferral check:** acceptable risk.
+- **Worst case:**
+  - F-R3-5: a cd in a case arm or function body is taken as run. It can only point the replay at an existing tree whose HEAD it then judges. A source that tree holds is now also gated there through F-R3-4, so no source passes ungated.
+  - F-R3-6: a push spelled inside `"$( … )"` is not recorded. The project directory and the start tree still run.
+  - F-R3-8: a false block only.
+- **Likelihood:** low for agent-written commands.
+- **Cost to fix:**
+  - F-R3-5: high. A sticky "cwd lost" state breaks the case-arm deny row: bash runs the arm and continues after `esac`.
+  - F-R3-6: medium, for no effect on the invariant.
+- **Orchestrator sign-off:** accepted. All three fail toward gating more or blocking, never fewer trees.
+
+### T-R3-1 / T-R3-2 / T-R3-4 / T-R3-6 / T-R3-7 — fixed
+- **Deny rows added**, each followed by a non-HEAD push:
+  - `-m "a \"b\""`;
+  - `<<'EOF'` and `<<"EOF"`;
+  - `a#b`;
+  - `(export GIT_DIR=x) ;`;
+  - a tab-separated push;
+  - `case … esac ;`;
+  - every reserved word and wrapper alternative (`!`, `time`, `exec`, `{`, `do`, `else`, `elif`, `while`, `until`, `builtin`, `sudo -n`, `caffeinate`, `/usr/bin/env`, `stdbuf`, `chronic`, `flock`, `ionice`, `/usr/bin/nice`, `/usr/bin/timeout`);
+  - a path-qualified `gh`;
+  - a missing or relative `.cwd`.
+- **Allow rows added**, each asserting the gated set:
+  - `cd $wt 2>/dev/null`;
+  - `sleep 0 & cd $wt`;
+  - `builtin cd`;
+  - `push -d`, `-n`, `--dry-run`;
+  - `gh … -t -Hother`;
+  - `declare -x GIT_DIR`, `GIT_NAMESPACE=`, `GIT_CONFIG_GLOBAL=`, `GIT_WORK_TREE=`, `eval true &&`, `--work-tree=`.
+- **Message and breadcrumb tests:**
+  - the source-block message (sha, `(<branch>)`, bypass);
+  - run-mode `SKIP_PRE_PR_GATE`;
+  - no breadcrumb for a project-only push.
+
+### T-R3-5 cache — fixed
+- **Action:** a worktree's pass is recorded in its own git dir, and a repeat push skips both cached trees.
+
+### T-R3-8 — fixed
+- **Action:** `assert_blocked_not_run` returns explicitly on each check, and the deny tables reset `RAN_IN` per row.
+- The unfollowable tables' rows stay as they are: the R01 invariant ("project gated, no block") is what they pin.
+
+### T-R3-9 — partly fixed; bash 5 run — Accepted
+- **Fixed:**
+  - `setup()` exports `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`.
+  - `push_target_setup` creates `refs/remotes/origin/HEAD`, so a parser that took the repository for a source would refuse.
+- **Accepted:** running the suite under bash 5 needs CI that B does not have. The R53 strip stays as defense-in-depth. Tracked with the 44 other bats files' vacuous `[[ ]]` follow-up.
+
+### F-R3-9 / T-R3-10 (A) — fixed
+- **Action:** the segmenter scans the whole file.
+  - Quotes carry across lines.
+  - A backslash-newline joins lines.
+  - Unquoted newlines end segments.
+  - Comments run to end of line.
+  - Heredoc bodies (`<<`, `<<-` with tab-stripping, quoted delimiters) are skipped.
+  - A here-string is not taken for a heredoc.
+  - A `$( … )` or backtick substitution no longer ends the command it sits in, so `grep "$(cat p)" -P f` and `grep $(x) -P f` are caught.
+- **Tests:** 64 cases (from 46).
+  - Deny: tab, `\grep`, `-ex -P`, `paste … 2>/dev/null`, both substitution-argument forms, line numbers after a multi-line string and after heredocs.
+  - Allow: the four false-positive forms, a here-string, heredoc bodies, a `paste -sd,` inside a multi-line string.
+  - Scope: a `.sh` outside `scripts/` is not scanned.
+- **Verification:** five of the new cases fail against round 2's implementation. The current tree passes (53 scripts).
+
+### Mutation verification (round 3)
+- **B:** 20 single-clause mutants of the round-3 changes and of the clauses T-R3-2/5/6/7 named, against the full suite: all killed.
+- **A:** round 2's implementation fails five of the new cases (both substitution-argument forms, both heredoc bodies, the multi-line string).
