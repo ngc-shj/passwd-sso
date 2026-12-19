@@ -628,3 +628,80 @@ Each event has exactly one revoker, so every revoked token carries the audit tra
 | C7 | Audit | locked |
 | C8 | Per-operation behaviour | locked |
 | C9 | Durable revocation on authority loss | locked |
+
+## Implementation Checklist
+
+Each batch is verified (full vitest, lint, tsc, the relevant integration files, its gates) and committed before the next starts.
+
+**B1 — Schema and triggers** (C1, C4 schema, C5 `deactivated_via`, C9).
+- One migration, `20261220000000_team_admin_service_accounts`, containing:
+  - the tenant policy column;
+  - the `SaTokenIssuer`, `SaTokenRevokedReason` and `SaDeactivationSource` enums;
+  - the token columns `issued_via`, `creator_unrecorded` and `revoked_reason`;
+  - `service_accounts.deactivated_via`;
+  - the backfill (bounded, RAISE on a missing boundary), then the guard trigger;
+  - the reason-fill trigger and the `deactivated_via` trigger;
+  - the role functions and the three C9 triggers.
+- `prisma/schema.prisma`.
+- `scripts/rls-cross-tenant-verify.sql` `[E-RLS-BYPASS-ROUTINE]` registrations.
+- `db-grants-manifest.json` and the migration baselines, where the gates require them.
+- Integration tests:
+  - backfill;
+  - guard trigger allow and deny cells;
+  - reason fill;
+  - `deactivated_via` trigger cells;
+  - C9 role matrix, deployed-function pin, RLS-context cells, unbind and team delete.
+
+**B2 — Library and gates** (C3, C4 adjudicator and validator, C9 departure mark, revoker reasons, containment).
+- `src/lib/tenant/foothold-write-gate.ts` (split; `lockTeamServiceAccountWriter`).
+- `src/lib/services/service-account-scope.ts` (C2 helpers, `lockServiceAccount`).
+- `src/lib/tenant/sa-token-creator-authority.ts`.
+- `src/lib/auth/tokens/service-account-token.ts`.
+- `src/lib/team/team-departure.ts` and `scim-user-service.ts` (`withMemberDepartureMark`).
+- `src/lib/tenant/departure-footholds.ts` and `member-containment.ts` (reasons, widened filter, `CONTAINMENT` stamp, preview).
+- Every token revoker sets `revokedReason`.
+- Gates:
+  - `foothold-member-set.test.ts` (GATE set);
+  - `check-team-rotation-input-lock.mjs` rule 9 extension;
+  - new `check-sa-scope-where.mjs` and `check-sa-token-revoke-reason.mjs`, with self-tests and wiring (pre-pr, CI, `check-gate-selftest-coverage.sh`).
+- Typed validator fixtures in every test tree.
+
+**B3 — Service layer and routes** (C2, C5, C6 responses, C7, C8, C1 route).
+- `src/lib/services/service-account-service.ts` (per-scope write functions).
+- The tenant SA routes moved onto it, and the tenant create step-up added.
+- Team routes under `src/app/api/teams/[teamId]/service-accounts/` (`manage`, `[saId]`, `tokens`, `public-key`).
+- The existing collection GET and the `sa-grants` routes moved onto the helpers.
+- `src/app/api/tenant/policy/route.ts`.
+- Audit groups.
+- `API_ERROR`.
+- Manifests: route-policy and the matrix, `stepup-route-paths.json`, `fail-closed-manifest.txt`, `api-path`.
+- `CLAUDE.md` API tables.
+
+**B4 — UI** (C6).
+- `ServiceAccountCard` and `ServiceAccountPublicKeyPanel` `scope` prop.
+- `useTenantTeamOptions({ enabled })`.
+- The new team page.
+- `getTeamNavItems`.
+- The `tenant-token-policy-card.tsx` switch.
+- en/ja messages.
+- Unit tests.
+
+**B5 — Cross-cutting integration and E2E.**
+- The C3 races and no-deadlock cells.
+- The I1 cross-team cells.
+- D1, D2, D3 and D5 real-DB cells.
+- The C4 cells.
+- The C5 race.
+- C7.
+- The departure-mark cells.
+- `e2e/tests/team-sa-management.spec.ts`.
+- `docs/archive/review/team-admin-service-accounts-manual-test.md`.
+
+Shared utilities to reuse:
+- `lockTenantRows`, `lockUsersAuthArtifacts`, `isSessionRowLive`, `lockTeamsAgainstRotation`;
+- `holdsTenantAuthority`, `departedSince`, `actorDepartedSinceAdmission`, `hasTeamPermission`, `hasTenantPermission`;
+- `withTeamTenantRls`, `withTenantRls`, `withBypassRls`, `advisoryXactLock`;
+- `logAuditInTx`, `logAuditAsync`, `teamAuditBase`, `tenantAuditBase`;
+- `createRateLimiter`;
+- the `#1115` trigger bypass pattern (`20261217000000`);
+- the backfill bypass pattern (`20261109162613`).
