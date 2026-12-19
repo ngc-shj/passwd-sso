@@ -1,13 +1,13 @@
 # Code Review: pre-pr-macos-portability
 Date: 2026-12-19
-Review round: 4 (code)
+Review round: 5 (code)
 
 Two branches were reviewed together, because the second exists to make the first pushable:
 
 - **A** — passwd-sso `fix/pre-pr-macos-portability` (commit `eba9d5e36` + review fixes): `scripts/pre-pr.sh` and its self-tests failed on macOS (BSD `paste`, no `grep -P`, bash 3.2, APFS case-insensitivity, `/var` → `/private/var`), so the Claude push hook blocked every push from a Mac.
 - **B** — claude-code-config `fix/pre-pr-push-target` (`hooks/check-pre-pr.sh`, `tests/check-pre-pr.bats`): the push hook gated `$CLAUDE_PROJECT_DIR`'s tree whatever was pushed, so a push from another worktree, or of a branch other than HEAD, was verified against the wrong tree.
 
-Round 1 is recorded first (findings, then its Resolution Status); rounds 2 to 4 follow under "Round 2", "Round 3" and "Round 4".
+Round 1 is recorded first (findings, then its Resolution Status); rounds 2 to 5 follow under "Round 2" to "Round 5".
 
 ## Changes from Previous Round
 Round 1: initial review. Three expert sub-agents (functionality, security, testing) reviewed both branches; seed pre-screening was unavailable.
@@ -610,5 +610,61 @@ N/A — no environment constraints declared in Phase 1. Local verification ran o
   - The 4 survivors are the layered checks in `_worktree_at_commit`: the prunable skip, the same-repo recheck, the toplevel recheck and the HEAD recheck.
   - Each survives alone because the other layers already refuse the same inputs. Example: a directory recreated at a stale path is both `prunable` and outside the repository.
   - With all four removed, the stale-path deny test fails.
-  - Accepted as deliberate redundancy. No bats fixture can produce a candidate that only one layer refuses without faking git's output.
+  - Accepted as deliberate redundancy, on the claim that no bats fixture can produce a candidate only one layer refuses. Round 5 refuted this for three of the four layers (T-R5-2); they are now pinned.
 - **A:** 13 mutants of the new clauses; 12 killed. The survivor, the `quoted` flag for a `\EOF` delimiter, is now pinned by an allow case (a `$(grep -P)` in a `<<\EOF` body), and the suite passes (90).
+
+# Round 5
+
+## Changes from Previous Round
+Round 5 reviewed the round-4 fixes: A `038196715..4b6cea0e1`, B `2fffb67..ecc0e1e`. The same three experts reviewed. Every reproduction was checked against git 2.56.0 and against bash (5 and `/bin/bash` 3.2.57).
+
+## Functionality Findings (round 5)
+- **F-R5-1 [Minor]:** in A, the double-quote re-encoding of a heredoc body pairs backslashes wrongly. A body line `C:\\"` or a body ending in `\\` fails as `SCAN_LOST` (fails closed).
+- **F-R5-2 [Minor]:** in A, `$'` is detected by `cur.endsWith("$")`. That also matches the substitution placeholder, `"a$"` and `\$`, so `echo $(pwd)'\'` is read as ANSI-C and can hide the next line's offender (fails open).
+- **F-R5-3 [Minor]:** in A, an unquoted `${v//(/x}` opens a subshell frame and fails as `SCAN_LOST` (fails closed).
+- B: no findings.
+
+## Security Findings (round 5)
+- **S-R5-1 [Major]:** in B, an abbreviated value option (`--rep`, `--push-o`) was not given its value. In `<push> --rep -n origin feature`, git reads `-n` as the repository; the hook read it as a dry run and let an unverified branch go (fails open).
+- **S-R5-2 [Major]:** in B, the hand-written abbreviation lists missed `--no-dry-`, so `<push> -n --no-dry- origin feature` was still read as a dry run (fails open).
+- **S-R5-3 [Major]:** in A, the same `$'` misfire as F-R5-2, shown on one line: `echo $(true)'\' ; grep -P x f # '` printed OK.
+- **S-R5-4 [Major]:** in A, the re-encoding can be closed by body text (`\\" ' $(grep -P x f) ' \\"`), and it escapes the quotes of a substitution in a body, so `$(echo "it's"; grep -P x f; echo "don't")` printed OK (fails open).
+
+## Testing Findings (round 5)
+- **T-R5-1 [Major]:** in B, 16 of the abbreviation spellings were unpinned; dropping any negated one fails open.
+- **T-R5-2 [Major]:** in B, the round-4 "layered redundancy" claim is wrong for three of four layers. Real git state isolates each: a gitfile naming another repository (same-repo check), a symlink into a live worktree's subdirectory (toplevel check), and a copied gitfile of a worktree at another commit (HEAD check). The prunable/bare skips are genuinely redundant.
+- **T-R5-3 [Minor]:** in B, the `skip=0` reset and the other-worktree `PROJECT_PUSHED` were unpinned.
+- **T-R5-4 [Major]:** in A, a `$( )` or backticks inside arithmetic inherited the arithmetic flag, so a heredoc there was read as a shift and its body as code (fails open).
+- **T-R5-5 [Major]:** in A, `$$'…'` and `\$'…'` entered ANSI-C mode (see F-R5-2).
+- **T-R5-6 [Minor]:** in A, `qLine` was not restored after a substitution, so `SCAN_LOST` reported the wrong line.
+- **T-R5-7 [Minor]:** in A, 11 round-4 mutants were unpinned (body lookahead, `$'` line counting, first loss wins, the innermost-frame loss line, the final heredoc branch reachable only without a trailing newline).
+
+## Recurring Issue Check (round 5)
+- **R47 / RT7:** recurs in both: git's abbreviation grammar for value and negated options (S-R5-1/2), and the shell's `$'` trigger, heredoc-body quoting and arithmetic nesting (F-R5-1..3, S-R5-3/4, T-R5-4..6). Both are now modelled on the real tool rather than on a list of spellings.
+- **RT5 / RT8:** T-R5-1..3, T-R5-7.
+- The invariant "project + start tree always gated" held throughout.
+
+## Environment Verification Report (round 5)
+N/A — no environment constraints declared in Phase 1. Local verification ran on macOS, B under both bash 5 and `/bin/bash` 3.2.57.
+
+## Resolution Status (round 5)
+
+### S-R5-1 / S-R5-2 / T-R5-1 option grammar — fixed
+- **Action:** `_push_long_opt` resolves a long option the way git's parse-options does, against the long-option table of `git push -h` (git 2.56): an exact name or `no-`name, else a unique prefix of either. An ambiguous or unknown word (`--d`, `--no-d`) is read as neither, since git refuses it. Value options (`repo`, `push-option`, `receive-pack`, `exec`, `recurse-submodules`) take the next word unless negated or written `--opt=value`. Any spelling of `--all`, `--branches` or `--mirror` blocks.
+- **Short clusters:** they are now read: `n` and `d` set their flags, and `o` takes the rest of the word or the next word (`-fo -n` is a value, `-nf` is a dry run).
+- **Tests:** every set and negated spelling of dry-run and delete; one flag negated while the other stays; deny rows for `--rep -n`, `--push-o -d`, `--receive -n`, `--ex -n`, `--recurse-sub -n`, `-fo -n`, `-o-n` and `-n --no-dry-`; `--no-repo` and `--no-push-option` take no value; clusters and `--repo=x -n` allowed; `--al`, `--b`, `--branch`, `--m` and `--mir` blocked; ambiguous `--d` / `--no-d` read as neither.
+
+### T-R5-2 / T-R5-3 — fixed
+- **Tests added**, each refused only by the named layer: a gitfile naming a clone, a symlink into a live worktree's subdirectory, and a copied gitfile of a worktree at another commit. Also: a prunable entry does not hide a later live worktree (`skip=0`), and a project gated as a source's other worktree is not called the safety net. The prunable-skip pin (an admin gitdir pointing nowhere) is kept, although another layer also refuses it.
+
+### F-R5-1..3 / S-R5-3 / S-R5-4 / T-R5-4..7 (A) — fixed
+- **Heredoc bodies:** scanned in a body mode instead of being re-encoded as a double-quoted string. Quotes are text, only `\$`, `` \` `` and `\\` escape, and `$( )` / backticks open ordinary command frames, so the quotes inside them are shell quotes again.
+- **`$` expansions:** a `bareDollar` index records an unquoted, unescaped `$` written by the plain-character branch (the second of `$$` clears it). Only that `$` makes a following `'` ANSI-C, `(` a command substitution, or `{` a parameter expansion. The placeholder, `"$"`, `\$` and `$$` no longer trigger.
+- **Arithmetic:** only `$((`, `((` and a `(` inside arithmetic are arithmetic; a `$( )` or backticks inside one start a command frame.
+- **`${ … }`:** an unquoted parameter expansion is a frame in which parentheses, `#`, blanks and operators are text; its text is not a command (`${paste}` is not a paste).
+- **Lost place:** frames save and restore `qLine`; first-loss-wins, the innermost frame's opening line and the no-trailing-newline heredoc are pinned.
+- **Tests:** 127 cases, up from 90. They cover the round-5 reproductions and the T-R5-7 witnesses, one of them a raw fixture with no trailing newline. 14 of the new cases fail on the round-4 scanner. The real tree passes (53 scripts).
+
+### Mutation verification (round 5)
+- **B:** 11 mutants of the new option resolver, run against the push-target tests; 10 killed. The survivor (accept the last candidate of an ambiguous abbreviation) is now pinned by the `--d` / `--no-d` test. A dead empty-word guard was removed. The full suite passes under bash 5 and 3.2 (175 tests).
+- **A:** 22 mutants of the new code, plus the 24 round-4 mutants still applicable. All are killed except two equivalents. These are keeping the `$` of `${` in the word, and testing `cur.endsWith("$")` for `$(`. The two differ only on inputs bash rejects as syntax errors (`\$(`, `"$"(`). Two other survivors were simplified away: the `\newline` body escape and the `!q` guard on the `${ }` branch.

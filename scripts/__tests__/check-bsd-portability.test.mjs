@@ -211,6 +211,77 @@ describe("check-bsd-portability — round 4: the scan keeps its place", () => {
   }
 });
 
+describe("check-bsd-portability — round 5: quoting the way the shell reads it", () => {
+  // [name, body, expected marker, marker that must be absent]
+  const deny = [
+    ["grep -P after a body line ending in an escaped backslash and a quote", 'cat <<EOF\nC:\\\\"\nEOF\ngrep -P x f', "GREP_P: scripts/a.sh:5:", "SCAN_LOST"],
+    ["grep -P after a body ending in an escaped backslash", "cat <<EOF\nend\\\\\nEOF\ngrep -P x f", "GREP_P: scripts/a.sh:5:", "SCAN_LOST"],
+    ["a body $( ) between escaped backslashes and apostrophes", "cat <<EOF\n\\\\\" ' $(grep -P x f) ' \\\\\"\nEOF", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["a body $( ) whose double quotes hold apostrophes", "cat <<EOF\n$(echo \"it's\"; grep -P x f; echo \"don't\")\nEOF", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["a body $( ) after an apostrophe in the body text", "cat <<EOF\nit's\n$(grep -P x f)\nEOF", "GREP_P: scripts/a.sh:4:", "SCAN_LOST"],
+    ["a body $( ) after an escaped backslash", "cat <<EOF\n\\\\$(grep -P a f)\nEOF", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["a body $( ) joined across a backslash-newline", "cat <<EOF\n$(grep \\\n-P a f)\nEOF", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["a body $( ) on the body's second line", "cat <<EOF\nline\n$(grep -P a f)\nEOF", "GREP_P: scripts/a.sh:4:", "SCAN_LOST"],
+    ["grep -P after a substitution followed by '\\'", "echo $(pwd)'\\'\ngrep -P x f\necho $(pwd)'\\'", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["grep -P after a quoted $ followed by '\\'", "echo \"a$\"'\\'\ngrep -P x f\necho \"a$\"'\\'", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["grep -P after \\$ followed by '\\'", "echo \\$'\\' ; grep -P x f # '", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["grep -P after $$ followed by '\\'", "echo $$'a\\'\ngrep -P x f\n# it's", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["grep -P after $$$'…' (ANSI-C after $$)", "echo $$$'a\\'b'\ngrep -P x f", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["grep -P after an ANSI-C string spanning lines", "echo $'a\nb'\ngrep -P x f", "GREP_P: scripts/a.sh:4:", "SCAN_LOST"],
+    ["grep -P after an ANSI-C backslash-newline", "echo $'a\\\nb'\ngrep -P x f", "GREP_P: scripts/a.sh:4:", "SCAN_LOST"],
+    ["grep -P after ${v//(/x}", "echo ${v//(/x}\ngrep -P x f", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["grep -P after ${#v}", "echo ${#v} ; grep -P x f", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["grep -P in a $( ) inside ${ }", "echo ${v:-$(grep -P x f)}", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["-P after a ${ } argument", "grep ${v} -P f", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["a heredoc in a $( ) inside arithmetic", "x=$(( $(cat <<EOF\nit's\nEOF\ngrep -P x f\necho it\\'s\n) ))", "GREP_P: scripts/a.sh:5:", "SCAN_LOST"],
+    ["a heredoc in a quoted $( ) inside arithmetic", "x=$(( \"$(cat <<EOF\nit's\nEOF\ngrep -P x f\necho it\\'s\n)\" ))", "GREP_P: scripts/a.sh:5:", "SCAN_LOST"],
+    ["grep -P after a ${ } spanning lines", "echo ${v:-a\nb}\ngrep -P x f", "GREP_P: scripts/a.sh:4:", "SCAN_LOST"],
+    ["a heredoc in backticks inside arithmetic", "x=$(( `cat <<EOF\nit's\nEOF\n` ))\ngrep -P x f", "GREP_P: scripts/a.sh:6:", "SCAN_LOST"],
+    ["grep -P after nested arithmetic parentheses", "x=$(( (1<<2) + 1 ))\ngrep -P x f", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["grep -P after quoted nested arithmetic parentheses", 'x="$(( (1<<2) ))"\ngrep -P x f', "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    // Where the scan lost its place: the first loss, at the line it began.
+    ["a quote opened before a substitution, at its own line", "echo \"a\n$(echo 'x')\nc", "SCAN_LOST: scripts/a.sh:2:", "SCAN_LOST: scripts/a.sh:3:"],
+    ["the innermost unclosed substitution", "x=$(echo a\ny=$(echo b\nz", "SCAN_LOST: scripts/a.sh:3:", "SCAN_LOST: scripts/a.sh:2:"],
+    ["an unclosed substitution at its own line, not its command's", "echo a \\\n$(echo b\nz", "SCAN_LOST: scripts/a.sh:3:", "SCAN_LOST: scripts/a.sh:2:"],
+    ["a body loss before a later body loss", "cat <<A\n$(echo\nA\ncat <<B\n$(echo\nB", "SCAN_LOST: scripts/a.sh:3:", "SCAN_LOST: scripts/a.sh:6:"],
+    ["a body loss before a heredoc that never ends", "cat <<A\n$(echo\nA\ncat <<B\nbody", "SCAN_LOST: scripts/a.sh:3:", "SCAN_LOST: scripts/a.sh:5:"],
+    ["a body loss before a quote that never closes", "cat <<A\n$(echo\nA\necho \"x", "SCAN_LOST: scripts/a.sh:3:", "SCAN_LOST: scripts/a.sh:5:"],
+    ["an unclosed ${", "echo ${v\ngrep -P x f", "SCAN_LOST: scripts/a.sh:2:", "SCAN_LOST: scripts/a.sh:3:"],
+  ];
+  for (const [name, body, marker, absent] of deny) {
+    it(`flags ${name}`, () => {
+      writeScript("a.sh", body);
+      const r = runGuard();
+      expect(r.code).toBe(1);
+      expect(r.out).toContain(marker);
+      expect(r.out).not.toContain(absent);
+    });
+  }
+
+  it("flags a heredoc opened on a last line with no newline", () => {
+    mkdirSync(join(root, "scripts"));
+    writeFileSync(join(root, "scripts", "a.sh"), "#!/usr/bin/env bash\ncat <<EOF");
+    const r = runGuard();
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("SCAN_LOST: scripts/a.sh:2: heredoc 'EOF' never ends");
+  });
+
+  const allow = [
+    ["escaped backticks in an unquoted heredoc body (not run)", "cat <<EOF\n\\`grep -P a f\\`\nEOF"],
+    ["a ${ } default that names a command", "x=${v:-paste}"],
+    ["a ${ } whose name is a command", "x=${paste}"],
+    ["an ANSI-C string holding an escaped quote", "echo $'a\\'b'"],
+  ];
+  for (const [name, body] of allow) {
+    it(`passes ${name}`, () => {
+      writeScript("a.sh", body);
+      const r = runGuard();
+      expect(r.out).toContain("check-bsd-portability: OK");
+      expect(r.code).toBe(0);
+    });
+  }
+});
+
 describe("check-bsd-portability — scope", () => {
   it("scans only scripts/", () => {
     writeScript("ok.sh", "true");

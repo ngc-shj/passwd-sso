@@ -68,22 +68,28 @@ function* walk(dir) {
  * substitution `<( … )` is kept as a word (an operand) of its command.
  * Comments are dropped. A heredoc body is input to its command, not commands
  * of this script; but with an unquoted delimiter the shell still runs the
- * substitutions in it, so those are scanned. Inside `$(( … ))` / `(( … ))`
- * a `<<` is a shift, not a heredoc. Not a shell parser: enough to tell a
- * command's own arguments from the next command's.
+ * substitutions in it, so those are scanned (body mode: quotes are text, only
+ * \$ \` \\ and \newline escape). Inside `$(( … ))` / `(( … ))` a `<<` is a
+ * shift, not a heredoc; a `$( … )` or backticks there are commands again. In
+ * an unquoted `${ … }`, parentheses, `#` and blanks are text. Not a shell
+ * parser: enough to tell a command's own arguments from the next command's.
  *
  * Returns { segs, lost }: lost is [line, reason] when the scan ended inside a
  * quote, a substitution or a heredoc body — it lost its place, and everything
  * after that point may not have been scanned as commands.
  */
-function segments(text, firstLine = 1) {
+function segments(text, firstLine = 1, body = false) {
   const segs = [];
   let lost = null;
   let words = [];
   let cur = "";
   let have = false;
-  let q = "";
+  let q = body ? "body" : "";
   let qLine = firstLine;
+  // Index of the last unquoted, unescaped `$` that starts an expansion (not
+  // the second of `$$`): a `'` right after it opens $'…', a `(` a command
+  // substitution, a `{` a parameter expansion.
+  let bareDollar = -1;
   let line = firstLine;
   let segLine = firstLine;
   // Open substitutions: the state of the command they interrupt.
@@ -103,11 +109,14 @@ function segments(text, firstLine = 1) {
   const startWord = () => {
     if (words.length === 0 && !have) segLine = line;
   };
-  const inArith = () => stack.length > 0 && stack[stack.length - 1].arith;
+  const top = () => stack[stack.length - 1];
+  const inArith = () => stack.length > 0 && top().arith;
+  const inParam = () => stack.length > 0 && top().param;
   // joins: the substitution's output is part of the word it sits in ($( ),
-  // backticks), not a subshell or a process substitution's own word.
-  const open = (close, joins, arith = inArith()) => {
-    stack.push({ q, close, joins, arith, words, cur, have, segLine, line });
+  // backticks, ${ }), not a subshell or a process substitution's own word.
+  // arith: $(( … )), (( … )) and the parentheses nested in them.
+  const open = (close, joins, arith = false, param = false) => {
+    stack.push({ q, qLine, close, joins, arith, param, words, cur, have, segLine, line });
     words = [];
     cur = "";
     have = false;
@@ -115,9 +124,14 @@ function segments(text, firstLine = 1) {
   };
   const closes = (c) => stack.length > 0 && stack[stack.length - 1].close === c;
   const close = () => {
-    endSeg();
+    // A parameter expansion's text is part of a word, not a command.
+    if (top().param) {
+      words = [];
+      cur = "";
+      have = false;
+    } else endSeg();
     const s = stack.pop();
-    ({ q, words, cur, segLine } = s);
+    ({ q, qLine, words, cur, segLine } = s);
     // The output stands in the word as a non-option placeholder, so a
     // substitution glued to an option (-sd$(…), -e`…`) still reads as that
     // option's value.
@@ -126,10 +140,7 @@ function segments(text, firstLine = 1) {
   };
   // Heredoc bodies, scanned only for what the shell would run in them.
   const scanBody = (body, start) => {
-    // A double-quoted string runs the same substitutions; only \$ \` \\ and
-    // \newline are escapes in a body, so quote everything else literally.
-    const asDq = body.replace(/\\(?![$`\\\n])/g, "\\\\").replace(/"/g, '\\"');
-    const inner = segments(`"${asDq}"`, start);
+    const inner = segments(body, start, true);
     segs.push(...inner.segs);
     if (inner.lost && !lost) lost = inner.lost;
   };
@@ -202,6 +213,23 @@ function segments(text, firstLine = 1) {
       }
       continue;
     }
+    if (q === "body") {
+      // A heredoc body: quotes are text; only substitutions run.
+      if (c === "\\" && "$`\\".includes(text[i + 1])) i++;
+      else if (c === "$" && text[i + 1] === "(") {
+        open(")", true, text[i + 2] === "(");
+        i++;
+      } else if (c === "`") open("`", true);
+      else if (c === "\n") line++;
+      continue;
+    }
+    if (inParam() && !"'\"\\`$}".includes(c) && !("({".includes(c) && bareDollar === i - 1)) {
+      // In ${ … }: text, up to its closing brace.
+      if (c === "\n") line++;
+      cur += c;
+      have = true;
+      continue;
+    }
     if (q === '"') {
       if (c === '"') q = "";
       else if (c === "\\") {
@@ -209,7 +237,7 @@ function segments(text, firstLine = 1) {
         if (n === "\n") line++;
         else cur += n;
       } else if (c === "$" && text[i + 1] === "(") {
-        open(")", true, inArith() || text[i + 2] === "(");
+        open(")", true, text[i + 2] === "(");
         i++;
       } else if (c === "`") open("`", true);
       else {
@@ -227,7 +255,7 @@ function segments(text, firstLine = 1) {
     }
     if (c === "'" || c === '"') {
       startWord();
-      q = c === "'" && cur.endsWith("$") ? "$'" : c;
+      q = c === "'" && bareDollar === i - 1 ? "$'" : c;
       qLine = line;
       have = true;
     } else if (c === "\\") {
@@ -256,16 +284,21 @@ function segments(text, firstLine = 1) {
       open(")", false);
       i++;
     } else if (c === "(") {
-      // $(( … )) and (( … )) are arithmetic.
-      const arith = inArith() || text[i + 1] === "(";
-      if (cur.endsWith("$")) {
-        // $( … ): the output becomes (part of) a word of this command.
+      if (bareDollar === i - 1) {
+        // $( … ): the output becomes (part of) a word of this command. It
+        // runs commands even inside arithmetic; $(( … )) is arithmetic.
         cur = cur.slice(0, -1);
-        open(")", true, arith);
+        open(")", true, text[i + 1] === "(");
       } else {
+        // (( … )) is arithmetic, and so is a ( … ) inside it.
         endSeg();
-        open(")", false, arith);
+        open(")", false, inArith() || text[i + 1] === "(");
       }
+    } else if (c === "{" && bareDollar === i - 1) {
+      cur = cur.slice(0, -1);
+      open("}", true, false, true);
+    } else if (c === "}" && inParam()) {
+      close();
     } else if (c === ")") {
       if (closes(")")) close();
       else endSeg();
@@ -278,13 +311,14 @@ function segments(text, firstLine = 1) {
       while (i + 1 < text.length && text[i + 1] !== "\n") i++;
     } else {
       startWord();
+      if (c === "$") bareDollar = bareDollar === i - 1 ? -1 : i;
       cur += c;
       have = true;
     }
   }
   endSeg();
   if (!lost) {
-    if (q) lost = [qLine, "a quote never closes"];
+    if (q && q !== "body") lost = [qLine, "a quote never closes"];
     else if (stack.length) lost = [stack[stack.length - 1].line, "a substitution or subshell never closes"];
     else if (heredocs.length) lost = [heredocs[0].opened, `heredoc '${heredocs[0].word}' never ends`];
   }
