@@ -89,6 +89,10 @@ export const PKCE_CODE_CHALLENGE_SCHEMA = z.string().length(43).regex(BASE64URL_
 
 // ─── Rate Limits ─────────────────────────────────────────────
 export const CSP_REPORT_RATE_MAX = 60;
+// One bucket shared by every CSP report whose client IP cannot be resolved:
+// generous, since it is shared, but finite, so IP-less senders cannot write
+// log lines without bound.
+export const CSP_REPORT_UNKNOWN_IP_RATE_MAX = 600;
 export const HIBP_RATE_MAX = 30;
 
 // ─── Watchtower ───────────────────────────────────────────────

@@ -61,7 +61,7 @@ function validateClientDataJSON(
 }
 
 /**
- * Verify that rpId is a registrable domain suffix of the sender tab's hostname.
+ * Verify that rpId is a registrable domain suffix of the sender frame's hostname.
  * Mirrors the MAIN world isValidRpId() check — defense-in-depth at the SW boundary.
  */
 export function isSenderAuthorizedForRpId(rpId: string, senderUrl: string | undefined): boolean {
@@ -224,7 +224,7 @@ async function doSignAssertion(
     return { ok: false, error: "SENDER_ORIGIN_MISMATCH" };
   }
 
-  // Validate clientDataJSON structure and origin binding (origin from trusted sender tab URL)
+  // Validate clientDataJSON structure and origin binding (origin from the trusted sender frame URL)
   const senderOrigin = new URL(senderUrl).origin;
   if (!validateClientDataJSON(clientDataJSON, WEBAUTHN_TYPE_GET, senderOrigin)) {
     return { ok: false, error: "INVALID_CLIENT_DATA" };
@@ -271,7 +271,7 @@ async function doSignAssertion(
       return { ok: false, error: "MISSING_KEY_MATERIAL" };
     }
 
-    // Verify sender tab's hostname is authorized for this entry's rpId (defense-in-depth)
+    // Verify sender frame's hostname is authorized for this entry's rpId (defense-in-depth)
     if (!isSenderAuthorizedForRpId(rpId, senderUrl)) {
       return { ok: false, error: "SENDER_ORIGIN_MISMATCH" };
     }
@@ -382,12 +382,12 @@ export async function handlePasskeyCreateCredential(
     clientDataJSON,
   } = params;
 
-  // Verify sender tab's hostname is authorized for this rpId (defense-in-depth)
+  // Verify the sender frame's hostname is authorized for this rpId (defense-in-depth)
   if (!isSenderAuthorizedForRpId(rpId, params.senderUrl)) {
     return { ok: false, error: "SENDER_ORIGIN_MISMATCH" };
   }
 
-  // Validate clientDataJSON structure and origin binding (origin from trusted sender tab URL)
+  // Validate clientDataJSON structure and origin binding (origin from the trusted sender frame URL)
   const senderOrigin = new URL(params.senderUrl!).origin;
   if (!validateClientDataJSON(clientDataJSON, WEBAUTHN_TYPE_CREATE, senderOrigin)) {
     return { ok: false, error: "INVALID_CLIENT_DATA" };

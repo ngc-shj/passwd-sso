@@ -1036,7 +1036,7 @@ describe("background message flow", () => {
 
       const res = await sendMessageWithSender(
         { type: "SAVE_LOGIN", username: "dave", password: "secret" },
-        { tab: { id: 1, url: "https://example.org/login" } },
+        { frameId: 0, url: "https://example.org/login", tab: { id: 1, url: "https://example.org/login" } },
       );
       expect(res).toEqual({ type: "SAVE_LOGIN", ok: true, error: undefined });
 
@@ -4904,7 +4904,7 @@ describe("failsafe responses", () => {
     // senderUrl must match rpId for the auth check to pass and reach the vault-locked path.
     const res = await sendMessageWithSender(
       { type: "PASSKEY_GET_MATCHES", rpId: "example.com" },
-      { tab: { url: "https://example.com/login" } },
+      { frameId: 0, url: "https://example.com/login", tab: { url: "https://example.com/login" } },
     );
 
     expect(res).toEqual({ type: "PASSKEY_GET_MATCHES", entries: [], vaultLocked: true });
@@ -4975,7 +4975,7 @@ describe("failsafe responses", () => {
     const res = await new Promise((resolve) => {
       handler(
         { type: "PASSKEY_GET_MATCHES", rpId: "example.com" },
-        { tab: { url: "https://example.com/login" } },
+        { frameId: 0, url: "https://example.com/login", tab: { url: "https://example.com/login" } },
         (resp) => resolve(resp),
       );
     });
@@ -5122,6 +5122,28 @@ describe("CHECK_PENDING_SAVE host validation", () => {
       sender,
     );
   }
+
+  // A login submitted in a cross-origin subframe is matched and saved under
+  // that frame's own host: the embedding site's entries (id, title) are never
+  // offered to it.
+  it("matches a cross-origin subframe's login against its own host, not the top tab's", async () => {
+    const top = "https://example.com/login";
+    const login = { type: "LOGIN_DETECTED", url: top, username: "alice", password: "pw" };
+
+    const framed = await sendMessageWithSender(login, {
+      frameId: 3,
+      url: "https://evil.test/frame",
+      origin: "https://evil.test",
+      tab: { id: 43, url: top },
+    });
+    expect(framed).toEqual({ type: "LOGIN_DETECTED", action: "save", existingEntryId: undefined, existingTitle: undefined });
+
+    // Positive control: from the top frame the same login finds the
+    // example.com entry ("save" is offered only when nothing matches; the
+    // comparison against its blob ends in "none" under this suite's mocks).
+    const topRes = await sendMessageWithSender(login, { frameId: 0, url: top, tab: { id: 44, url: top } });
+    expect(topRes).toEqual(expect.objectContaining({ action: "none" }));
+  });
 
   it("returns pending data when sender frame origin matches", async () => {
     await createPendingSave(42, "nomatch.test");
@@ -5282,7 +5304,7 @@ describe("LOGIN_DETECTED suppresses on own app", () => {
   it("returns action 'none' when login is detected on own app pages", async () => {
     const res = await sendMessageWithSender(
       { type: "LOGIN_DETECTED", url: "https://localhost:3000/ja/auth/signin", username: "user", password: "pass" },
-      { tab: { id: 99, url: "https://localhost:3000/ja/auth/signin" } },
+      { frameId: 0, url: "https://localhost:3000/ja/auth/signin", tab: { id: 99, url: "https://localhost:3000/ja/auth/signin" } },
     );
 
     expect(res).toEqual(
@@ -5310,7 +5332,7 @@ describe("LOGIN_DETECTED suppresses on own app", () => {
   it("rejects SAVE_LOGIN from own app pages", async () => {
     const res = await sendMessageWithSender(
       { type: "SAVE_LOGIN", username: "user", password: "pass" },
-      { tab: { id: 101, url: "https://localhost:3000/ja/auth/signin" } },
+      { frameId: 0, url: "https://localhost:3000/ja/auth/signin", tab: { id: 101, url: "https://localhost:3000/ja/auth/signin" } },
     );
 
     expect(res).toEqual(
@@ -5325,7 +5347,7 @@ describe("LOGIN_DETECTED suppresses on own app", () => {
   it("rejects UPDATE_LOGIN from own app pages", async () => {
     const res = await sendMessageWithSender(
       { type: "UPDATE_LOGIN", entryId: "pw-1", password: "new-pass" },
-      { tab: { id: 102, url: "https://localhost:3000/ja/dashboard" } },
+      { frameId: 0, url: "https://localhost:3000/ja/dashboard", tab: { id: 102, url: "https://localhost:3000/ja/dashboard" } },
     );
 
     expect(res).toEqual(
@@ -5399,7 +5421,7 @@ describe("PASSKEY handlers suppress on own app", () => {
   it("returns suppressed for PASSKEY_GET_MATCHES on own app", async () => {
     const res = await sendMessageWithSender(
       { type: "PASSKEY_GET_MATCHES", rpId: "localhost" },
-      { tab: { id: 200, url: "https://localhost:3000/ja/dashboard/settings/auth/passkey" } },
+      { frameId: 0, url: "https://localhost:3000/ja/dashboard/settings/auth/passkey", tab: { id: 200, url: "https://localhost:3000/ja/dashboard/settings/auth/passkey" } },
     );
     expect(res).toEqual(
       expect.objectContaining({
@@ -5413,7 +5435,7 @@ describe("PASSKEY handlers suppress on own app", () => {
   it("returns suppressed for PASSKEY_CHECK_DUPLICATE on own app", async () => {
     const res = await sendMessageWithSender(
       { type: "PASSKEY_CHECK_DUPLICATE", rpId: "localhost", userName: "user@example.com" },
-      { tab: { id: 201, url: "https://localhost:3000/ja/dashboard/settings/auth/passkey" } },
+      { frameId: 0, url: "https://localhost:3000/ja/dashboard/settings/auth/passkey", tab: { id: 201, url: "https://localhost:3000/ja/dashboard/settings/auth/passkey" } },
     );
     expect(res).toEqual(
       expect.objectContaining({
@@ -5427,7 +5449,7 @@ describe("PASSKEY handlers suppress on own app", () => {
   it("does not suppress PASSKEY_GET_MATCHES on external URLs", async () => {
     const res = await sendMessageWithSender(
       { type: "PASSKEY_GET_MATCHES", rpId: "external.com" },
-      { tab: { id: 202, url: "https://external.com/login" } },
+      { frameId: 0, url: "https://external.com/login", tab: { id: 202, url: "https://external.com/login" } },
     );
     expect(res).not.toHaveProperty("suppressed", true);
   });
@@ -5444,7 +5466,7 @@ describe("PASSKEY handlers suppress on own app", () => {
         excludeCredentialIds: [],
         clientDataJSON: "{}",
       },
-      { tab: { id: 203, url: "https://localhost:3000/ja/dashboard/settings/auth/passkey" } },
+      { frameId: 0, url: "https://localhost:3000/ja/dashboard/settings/auth/passkey", tab: { id: 203, url: "https://localhost:3000/ja/dashboard/settings/auth/passkey" } },
     );
     expect(res).toEqual(
       expect.objectContaining({
@@ -5453,6 +5475,56 @@ describe("PASSKEY handlers suppress on own app", () => {
         suppressed: true,
       }),
     );
+  });
+
+  // The WebAuthn bridge runs in every frame: a passkey request is authorized
+  // against the requesting frame's own URL, never the top tab's.
+  describe("cross-origin subframe", () => {
+    const top = "https://external.com/login";
+    const topFrame = { frameId: 0, url: top, origin: "https://external.com", tab: { id: 210, url: top } };
+    const evilFrame = {
+      frameId: 4,
+      url: "https://evil.test/frame",
+      origin: "https://evil.test",
+      tab: { id: 210, url: top },
+    };
+    const signFor = (origin: string) => ({
+      type: "PASSKEY_SIGN_ASSERTION",
+      entryId: "pw-1",
+      clientDataJSON: JSON.stringify({ type: "webauthn.get", challenge: "abc", origin }),
+    });
+    const createFor = (origin: string) => ({
+      type: "PASSKEY_CREATE_CREDENTIAL",
+      rpId: "external.com",
+      rpName: "External",
+      userId: "dXNlci0x",
+      userName: "user@external.com",
+      userDisplayName: "User",
+      excludeCredentialIds: [],
+      clientDataJSON: JSON.stringify({ type: "webauthn.create", challenge: "abc", origin }),
+    });
+
+    it("refuses a sign request whose clientDataJSON claims the embedding site's origin", async () => {
+      const res = await sendMessageWithSender(signFor("https://external.com"), evilFrame);
+      expect(res).toEqual(expect.objectContaining({ ok: false, error: "INVALID_CLIENT_DATA" }));
+    });
+
+    it("positive control: the top frame's identical sign request passes the origin check", async () => {
+      const res = await sendMessageWithSender(signFor("https://external.com"), topFrame);
+      expect(res).toEqual(expect.objectContaining({ ok: false }));
+      expect(res).not.toHaveProperty("error", "INVALID_CLIENT_DATA");
+    });
+
+    it("refuses to register a passkey for the embedding site's rpId", async () => {
+      const res = await sendMessageWithSender(createFor("https://external.com"), evilFrame);
+      expect(res).toEqual(expect.objectContaining({ ok: false, error: "SENDER_ORIGIN_MISMATCH" }));
+    });
+
+    it("positive control: the top frame's identical create request passes the rpId check", async () => {
+      const res = await sendMessageWithSender(createFor("https://external.com"), topFrame);
+      expect(res).not.toHaveProperty("error", "SENDER_ORIGIN_MISMATCH");
+      expect(res).not.toHaveProperty("error", "INVALID_CLIENT_DATA");
+    });
   });
 });
 
@@ -8167,7 +8239,7 @@ describe("vault epoch: an operation stops at the lock it straddles (#885)", () =
     const saveLogin = () =>
       sendMessageWithSender(
         { type: "SAVE_LOGIN", username: "dave", password: "a12-secret" },
-        { tab: { id: 1, url: "https://example.org/login" } },
+        { frameId: 0, url: "https://example.org/login", tab: { id: 1, url: "https://example.org/login" } },
       );
 
     it("login-save: SAVE_LOGIN straddling a lock POSTs nothing and answers VAULT_LOCKED", async () => {

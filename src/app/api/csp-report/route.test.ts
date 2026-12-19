@@ -159,6 +159,19 @@ describe("POST /api/csp-report", () => {
     expect(mockWarn).not.toHaveBeenCalled();
   });
 
+  it("rate-limits a report with no resolvable client IP in its own bucket", async () => {
+    const req = new NextRequest("http://localhost/api/csp-report", {
+      method: "POST",
+      headers: { "Content-Type": "application/csp-report" },
+      body: JSON.stringify({ "csp-report": { "violated-directive": "default-src" } }),
+    });
+    mockRateLimitCheck.mockResolvedValue({ allowed: false, retryAfterMs: 5000 });
+    const res = await POST(req);
+    expect(res.status).toBe(204);
+    expect(mockRateLimitCheck).toHaveBeenCalledWith("rl:csp_report:unknown-ip");
+    expect(mockWarn).not.toHaveBeenCalledWith(expect.anything(), "csp.violation");
+  });
+
   it("returns 204 silently when rate limited (no 429)", async () => {
     mockRateLimitCheck.mockResolvedValue({ allowed: false, retryAfterMs: 5000 });
     const res = await POST(

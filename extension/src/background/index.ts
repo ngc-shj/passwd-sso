@@ -2649,6 +2649,27 @@ function resolveSenderMatchUrl(sender: chrome.runtime.MessageSender): string | n
 }
 
 /**
+ * The URL a passkey request is authorized against: the requesting frame's own
+ * document URL, from the browser-set MessageSender. Never `sender.tab.url` —
+ * the WebAuthn bridge runs in every frame, so the top tab's URL would let a
+ * cross-origin subframe list, sign for and register passkeys of the site that
+ * embeds it, and pass a clientDataJSON claiming that site's origin.
+ */
+function passkeySenderUrl(sender: chrome.runtime.MessageSender): string | undefined {
+  return sender.url;
+}
+
+/**
+ * True when either the sending frame or the tab's top document is this app.
+ * Both are checked so neither an app page in a subframe nor a subframe inside
+ * the app is offered credential save/update or passkey UI.
+ */
+async function isOwnAppSender(sender: chrome.runtime.MessageSender): Promise<boolean> {
+  if (sender.url && await isOwnAppPage(sender.url)) return true;
+  return !!sender.tab?.url && await isOwnAppPage(sender.tab.url);
+}
+
+/**
  * Shared gate + filter for inline suggestion requests. LOGIN keeps the host
  * match (and the `!tabHost` early-return); CC/IDENTITY filter purely by entry
  * type with no host match and MUST still return entries on hostless pages.
@@ -3467,14 +3488,17 @@ async function handleMessage(
 
     case EXT_MSG.LOGIN_DETECTED: {
       try {
-        // Use sender's tab URL for security — don't trust message.url
-        const senderUrl = _sender.tab?.url;
+        // The submitting frame's URL from the browser-set sender — never
+        // message.url, and never the top tab's URL for a cross-origin
+        // subframe, which would let that frame match and save under the
+        // embedding site's host.
+        const senderUrl = resolveSenderMatchUrl(_sender);
         if (!senderUrl) {
           sendResponse({ type: EXT_MSG.LOGIN_DETECTED, action: "none" });
           return;
         }
         // Never offer to save credentials entered on our own app
-        if (await isOwnAppPage(senderUrl)) {
+        if (await isOwnAppSender(_sender)) {
           sendResponse({ type: EXT_MSG.LOGIN_DETECTED, action: "none" });
           return;
         }
@@ -3548,14 +3572,14 @@ async function handleMessage(
       // Clear pending save — user acted on the banner (page didn't navigate)
       if (_sender.tab?.id) pendingSavePrompts.delete(_sender.tab.id);
       try {
-        // Use sender's tab URL for security — don't trust message.url
-        const senderUrl = _sender.tab?.url;
+        // The saving frame's URL, as for LOGIN_DETECTED — don't trust message.url
+        const senderUrl = resolveSenderMatchUrl(_sender);
         if (!senderUrl) {
           sendResponse({ type: EXT_MSG.SAVE_LOGIN, ok: false, error: "NO_TAB" });
           return;
         }
         // Defense-in-depth: refuse to save credentials from our own app
-        if (await isOwnAppPage(senderUrl)) {
+        if (await isOwnAppSender(_sender)) {
           sendResponse({ type: EXT_MSG.SAVE_LOGIN, ok: false, error: "OWN_APP" });
           return;
         }
@@ -3580,17 +3604,20 @@ async function handleMessage(
     case EXT_MSG.UPDATE_LOGIN: {
       if (_sender.tab?.id) pendingSavePrompts.delete(_sender.tab.id);
       try {
-        const senderUrl = _sender.tab?.url;
+        const senderUrl = resolveSenderMatchUrl(_sender);
         if (!senderUrl) {
           sendResponse({ type: EXT_MSG.UPDATE_LOGIN, ok: false, error: "NO_TAB" });
           return;
         }
         // Defense-in-depth: refuse to update credentials from our own app
-        if (await isOwnAppPage(senderUrl)) {
+        if (await isOwnAppSender(_sender)) {
           sendResponse({ type: EXT_MSG.UPDATE_LOGIN, ok: false, error: "OWN_APP" });
           return;
         }
+        // The entry must belong to the updating frame's host: a frame may only
+        // overwrite a credential it could have been offered.
         const result = await handleUpdateLogin(
+          senderUrl,
           message.entryId,
           message.password,
         );
@@ -3609,9 +3636,10 @@ async function handleMessage(
 
     case EXT_MSG.PASSKEY_GET_MATCHES: {
       // UX suppression only — isSenderAuthorizedForRpId in passkey-provider.ts
-      // remains the security boundary for passkey operations.
-      const senderUrl = _sender.tab?.url;
-      if (senderUrl && await isOwnAppPage(senderUrl)) {
+      // remains the security boundary for passkey operations. It is fed the
+      // requesting frame's own URL (see passkeySenderUrl).
+      const senderUrl = passkeySenderUrl(_sender);
+      if (await isOwnAppSender(_sender)) {
         sendResponse({ type: EXT_MSG.PASSKEY_GET_MATCHES, entries: [], vaultLocked: false, suppressed: true } as ExtensionResponse);
         return;
       }
@@ -3621,8 +3649,8 @@ async function handleMessage(
     }
 
     case EXT_MSG.PASSKEY_CHECK_DUPLICATE: {
-      const senderUrl = _sender.tab?.url;
-      if (senderUrl && await isOwnAppPage(senderUrl)) {
+      const senderUrl = passkeySenderUrl(_sender);
+      if (await isOwnAppSender(_sender)) {
         sendResponse({ type: EXT_MSG.PASSKEY_CHECK_DUPLICATE, entries: [], suppressed: true } as ExtensionResponse);
         return;
       }
@@ -3637,7 +3665,7 @@ async function handleMessage(
           message.entryId,
           message.clientDataJSON,
           message.teamId,
-          _sender.tab?.url,
+          passkeySenderUrl(_sender),
         );
         sendResponse({ type: EXT_MSG.PASSKEY_SIGN_ASSERTION, ...result } as ExtensionResponse);
       } catch {
@@ -3647,8 +3675,8 @@ async function handleMessage(
     }
 
     case EXT_MSG.PASSKEY_CREATE_CREDENTIAL: {
-      const senderUrl = _sender.tab?.url;
-      if (senderUrl && await isOwnAppPage(senderUrl)) {
+      const senderUrl = passkeySenderUrl(_sender);
+      if (await isOwnAppSender(_sender)) {
         sendResponse({ type: EXT_MSG.PASSKEY_CREATE_CREDENTIAL, ok: false, suppressed: true } as ExtensionResponse);
         return;
       }

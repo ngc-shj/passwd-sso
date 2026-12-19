@@ -44,6 +44,7 @@ async function makeTestKey(): Promise<CryptoKey> {
 
 const TEST_UUID_1 = "a0000000-0000-0000-0000-000000000001";
 const TEST_UUID_2 = "b0000000-0000-0000-0000-000000000002";
+const GITHUB_URL = "https://github.com/login";
 
 const mockEntries: DecryptedEntry[] = [
   { id: TEST_UUID_1, title: "GitHub", username: "alice", urlHost: "github.com", entryType: "LOGIN" },
@@ -358,7 +359,7 @@ describe("login-save", () => {
       });
       initLoginSave(deps);
 
-      const result = await handleUpdateLogin(TEST_UUID_1, "new-password");
+      const result = await handleUpdateLogin(GITHUB_URL, TEST_UUID_1, "new-password");
 
       expect(result.ok).toBe(true);
       expect(deps.invalidateCache).toHaveBeenCalled();
@@ -409,7 +410,7 @@ describe("login-save", () => {
       });
       initLoginSave(deps);
 
-      const result = await handleUpdateLogin(TEST_UUID_1, "new-password");
+      const result = await handleUpdateLogin(GITHUB_URL, TEST_UUID_1, "new-password");
       expect(result.ok).toBe(true);
       const putBody = JSON.parse(mockFetch.mock.calls[1][1].body);
       expect(putBody.keyVersion).toBe(3);
@@ -419,7 +420,7 @@ describe("login-save", () => {
       const deps = createDeps({ getEncryptionKey: vi.fn().mockReturnValue(null) });
       initLoginSave(deps);
 
-      const result = await handleUpdateLogin(TEST_UUID_1, "new-pw");
+      const result = await handleUpdateLogin(GITHUB_URL, TEST_UUID_1, "new-pw");
       expect(result.ok).toBe(false);
       expect(result.error).toBe("VAULT_LOCKED");
     });
@@ -433,7 +434,7 @@ describe("login-save", () => {
       });
       initLoginSave(deps);
 
-      const result = await handleUpdateLogin(TEST_UUID_1, "new-pw");
+      const result = await handleUpdateLogin(GITHUB_URL, TEST_UUID_1, "new-pw");
       expect(result.ok).toBe(false);
       expect(result.error).toBe("FETCH_FAILED");
     });
@@ -444,9 +445,59 @@ describe("login-save", () => {
       });
       initLoginSave(deps);
 
-      const result = await handleUpdateLogin("not-a-uuid", "new-pw");
+      const result = await handleUpdateLogin(GITHUB_URL, "not-a-uuid", "new-pw");
       expect(result.ok).toBe(false);
       expect(result.error).toBe("INVALID_ENTRY_ID");
+    });
+
+    it("refuses an entry that belongs to another host, without fetching it", async () => {
+      const swFetch = vi.fn();
+      initLoginSave(createDeps({ getEncryptionKey: vi.fn().mockReturnValue(testKey), swFetch }));
+
+      // TEST_UUID_2 is the gitlab.com entry; the update comes from github.com.
+      const result = await handleUpdateLogin(GITHUB_URL, TEST_UUID_2, "new-pw");
+      expect(result).toEqual({ ok: false, error: "ENTRY_HOST_MISMATCH" });
+      expect(swFetch).not.toHaveBeenCalled();
+    });
+
+    it("refuses an entry id that is not in the vault", async () => {
+      const swFetch = vi.fn();
+      initLoginSave(createDeps({ getEncryptionKey: vi.fn().mockReturnValue(testKey), swFetch }));
+
+      const result = await handleUpdateLogin(GITHUB_URL, "c0000000-0000-0000-0000-000000000003", "new-pw");
+      expect(result).toEqual({ ok: false, error: "ENTRY_HOST_MISMATCH" });
+      expect(swFetch).not.toHaveBeenCalled();
+    });
+
+    it("refuses a non-login entry on the same host", async () => {
+      const swFetch = vi.fn();
+      initLoginSave(createDeps({
+        getEncryptionKey: vi.fn().mockReturnValue(testKey),
+        getCachedEntries: vi.fn().mockResolvedValue([
+          { id: TEST_UUID_1, title: "GitHub", username: "alice", urlHost: "github.com", entryType: "PASSKEY" },
+        ]),
+        swFetch,
+      }));
+
+      const result = await handleUpdateLogin(GITHUB_URL, TEST_UUID_1, "new-pw");
+      expect(result).toEqual({ ok: false, error: "ENTRY_HOST_MISMATCH" });
+      expect(swFetch).not.toHaveBeenCalled();
+    });
+
+    it("accepts an entry matched through its additional URL hosts", async () => {
+      const swFetch = vi.fn().mockResolvedValue(new Response("", { status: 404 }));
+      initLoginSave(createDeps({
+        getEncryptionKey: vi.fn().mockReturnValue(testKey),
+        getCachedEntries: vi.fn().mockResolvedValue([
+          { id: TEST_UUID_1, title: "GH", username: "alice", urlHost: "example.org", additionalUrlHosts: ["github.com"], entryType: "LOGIN" },
+        ]),
+        swFetch,
+      }));
+
+      // Past the host gate: the fetch is attempted (and fails here).
+      const result = await handleUpdateLogin(GITHUB_URL, TEST_UUID_1, "new-pw");
+      expect(result).toEqual({ ok: false, error: "FETCH_FAILED" });
+      expect(swFetch).toHaveBeenCalledTimes(1);
     });
 
     it("handles non-JSON error response from PUT", async () => {
@@ -476,7 +527,7 @@ describe("login-save", () => {
       });
       initLoginSave(deps);
 
-      const result = await handleUpdateLogin(TEST_UUID_1, "new-pw");
+      const result = await handleUpdateLogin(GITHUB_URL, TEST_UUID_1, "new-pw");
       expect(result.ok).toBe(false);
       expect(result.error).toBe("UPDATE_FAILED");
     });
@@ -656,7 +707,7 @@ describe("login-save", () => {
 
       it("passes the epoch it started under, so a lock during the re-encrypt sends no PUT", async () => {
         const { sent, hold } = await setUp();
-        const pending = handleUpdateLogin(TEST_UUID_1, "new-pw");
+        const pending = handleUpdateLogin(GITHUB_URL, TEST_UUID_1, "new-pw");
         await hold.reached;
         bumpVaultEpoch();
         hold.release();
@@ -668,7 +719,7 @@ describe("login-save", () => {
       it("positive control: released without a lock the PUT is sent with that epoch", async () => {
         const { swFetch, sent, hold } = await setUp();
         const epoch = currentVaultEpoch();
-        const pending = handleUpdateLogin(TEST_UUID_1, "new-pw");
+        const pending = handleUpdateLogin(GITHUB_URL, TEST_UUID_1, "new-pw");
         await hold.reached;
         hold.release();
 
