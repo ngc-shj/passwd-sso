@@ -49,6 +49,19 @@ describe("check-bsd-portability — deny", () => {
     ["paste -s -d , (separate value)", `cut -f1 x | paste -s -d ,`, "PASTE_NO_OPERAND"],
     ["paste --serial", `cut -f1 x | paste --serial --delimiters=,`, "PASTE_NO_OPERAND"],
     ["paste -s with only a redirection after it", `cut -f1 x | paste -sd, > out.txt`, "PASTE_NO_OPERAND"],
+    ["paste --serial --delimiters with a separate value", `cut -f1 x | paste --serial --delimiters ,`, "PASTE_NO_OPERAND"],
+    ["paste -d without -s (BSD needs an operand either way)", `cut -f1 x | paste -d,`, "PASTE_NO_OPERAND"],
+    ["a path-qualified paste", `cut -f1 x | /usr/bin/paste -sd,`, "PASTE_NO_OPERAND"],
+    ["paste followed by a pipe", `cut -f1 x | paste -sd, | tr -d ' '`, "PASTE_NO_OPERAND"],
+    ["paste followed by ;", `cut -f1 x | paste -sd,; echo done`, "PASTE_NO_OPERAND"],
+    ["paste followed by &&", `cut -f1 x | paste -sd, && echo done`, "PASTE_NO_OPERAND"],
+    ["paste inside a double-quoted $( )", `list="$(printf '%s\\n' a b | paste -sd,)"`, "PASTE_NO_OPERAND"],
+    ["grep -P in backticks", "x=`grep -P a f`", "GREP_P"],
+    ["grep -P inside a double-quoted $( )", `out="$(grep -oP '\\d+' file)"`, "GREP_P"],
+    ["grep -P in backticks inside double quotes", 'out2="`grep -P x f`"', "GREP_P"],
+    ["a path-qualified grep -P", `/usr/bin/grep -P x f`, "GREP_P"],
+    ["grep -P after a word with # inside it", `echo a#b; grep -P x f`, "GREP_P"],
+    ["grep -P with -e taking the next word", `grep -e x -P f`, "GREP_P"],
   ];
   for (const [name, body, code] of cases) {
     it(`flags ${name}`, () => {
@@ -58,6 +71,20 @@ describe("check-bsd-portability — deny", () => {
       expect(r.out).toContain(`${code}: scripts/a.sh:2:`);
     });
   }
+
+  it("joins a backslash-continued grep -P and reports its first line", () => {
+    writeScript("a.sh", "grep -o \\\n  -P 'x' file");
+    const r = runGuard();
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("GREP_P: scripts/a.sh:2:");
+  });
+
+  it("joins a backslash-continued paste whose next line is a pipe", () => {
+    writeScript("a.sh", "t=$(cut -f1 x | paste -sd, \\\n  | tr -d ' ')");
+    const r = runGuard();
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("PASTE_NO_OPERAND: scripts/a.sh:2:");
+  });
 
   it("scans nested directories", () => {
     writeScript("checks/lib/deep.sh", "grep -P x y");
@@ -78,6 +105,14 @@ describe("check-bsd-portability — allow", () => {
     ["perl -CSD filter", `perl -CSD -ne 'print if /[\\x{3040}-\\x{309F}]/'`],
     ["a full-line comment mentioning grep -P", `# grep -P does not exist on BSD grep`],
     ["a quoted string mentioning paste -sd,", `echo "never use paste -sd, here"`],
+    ["an escaped quote inside a double-quoted string", `echo "a \\" grep -P x"`],
+    ["double-quoted text after a $( ) inside the quotes", `x="$(date) and paste -sd, | here"`],
+    ["double-quoted text after backticks inside the quotes", 'x="`date` and paste -sd, | here"'],
+    ["a -P on the next command after ;", `grep -q x f; pwd -P`],
+    ["paste reading a process substitution", `paste -sd, <(printf 'a\\nb\\n')`],
+    ["-P as grep's pattern after --", `grep -- -P file`],
+    ["-P as the value of grep -e", `grep -e -P file`],
+    ["paste --serial --delimiters , with a file", `paste --serial --delimiters , list.txt`],
   ];
   for (const [name, body] of cases) {
     it(`passes ${name}`, () => {
@@ -87,6 +122,16 @@ describe("check-bsd-portability — allow", () => {
       expect(r.code).toBe(0);
     });
   }
+});
+
+describe("check-bsd-portability — scope", () => {
+  it("skips node_modules under scripts/", () => {
+    writeScript("ok.sh", "true");
+    writeScript("node_modules/dep/bad.sh", "grep -P x f");
+    const r = runGuard();
+    expect(r.out).toContain("check-bsd-portability: OK (1 shell scripts)");
+    expect(r.code).toBe(0);
+  });
 });
 
 describe("check-bsd-portability — refuses to report success when it examined nothing", () => {

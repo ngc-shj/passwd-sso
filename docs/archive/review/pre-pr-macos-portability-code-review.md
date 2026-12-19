@@ -1,14 +1,18 @@
 # Code Review: pre-pr-macos-portability
 Date: 2026-12-19
-Review round: 1 (code)
+Review round: 2 (code)
 
 Two branches were reviewed together, because the second exists to make the first pushable:
 
-- **A** — passwd-sso `fix/pre-pr-macos-portability` (commit `eba9d5e36` + round-1 fixes): `scripts/pre-pr.sh` and its self-tests failed on macOS (BSD `paste`, no `grep -P`, bash 3.2, APFS case-insensitivity, `/var` → `/private/var`), so the Claude push hook blocked every push from a Mac.
+- **A** — passwd-sso `fix/pre-pr-macos-portability` (commit `eba9d5e36` + review fixes): `scripts/pre-pr.sh` and its self-tests failed on macOS (BSD `paste`, no `grep -P`, bash 3.2, APFS case-insensitivity, `/var` → `/private/var`), so the Claude push hook blocked every push from a Mac.
 - **B** — claude-code-config `fix/pre-pr-push-target` (`hooks/check-pre-pr.sh`, `tests/check-pre-pr.bats`): the push hook gated `$CLAUDE_PROJECT_DIR`'s tree whatever was pushed, so a push from another worktree, or of a branch other than HEAD, was verified against the wrong tree.
 
+Round 1 is recorded first (findings, then its Resolution Status); round 2 follows under "Round 2".
+
 ## Changes from Previous Round
-Initial review. Three expert sub-agents (functionality, security, testing) reviewed both branches; seed pre-screening was unavailable.
+Round 1: initial review. Three expert sub-agents (functionality, security, testing) reviewed both branches; seed pre-screening was unavailable.
+
+Round 2: the round-1 redesign of B (`64b32ae`) still replaced the project directory with the replayed tree whenever it judged the replay exact. Security and functionality both broke that invariant with commands whose shell meaning the text does not show (control flow, `GIT_DIR`, unrecognised push forms, path resolution), so the design changed: the project directory and the start tree are always gated, and the replay only adds. A's static gate missed the most common quoted form. All round-1 resolutions held; nothing resolved in round 1 reopened.
 
 ## Functionality Findings
 A: no Critical/Major findings.
@@ -179,3 +183,183 @@ N/A — no environment constraints declared in Phase 1 (Phase 3 standalone revie
   - Likelihood: high that some are vacuous, unknown how many hide real failures. Making them strict may surface failing tests (7 in `round-24-briefs/measure.bats` already fail on `origin/main`).
   - Cost to fix: the edit is mechanical (append `|| return 1`, or run bats under bash ≥ 4.1), but each newly failing test needs triage.
 - **Orchestrator sign-off**: tracked as a follow-up for the claude-code-config repository; the suite this branch changes is fixed.
+
+# Round 2
+
+## Functionality Findings (round 2)
+- **F-R2-1 [Critical] (B)** A `cd` after a reserved word (`then cd X`, `do cd X`, `! cd X`) was not replayed, yet the replay counted as exact: `if true; then cd P; fi; <push>` from a worktree gated only the worktree.
+- **F-R2-2 [Major] (B)** A push the replay did not recognise (`/usr/bin/git`, `nice -n 5`, `caffeinate`, a push after `then`) was dropped once another push was recorded.
+- **F-R2-3 [Major] (B)** `GIT_DIR=` / `GIT_WORK_TREE=` prefixes and `export GIT_DIR` were not treated like `--git-dir`.
+- **F-R2-4 [Major] (B)** A project directory below its repository's toplevel blocked every push, because trees were looked up at the toplevel.
+- **F-R2-5 [Minor] (B)** Sources were split at `{` (`HEAD@{1}`, `other@{0}`), and sources spelled with an expansion skipped the non-HEAD check.
+- **F-R2-6 [Minor] (B)** Run mode exited 0 in a worktree without the project's script; hook mode blocks that.
+- **F-R2-7 [Minor] (B)** False blocks on `cd --`, a `--delete` after the refspec, and a backslash inside double quotes.
+- **F-R2-8 [Minor] (B)** The start cwd was resolved physically, but bash's `cd ..` is logical.
+- **F-R2-9 [Major] (A)** check-bsd-portability missed `grep -P` / `paste -s` inside a double-quoted `$( … )` or backticks. That is the most common spelling.
+- **F-R2-10 [Minor] (A)** Line continuations hid an offender; `paste -sd, <(…)` and `grep -- -P` were false positives.
+
+## Security Findings (round 2)
+A: no findings. The CI `ENV_POLLUTION_GUARD` holds, and the gate runs in CI's `PRE_PR_STATIC_ONLY=1` static job.
+
+Each B finding below is a regression against `origin/main`. Every one reproduced with a red project gate and a green decoy worktree. Four of them sent the red commit to a real bare remote.
+- **S-R2-1 [Critical]** Replay ignored control flow: `false && cd decoy ; <push>`, a `cd` that fails at runtime, `then` / `!` segments.
+- **S-R2-2 [Critical]** `GIT_DIR=$P/.git` as a prefix, or exported, pushed the project HEAD on a decoy gate.
+- **S-R2-3 [Major]** Unrecognised push forms were ignored once another push was recorded: `/usr/bin/git`, `$( <push> )` inside a heredoc body.
+- **S-R2-4 [Major]** Path resolution diverged from the shell that runs the command:
+  - zsh's two-argument `cd`
+  - `CDPATH`
+  - `cd -P` / `git -C` through a symlink
+  - a backslash inside double quotes
+  - a `\x1f` inside a word
+  - `<<` stripping tabs
+- **S-R2-5 [Major]** The matching refspec `:` / `+:` and `--tags` sent refs other than HEAD from an "exact" tree.
+- **S-R2-6 [Minor, pre-existing]** Neither hook detects these forms: `git -c alias.p=push p`, configured aliases, `-c remote.*.push`, `-c push.default=matching`.
+
+## Testing Findings (round 2)
+- **T-R2-1 [Major] (B)** The never-fewer-trees union was pinned for only some ambiguity sources. Mutants of `||`, `&`, a pipeline `cd`, a quoted `$`, the interpreter list, `--git-dir` and `foreign` each reproduced S-B1.
+- **T-R2-2 [Major] (B)** Prefix stripping (`VAR=`, `rtk`, `env`) and `<<-` were unpinned.
+- **T-R2-3 [Major] (B)** The per-tree cache loop was never run with a worktree or with more than one tree.
+- **T-R2-4 [Minor] (B)** The run-mode retarget guards were unpinned: run from a non-repo dir, run from an unrelated repo.
+- **T-R2-5 [Minor] (B)** Untested: bare `cd` → `$HOME`, the `gh pr create` directory, `\x01` strip, `--branches`.
+- **T-R2-6 [Minor] (B)** Missing allow pairs: trailing comment, `&>file`, `cd -P`, `cd -`.
+- **T-R2-7 [Minor] (B)** `../ptwt-new` was outside the teardown namespace.
+- **T-R2-8 [Minor] (A)** In the portability check, the segment separators, path-qualified grep, the `#` clause and the escaped-quote clause survived mutation; the `|` and `;` mutants failed open.
+- **T-R2-9 [Minor] (A)** The portability check missed continuations, `paste` without `-s` (BSD needs an operand either way, confirmed: `printf 'a\nb\n' | /usr/bin/paste -d,` prints usage, rc 1), and `/usr/bin/paste`.
+
+## Adjacent Findings (round 2)
+F-R2-1/2/3/5/6/8 were tagged Adjacent: Security. They were merged with S-R2-1..5, which share the root cause. T-R2-9 was tagged Adjacent: Functionality and handled with F-R2-10.
+
+## Quality Warnings (round 2)
+None. Every finding carried a reproduction command or a mutation result.
+
+## Recurring Issue Check (round 2)
+### Functionality expert
+- R3: F-R2-6, F-R2-3.
+- R16: F-R2-9.
+- R29: header claim "no command is gated on fewer trees" (F-R2-1/2/3/8); S-B3 resolution text (F-R2-5).
+- R33: F-R2-5, F-R2-6.
+- R43: F-R2-1/2/3/8, F-R2-4.
+- R44: no issue.
+- R47: F-R2-1/3/5/7/8/9.
+- R48: F-R2-5.
+- R49: F-R2-1/2/5/9.
+- R50: F-R2-5.
+- R51: unchanged.
+- R52: F-R2-4/6.
+- Per-tree cache: no issue.
+- Others: N/A.
+### Security expert
+- R43: S-R2-1..5.
+- R44: OK (22 odd inputs, no crash).
+- R47: S-R2-5.
+- R48: S-R2-1/4.
+- R49: S-R2-5.
+- R50: S-R2-5.
+- R51: S-R2-5/6.
+- R52: S-R2-1..4.
+- R16: B S-R2-4.
+- R33: A OK.
+- Others: N/A.
+- RS3: S-R2-1..6.
+- RS4: OK.
+- RS6: S-R2-1..5 (regressions), S-R2-6 (pre-existing).
+- RS1/2/5: N/A.
+### Testing expert
+- R16: T-R2-9.
+- R33: OK for A; B has no CI.
+- R44: OK.
+- Others: N/A.
+- RT1/3/4/6/9: OK.
+- RT2: T-R2-4.
+- RT5: T-R2-1/2/3.
+- RT7: T-R2-1/2/3/8.
+- RT8: T-R2-6/8.
+- RT10: no new platform dependence.
+- RT11: T-R2-7.
+
+## Environment Verification Report (round 2)
+N/A — no environment constraints declared in Phase 1. Local verification on macOS (`/bin/bash` 3.2.57):
+- B: `bats tests/check-pre-pr.bats` 140/140.
+- A: the check-bsd-portability self-test passes 46/46.
+- A: the full `scripts/pre-pr.sh` was run through `check-pre-pr.sh run`, with libpq on `PATH` (see Resolution Status).
+
+## Resolution Status (round 2)
+
+### S-R2-1..5 / F-R2-1/2/3 / T-R2-1 [Critical] Replay judged exact replaced the project dir — fixed by design change
+- **Action:** `resolve_push_target` now always adds two trees: the project directory and the start tree (`.cwd`'s worktree). Anything the replay follows is only added on top, so the old hook's tree is gated for every command. This is a direct consequence of the claim, not something enumerated per shell construct.
+- **Removed as dead weight:** the "ambiguous" flag (and with it the `foreign` / empty fallbacks).
+- **Kept (fail-closed):** the blocks for non-HEAD sources, a missing literal directory, `--all`/`--mirror`/`--branches`, patterns, and a missing script.
+- **Alternatives searched:**
+  1. Keep replace semantics and enumerate the desync sources. Rejected: they are open-ended (zsh as the user's shell, inherited `CDPATH`, aliases, git's physical chdir). Both experts showed each enumeration leaks.
+  2. Declare "exact" only for a single simple `git` command. Rejected: still wrong under zsh and an inherited `CDPATH`.
+- **Cost accepted:** a push from a second worktree also runs the project's gate. It is cheap when the opt-in pass cache is enabled and the project tree is unchanged.
+- **The replay now models more shell semantics, to cut false blocks and wrong extra trees:**
+  - subshells `( … )`, `$( … )`, backticks and `&` jobs do not move the cwd past their end;
+  - reserved words and wrappers (`then`, `!`, `nice`, `timeout`, `/usr/bin/git`, …) are seen through;
+  - `GIT_DIR`-like assignments or exports, `--git-dir`, `env -C`, `xargs`, `source`/`eval`, two-operand `cd`, `cd -`, bare `pushd`, `popd`, `CDPATH` and expansions make the affected push unfollowable (nothing added, source not judged);
+  - `cd` is logical unless `-P`; `git -C` is physical;
+  - `<<` and `<<-` are told apart; a backslash inside double quotes is kept unless bash drops it; `\x1f` is stripped.
+- **Modified file:** `hooks/check-pre-pr.sh` (B): `resolve_push_target`, `_tokenize`, `_replay_element`, `_relocates`, `_chdir`, `_resolve_dir`, `_lexical`.
+
+### S-R2-5 matching refspec — fixed
+- **Action:** `:` and `+:` block, like `--all`. `--tags` / `--follow-tags` stay in the documented "not covered (unchanged)" list. That list is accurate again, now that the project directory is always gated.
+
+### F-R2-4 subdirectory project — fixed
+- **Action:** the project's path below its toplevel (`_project_prefix`) is carried to every gated tree, in hook mode and in run mode.
+
+### F-R2-5 brace split — fixed; expansion sources — Accepted
+- **Fixed:** `{` / `}` are no longer token separators, so `HEAD@{1}` and `other@{0}` resolve.
+- **Anti-Deferral check:** acceptable risk.
+  - **Worst case:** `git push origin "$BR"` sends a branch whose tree was not gated. The old hook had the same gap, and the project directory and start tree still run.
+  - **Likelihood:** medium, because `"$(git branch --show-current)"` is a common agent spelling. Blocking every expansion source would refuse that ordinary form.
+  - **Cost to fix:** evaluating the expansion means executing command text, which is out of bounds for this hook.
+  - **Orchestrator sign-off:** listed under "Not covered (unchanged)" in the hook header.
+
+### F-R2-6 / T-R2-4 run mode — fixed
+- **Action:** a worktree without the project's script exits 2 with the reason. Tests pin run mode from a non-repo directory and from an unrelated repository (both run the project's gate, rc 1 for a failing script).
+
+### F-R2-7 / F-R2-8 / T-R2-5 / T-R2-6 — fixed
+- **Action:**
+  - `cd --` is handled.
+  - Options are read before refspecs (a trailing `--delete`).
+  - The double-quote backslash is kept.
+  - `cd ..` is resolved logically.
+  - Tests added: bare `cd` → `$HOME`, `cd ~/x`, `gh pr create` after `cd`, `--branches`, trailing comment, `&>file`, `cd -P` (both ways), `cd -`.
+
+### T-R2-2 / T-R2-3 / T-R2-7 — fixed
+- **T-R2-2:** a deny test covers each prefix and wrapper (`rtk`, `command`, `nohup`, `GIT_TRACE=0`, `env`, `/usr/bin/git`, `nice -n 5`, `timeout 60`, `if … then`), plus `<<-` and `<<` heredoc tests.
+- **T-R2-3:** two cache tests: a cached project pass does not skip a failing worktree, and a worktree's entry follows its own fingerprint.
+- **T-R2-7:** `$PT-new` replaces `../ptwt-new`.
+
+### S-R2-6 [Minor] alias / config-driven pushes — Accepted (pre-existing)
+- **Anti-Deferral check:** pre-existing in unchanged behaviour. Both hooks allow these forms.
+- **Justification:**
+  - **Worst case:** a push through `git -c alias.p=push p` or a configured alias is not recognised as a push. The old hook had the same gap.
+  - **Likelihood:** low for agent-written commands.
+  - **Cost to fix:** high. Recognising aliases means reading git config per command, and any alias can wrap any subcommand.
+- **Orchestrator sign-off:** accepted; the hook header lists it as not covered.
+
+### F-R2-9 / F-R2-10 / T-R2-8 / T-R2-9 (A) portability gate — fixed
+- **Action:**
+  - The segmenter keeps a stack of open substitutions, so `$( … )` and backticks are scanned inside double quotes too, and the quote state is restored after them.
+  - Logical lines are joined at backslash-newline.
+  - `<( … )` counts as a paste operand.
+  - grep's option scan stops at `--` and skips the values of `-e`/`-f`/`-A`/`-B`/`-C`/`-m`.
+  - `paste` without `-s` is checked too (BSD needs an operand either way).
+  - Path-qualified `grep`/`paste` are matched.
+- **Tests:** the self-test grows from 22 to 46 cases.
+- **Verification:**
+  - Against main's tree it still flags the 4 original offenders.
+  - Against the current tree: OK (53 scripts).
+- **Modified files:** `scripts/checks/check-bsd-portability.mjs`, `scripts/__tests__/check-bsd-portability.test.mjs`, the wiring comment in `scripts/pre-pr.sh`.
+
+### Mutation verification (round 2)
+- **B:**
+  - Ran 53 single-clause mutants of the new hook against the full suite.
+  - 51 killed.
+  - 2 equivalent on this host:
+    - R52: dropping the early `return` after the missing-directory block still leaves `PUSH_BLOCK` set, and the missing dir is then skipped.
+    - R53: removing the `\x01` strip; a forged marker does not reach the replay's `case` match under `/bin/bash` 3.2. The strip stays as defense-in-depth, and its test passes either way here.
+- **A:**
+  - 23 mutants: 22 killed.
+  - The 23rd targeted the unquoted-`$(` branch, which was removed as redundant with `(`.
