@@ -22,7 +22,9 @@ const { mockFetch, mockToast, mockCanUsePasskeyRecovery, mockReauthenticateWithP
 
 vi.mock("next-intl", () => ({
   useTranslations: () => (key: string, params?: Record<string, unknown>) =>
-    params && "count" in params ? `${key}:${String(params.count)}` : key,
+    params && "count" in params ? `${key}:${String(params.count)}`
+      : params && "name" in params ? `${key}:${String(params.name)}`
+      : key,
   useLocale: () => "en",
 }));
 
@@ -106,11 +108,13 @@ vi.mock("@/components/ui/badge", () => ({
   Badge: ({
     children,
     variant,
+    title,
   }: {
     children: ReactNode;
     variant?: string;
+    title?: string;
   }) => (
-    <span data-testid="badge" data-variant={variant}>
+    <span data-testid="badge" data-variant={variant} title={title}>
       {children}
     </span>
   ),
@@ -238,7 +242,32 @@ vi.mock("@/components/ui/button", () => ({
   ),
 }));
 
+// Native <select> stand-in that takes its trigger's id, so the dialog's
+// Label htmlFor association is what names it (as in the audit-card test).
+vi.mock("@/components/ui/select", async () => {
+  const React = await import("react");
+  const SelectTrigger = (_: { id?: string; className?: string; children?: ReactNode }) => null;
+  return {
+    Select: ({ children, value, onValueChange }: { children: ReactNode; value: string; onValueChange?: (v: string) => void }) => {
+      const parts = React.Children.toArray(children) as React.ReactElement<{ id?: string }>[];
+      const trigger = parts.find((c) => c.type === SelectTrigger);
+      return (
+        <select id={trigger?.props.id} value={value} onChange={(e) => onValueChange?.(e.target.value)}>
+          {parts.filter((c) => c.type !== SelectTrigger)}
+        </select>
+      );
+    },
+    SelectTrigger,
+    SelectValue: () => null,
+    SelectContent: ({ children }: { children: ReactNode }) => <>{children}</>,
+    SelectItem: ({ value, children }: { children: ReactNode; value: string }) => (
+      <option value={value}>{children}</option>
+    ),
+  };
+});
+
 import { ServiceAccountCard } from "./service-account-card";
+import { API_PATH } from "@/lib/constants";
 
 const sampleAccounts = [
   {
@@ -292,9 +321,17 @@ async function expandSa(name: string) {
   });
 }
 
-function setupFetchAccounts(accounts = sampleAccounts) {
+const sampleTeams = [
+  { id: "team-ops", name: "Ops", slug: "ops" },
+  { id: "team-pay", name: "Payments", slug: "payments" },
+];
+
+function setupFetchAccounts(accounts: Record<string, unknown>[] = sampleAccounts) {
   mockFetch.mockImplementation((url: string, init?: RequestInit) => {
     if (!init?.method || init.method === "GET") {
+      if (url === API_PATH.TENANT_TEAMS) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(sampleTeams) });
+      }
       if (url.includes("/tokens")) {
         return Promise.resolve({
           ok: true,
@@ -449,7 +486,173 @@ describe("ServiceAccountCard", () => {
         (postCalls[0][1] as Record<string, unknown>).body as string
       );
       expect(body.name).toBe("my-new-sa");
+      expect(body).not.toHaveProperty("teamId");
     });
+  });
+
+  async function openCreateDialog() {
+    await act(async () => {
+      render(<ServiceAccountCard />);
+    });
+    await screen.findByText("noServiceAccounts");
+    await act(async () => {
+      fireEvent.click(screen.getByText("createServiceAccount"));
+    });
+  }
+
+  it("creates SA bound to the selected team", async () => {
+    setupFetchAccounts([]);
+    await openCreateDialog();
+
+    fireEvent.change(screen.getByPlaceholderText("saNamePlaceholder"), { target: { value: "ops-bot" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "saTeam" }), { target: { value: "team-ops" } });
+    await act(async () => {
+      fireEvent.click(screen.getByText("create"));
+    });
+
+    const post = mockFetch.mock.calls.find((c: unknown[]) => (c[1] as RequestInit | undefined)?.method === "POST");
+    expect(JSON.parse((post?.[1] as RequestInit).body as string)).toEqual({ name: "ops-bot", teamId: "team-ops" });
+  });
+
+  it("offers every tenant team as a binding target, labelled by name and slug", async () => {
+    setupFetchAccounts([]);
+    await openCreateDialog();
+
+    const options = within(screen.getByRole("combobox", { name: "saTeam" })).getAllByRole("option");
+    expect(options.map((o) => o.textContent)).toEqual(["saTeamNone", "Ops (ops)", "Payments (payments)"]);
+    expect(screen.queryByText("saTeamsLoadFailed")).not.toBeInTheDocument();
+  });
+
+  it("drops a team chosen before the dialog was cancelled", async () => {
+    setupFetchAccounts([]);
+    await openCreateDialog();
+    fireEvent.change(screen.getByRole("combobox", { name: "saTeam" }), { target: { value: "team-ops" } });
+    fireEvent.click(screen.getByText("cancel"));
+    await act(async () => {
+      fireEvent.click(screen.getByText("createServiceAccount"));
+    });
+
+    expect(screen.getByRole("combobox", { name: "saTeam" })).toHaveValue("__none__");
+    fireEvent.change(screen.getByPlaceholderText("saNamePlaceholder"), { target: { value: "plain-bot" } });
+    await act(async () => {
+      fireEvent.click(screen.getByText("create"));
+    });
+    const post = mockFetch.mock.calls.find((c: unknown[]) => (c[1] as RequestInit | undefined)?.method === "POST");
+    expect(JSON.parse((post?.[1] as RequestInit).body as string)).not.toHaveProperty("teamId");
+  });
+
+  it("says when the team list could not be loaded", async () => {
+    mockFetch.mockImplementation((url: string) =>
+      url === API_PATH.TENANT_TEAMS
+        ? Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) })
+        : Promise.resolve({ ok: true, json: () => Promise.resolve({ serviceAccounts: [] }) }),
+    );
+    await openCreateDialog();
+
+    expect(await screen.findByText("saTeamsLoadFailed")).toBeInTheDocument();
+  });
+
+  function failCreateWith404() {
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({ error: "NOT_FOUND" }) });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve(url === API_PATH.TENANT_TEAMS ? sampleTeams : { serviceAccounts: [] }),
+      });
+    });
+  }
+
+  const teamLoads = () => mockFetch.mock.calls.filter((c: unknown[]) => c[0] === API_PATH.TENANT_TEAMS).length;
+
+  it("reloads the teams each time the create dialog opens", async () => {
+    setupFetchAccounts([]);
+    await act(async () => {
+      render(<ServiceAccountCard />);
+    });
+    await screen.findByText("noServiceAccounts");
+    const atMount = teamLoads();
+    await act(async () => {
+      fireEvent.click(screen.getByText("createServiceAccount"));
+    });
+
+    expect(teamLoads()).toBe(atMount + 1);
+  });
+
+  it("reports a team that disappeared before creation, clears it and reloads the teams", async () => {
+    failCreateWith404();
+    await openCreateDialog();
+    const beforeCreate = teamLoads();
+
+    fireEvent.change(screen.getByPlaceholderText("saNamePlaceholder"), { target: { value: "ops-bot" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "saTeam" }), { target: { value: "team-ops" } });
+    await act(async () => {
+      fireEvent.click(screen.getByText("create"));
+    });
+
+    expect(mockToast.error).toHaveBeenCalledWith("saTeamNotFound");
+    // The vanished team is cleared without assuming "no team": creating waits
+    // for a new choice (a native select shows its first option for a value
+    // none of its options carries, so the value itself is not observable here).
+    expect(screen.getByText("create")).toBeDisabled();
+    expect(teamLoads()).toBe(beforeCreate + 1);
+  });
+
+  it("does not let a retry after a vanished team create an unbound account until no team is chosen deliberately", async () => {
+    failCreateWith404();
+    await openCreateDialog();
+    fireEvent.change(screen.getByPlaceholderText("saNamePlaceholder"), { target: { value: "ops-bot" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "saTeam" }), { target: { value: "team-ops" } });
+    await act(async () => {
+      fireEvent.click(screen.getByText("create"));
+    });
+    const posts = () => mockFetch.mock.calls.filter((c: unknown[]) => (c[1] as RequestInit | undefined)?.method === "POST");
+    expect(posts()).toHaveLength(1);
+
+    expect(screen.getByText("create")).toBeDisabled();
+    fireEvent.change(screen.getByRole("combobox", { name: "saTeam" }), { target: { value: "__none__" } });
+    expect(screen.getByText("create")).not.toBeDisabled();
+    await act(async () => {
+      fireEvent.click(screen.getByText("create"));
+    });
+    expect(posts()).toHaveLength(2);
+    expect(JSON.parse((posts()[1][1] as RequestInit).body as string)).not.toHaveProperty("teamId");
+  });
+
+  it("reports a 404 without a team as a plain creation failure", async () => {
+    failCreateWith404();
+    await openCreateDialog();
+
+    fireEvent.change(screen.getByPlaceholderText("saNamePlaceholder"), { target: { value: "plain-bot" } });
+    await act(async () => {
+      fireEvent.click(screen.getByText("create"));
+    });
+
+    expect(mockToast.error).toHaveBeenCalledWith("saCreateFailed");
+    expect(mockToast.error).not.toHaveBeenCalledWith("saTeamNotFound");
+  });
+
+  it("shows the bound team of an active and an inactive service account", async () => {
+    setupFetchAccounts([
+      { ...sampleAccounts[0], team: { name: "Ops", slug: "ops" } },
+      { ...sampleAccounts[0], id: "sa-3", name: "unbound-bot", team: null },
+      { ...sampleAccounts[1], team: { name: "Payments", slug: "payments" } },
+    ]);
+
+    await act(async () => {
+      render(<ServiceAccountCard />);
+    });
+    await screen.findByText("deploy-bot");
+    const badges = () => screen.getAllByTestId("badge").map((b) => b.textContent);
+    // The title carries the full label once the badge truncates it.
+    const teamBadge = (text: string) => screen.getAllByTestId("badge").find((b) => b.textContent === text);
+    expect(badges().filter((b) => b?.startsWith("saBoundTeam"))).toEqual(["saBoundTeam:Ops (ops)"]);
+    expect(teamBadge("saBoundTeam:Ops (ops)")).toHaveAttribute("title", "Ops (ops)");
+
+    await expandInactiveSection();
+    expect(badges()).toContain("saBoundTeam:Payments (payments)");
+    expect(teamBadge("saBoundTeam:Payments (payments)")).toHaveAttribute("title", "Payments (payments)");
   });
 
   it("shows name conflict error on 409 SA_NAME_CONFLICT", async () => {

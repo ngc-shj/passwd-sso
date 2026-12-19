@@ -39,7 +39,15 @@ import {
 import { Bot, ChevronDown, Loader2, Plus, Trash2, Pencil, KeyRound } from "lucide-react";
 import { toast } from "sonner";
 import { Separator } from "@/components/ui/separator";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { apiPath } from "@/lib/constants";
+import { tenantTeamOptionLabel, useTenantTeamOptions } from "@/hooks/team/use-tenant-team-options";
 import { MAX_SA_TOKEN_EXPIRY_DAYS, SA_TOKEN_ISSUABLE_SCOPES } from "@/lib/constants/auth/service-account";
 import { formatDateTime } from "@/lib/format/format-datetime";
 import { ScopeBadges } from "@/components/settings/developer/scope-badges";
@@ -63,7 +71,14 @@ interface ServiceAccount {
   description: string | null;
   isActive: boolean;
   createdAt: string;
+  team?: { name: string; slug: string } | null;
 }
+
+// "No team" for the Select, which cannot carry an empty value.
+const NO_TEAM = "__none__";
+// No choice made: after a 404 the chosen team is gone, and "no team" must be
+// chosen deliberately, since the binding cannot be added later.
+const TEAM_UNCHOSEN = "";
 
 interface SaToken {
   id: string;
@@ -96,6 +111,10 @@ export function ServiceAccountCard() {
   const [createName, setCreateName] = useState("");
   const [createDescription, setCreateDescription] = useState("");
   const [createNameError, setCreateNameError] = useState("");
+  // The binding decides which team's entries the SA can be granted; it is set
+  // at creation only (serviceAccountCreateSchema).
+  const [createTeamId, setCreateTeamId] = useState(NO_TEAM);
+  const { teams, loadFailed: teamsLoadFailed, reload: reloadTeams } = useTenantTeamOptions();
 
   // Edit SA dialog
   const [editOpen, setEditOpen] = useState(false);
@@ -213,10 +232,14 @@ export function ServiceAccountCard() {
       setCreateName("");
       setCreateDescription("");
       setCreateNameError("");
+      setCreateTeamId(NO_TEAM);
     }
   };
 
   const handleCreate = async () => {
+    // Create is disabled meanwhile; refuse here too, so no other submit path
+    // can turn a vanished team into an unbound account.
+    if (createTeamId === TEAM_UNCHOSEN) return;
     if (!createName.trim()) {
       setCreateNameError(t("saNameRequired"));
       return;
@@ -234,6 +257,7 @@ export function ServiceAccountCard() {
         body: JSON.stringify({
           name: createName.trim(),
           ...(createDescription.trim() && { description: createDescription.trim() }),
+          ...(createTeamId !== NO_TEAM && createTeamId !== TEAM_UNCHOSEN && { teamId: createTeamId }),
         }),
       });
       if (!res.ok) {
@@ -242,15 +266,17 @@ export function ServiceAccountCard() {
           setCreateNameError(t("saNameConflict"));
         } else if (res.status === 422 && body?.error === API_ERROR.SA_LIMIT_EXCEEDED) {
           toast.error(t("saLimitReached"));
+        } else if (res.status === 404 && createTeamId !== NO_TEAM) {
+          toast.error(t("saTeamNotFound"));
+          setCreateTeamId(TEAM_UNCHOSEN);
+          void reloadTeams();
         } else {
           toast.error(t("saCreateFailed"));
         }
         return;
       }
       toast.success(t("saCreated"));
-      setCreateOpen(false);
-      setCreateName("");
-      setCreateDescription("");
+      handleCreateOpenChange(false);
       fetchAccounts();
     } catch {
       toast.error(t("saCreateFailed"));
@@ -495,7 +521,13 @@ export function ServiceAccountCard() {
           cancelLabel={tCommon("cancel")}
         />
         <section className="space-y-3">
-          <Button size="sm" onClick={() => setCreateOpen(true)}>
+          <Button
+            size="sm"
+            onClick={() => {
+              setCreateOpen(true);
+              void reloadTeams();
+            }}
+          >
             <Plus className="mr-1 h-4 w-4" />
             {t("createServiceAccount")}
           </Button>
@@ -536,6 +568,11 @@ export function ServiceAccountCard() {
                           <span className="text-xs text-muted-foreground truncate hidden sm:block min-w-0">
                             {sa.description}
                           </span>
+                        )}
+                        {sa.team && (
+                          <Badge variant="outline" className="max-w-[50%]" title={tenantTeamOptionLabel(sa.team)}>
+                            <span className="truncate">{t("saBoundTeam", { name: tenantTeamOptionLabel(sa.team) })}</span>
+                          </Badge>
                         )}
                         <Badge variant={sa.isActive ? "default" : "secondary"} className="shrink-0">
                           {sa.isActive ? t("saActive") : t("saInactive")}
@@ -711,6 +748,11 @@ export function ServiceAccountCard() {
                                 <span className="text-xs text-muted-foreground truncate hidden sm:block min-w-0">
                                   {sa.description}
                                 </span>
+                              )}
+                              {sa.team && (
+                                <Badge variant="outline" className="max-w-[50%]" title={tenantTeamOptionLabel(sa.team)}>
+                                  <span className="truncate">{t("saBoundTeam", { name: tenantTeamOptionLabel(sa.team) })}</span>
+                                </Badge>
                               )}
                               <Badge variant="secondary" className="shrink-0">
                                 {t("saInactive")}
@@ -902,12 +944,32 @@ export function ServiceAccountCard() {
                 placeholder={t("saDescriptionPlaceholder")}
               />
             </div>
+            <div className="space-y-2">
+              <Label htmlFor="sa-create-team">{t("saTeam")}</Label>
+              <Select value={createTeamId} onValueChange={setCreateTeamId}>
+                <SelectTrigger id="sa-create-team" className="w-full">
+                  <SelectValue placeholder={t("saTeamNotFound")} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_TEAM}>{t("saTeamNone")}</SelectItem>
+                  {teams.map((team) => (
+                    <SelectItem key={team.id} value={team.id}>
+                      {tenantTeamOptionLabel(team)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {teamsLoadFailed && (
+                <p className="text-xs text-destructive">{t("saTeamsLoadFailed")}</p>
+              )}
+              <p className="text-xs text-muted-foreground">{t("saTeamHelp")}</p>
+            </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => handleCreateOpenChange(false)}>
               {tCommon("cancel")}
             </Button>
-            <Button onClick={handleCreate} disabled={creating || !createName.trim()}>
+            <Button onClick={handleCreate} disabled={creating || !createName.trim() || createTeamId === TEAM_UNCHOSEN}>
               {creating && <Loader2 className="h-4 w-4 animate-spin mr-1" />}
               {tCommon("create")}
             </Button>

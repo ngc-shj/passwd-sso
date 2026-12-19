@@ -252,7 +252,7 @@
   "saGrantDialogTitle": "Grant machine access",
   "saGrantDialogDesc": "Choose a service account and confirm its key against the host before the entry key is wrapped to it.",
   "saGrantSelectLabel": "Service account",
-  "saGrantNoEligible": "No active service account bound to this team has a public key. A tenant admin registers the key on the service account.",
+  "saGrantNoEligible": "No active service account bound to this team has a public key. A tenant admin binds a service account to this team when creating it, and registers its key.",
   "saGrantPasteLabel": "Fingerprint printed on the host",
   "saGrantPasteHelp": "Run passwd-sso sa pubkey on the host and paste the full 64-character fingerprint. It is not shown here, so it cannot be satisfied by copying from this page.",
   "saGrantPastePlaceholder": "64 hexadecimal characters",

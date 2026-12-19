@@ -181,6 +181,20 @@ describe("GET /api/tenant/service-accounts", () => {
     expect(mockServiceAccountFindMany.mock.calls[0][0].select).not.toHaveProperty("createdBy");
   });
 
+  it("returns the bound team's name so the list can show the binding", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+    const TEAM_ID = "11111111-1111-4111-8111-111111111111";
+    mockServiceAccountFindMany.mockResolvedValue([{ ...makeListRow(), teamId: TEAM_ID, team: { name: "Ops", slug: "ops" } }]);
+    mockUserFindMany.mockResolvedValue([]);
+
+    const res = await GET(createRequest("GET", "http://localhost/api/tenant/service-accounts"));
+    const { json } = await parseResponse(res);
+
+    expect(mockServiceAccountFindMany.mock.calls[0][0].select.team).toEqual({ select: { name: true, slug: true } });
+    expect(json[0]).toMatchObject({ teamId: TEAM_ID, team: { name: "Ops", slug: "ops" } });
+  });
+
   it("returns 401 for unauthenticated users", async () => {
     mockAuth.mockResolvedValue(null);
 

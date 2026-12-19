@@ -7,15 +7,14 @@
  * -> revoke.
  *
  * The browser is the only place the entry's ItemKey is unwrapped and wrapped to
- * the SA, so the grant itself is driven through the UI. The team and entry are
- * created through the UI too (the entry gets a real ItemKey); only the SA is
- * created through the API, because the SA create form has no team field. The
- * re-key's effect on the grant is written as the item_key_id trigger writes it
+ * the SA, so the grant itself is driven through the UI. The team, the entry
+ * (with a real ItemKey) and the SA are created through the UI too: the SA is
+ * bound to the team in its create dialog, and the grant dialog offering it is
+ * the proof the binding reached the server. The re-key's effect on the grant is written as the item_key_id trigger writes it
  * (the rotation and re-key UI have their own specs; real-DB tests drive the
  * production re-key route into that trigger).
  */
-import { test, expect, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
-import { configuredSessionCookieName } from "../../src/lib/auth/session/cookie-name";
+import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 import { canonicalEcPublicJwk, saPublicKeyFingerprint } from "../../src/lib/crypto/crypto-sa-grant";
 import { displayFingerprint } from "../../src/lib/team/sa-grant-ui";
 import { getAuthState } from "../helpers/fixtures";
@@ -29,20 +28,19 @@ import { VaultLockPage } from "../page-objects/vault-lock.page";
 test.describe.serial("Service account entry grants", () => {
   const ts = Date.now();
   const TEAM_NAME = `E2E-SaGrant-${ts}`;
+  const TEAM_SLUG = `e2e-sa-grant-${ts}`;
   const ENTRY_TITLE = `E2E SaGrant Entry ${ts}`;
   const SA_NAME = `e2e-sa-${ts}`;
 
   let context: BrowserContext;
   let teamPage: Page;
   let adminPage: Page;
-  let api: APIRequestContext;
-  let teamId: string;
   let publicJwk: string;
   let fingerprint: string;
 
   const grantPosts: string[] = [];
 
-  test.beforeAll(async ({ browser, playwright }) => {
+  test.beforeAll(async ({ browser }) => {
     const { teamOwner } = getAuthState();
 
     // A fresh P-256 key pair: the private half stays here, as it would on the host.
@@ -58,16 +56,6 @@ test.describe.serial("Service account entry grants", () => {
     teamPage = await context.newPage();
     adminPage = await context.newPage();
 
-    const baseURL = test.info().project.use.baseURL;
-    if (!baseURL) throw new Error("sa-entry-grant spec: no baseURL");
-    api = await playwright.request.newContext({
-      baseURL,
-      extraHTTPHeaders: {
-        Cookie: `${configuredSessionCookieName()}=${teamOwner.sessionToken}`,
-        Origin: new URL(baseURL).origin,
-      },
-    });
-
     teamPage.on("request", (req) => {
       if (req.method() === "POST" && /\/api\/teams\/[^/]+\/passwords\/[^/]+\/sa-grants$/.test(req.url())) {
         grantPosts.push(req.url());
@@ -76,7 +64,6 @@ test.describe.serial("Service account entry grants", () => {
   });
 
   test.afterAll(async () => {
-    await api?.dispose();
     await context?.close();
     await closePool();
   });
@@ -87,10 +74,10 @@ test.describe.serial("Service account entry grants", () => {
     await teamPage.goto("/ja/admin/tenant/teams");
     const teams = new TeamsPage(teamPage);
     await expect(teams.createTeamButton).toBeVisible({ timeout: 15_000 });
-    await teams.createTeam(TEAM_NAME, `e2e-sa-grant-${ts}`, undefined, teamOwner.passphrase!);
+    await teams.createTeam(TEAM_NAME, TEAM_SLUG, undefined, teamOwner.passphrase!);
     await expect(teams.teamByName(TEAM_NAME)).toBeVisible({ timeout: 15_000 });
 
-    teamId = await teams.openTeamVault(TEAM_NAME, teamOwner.passphrase!);
+    await teams.openTeamVault(TEAM_NAME, teamOwner.passphrase!);
 
     const dashboard = new TeamDashboardPage(teamPage);
     await dashboard.createNewPassword();
@@ -100,18 +87,24 @@ test.describe.serial("Service account entry grants", () => {
     await expect(teamPage.getByText(ENTRY_TITLE).first()).toBeVisible({ timeout: 15_000 });
   });
 
-  test("a tenant admin registers the service account's public key", async ({}, testInfo) => {
+  test("a tenant admin creates the service account bound to the team and registers its key", async ({}, testInfo) => {
     testInfo.setTimeout(60_000);
     const { teamOwner } = getAuthState();
     await refreshSessionRecency(teamOwner.sessionToken);
 
-    const created = await api.post("/api/tenant/service-accounts", {
-      data: { name: SA_NAME, teamId },
-      headers: { "Content-Type": "application/json" },
-    });
-    expect(created.status()).toBe(201);
-
     await adminPage.goto("/ja/admin/tenant/machine-identity/service-accounts/accounts");
+    await adminPage.getByRole("button", { name: /^サービスアカウントを作成$|^Create Service Account$/ }).click();
+    const createDialog = adminPage.getByRole("dialog");
+    await createDialog.getByPlaceholder(/^例: ci-bot$|^e\.g\. ci-bot$/).fill(SA_NAME);
+    await createDialog.getByLabel(/^チーム$|^Team$/).click();
+    await adminPage.getByRole("option", { name: `${TEAM_NAME} (${TEAM_SLUG})`, exact: true }).click();
+    await createDialog.getByRole("button", { name: /^作成$|^Create$/ }).click();
+    await expect(createDialog).toBeHidden({ timeout: 15_000 });
+
+    const row = adminPage.getByRole("button", { name: new RegExp(SA_NAME) });
+    await expect(row).toBeVisible({ timeout: 15_000 });
+    await expect(row).toContainText(`${TEAM_NAME} (${TEAM_SLUG})`);
+
     await adminPage.getByText(SA_NAME).first().click();
     await adminPage.getByLabel(/公開鍵 \(JWK\)|Public key \(JWK\)/).fill(publicJwk);
     await expect(adminPage.getByTestId("sa-public-key-pasted-fingerprint")).toHaveText(fingerprint);

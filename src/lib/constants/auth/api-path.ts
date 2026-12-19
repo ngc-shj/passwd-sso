@@ -76,6 +76,7 @@ export const API_PATH = {
   TENANT_AUDIT_LOGS: "/api/tenant/audit-logs",
   TENANT_BREAKGLASS: "/api/tenant/breakglass",
   TENANT_WEBHOOKS: "/api/tenant/webhooks",
+  TENANT_TEAMS: "/api/tenant/teams",
   TENANT_TEAMS_OWNERLESS: "/api/tenant/teams/ownerless",
   TENANT_AUDIT_DELIVERY_TARGETS: "/api/tenant/audit-delivery-targets",
   TRAVEL_MODE: "/api/travel-mode",
