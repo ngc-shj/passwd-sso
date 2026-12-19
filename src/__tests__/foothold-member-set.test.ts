@@ -63,7 +63,13 @@ const NESTED_WRITE_KEYS: ReadonlySet<string> = new Set([
   "create", "createMany", "connectOrCreate", "upsert", "update", "updateMany", "set",
 ]);
 const VERDICT_CALLS: ReadonlySet<string> = new Set(["creatorVerdicts", "webhookCreatorVerdicts"]);
-const GATE = "lockFootholdWriter";
+/**
+ * The full locks only. lockFootholdRows and lockFootholdCredentials are the
+ * halves lockTeamServiceAccountWriter composes around its team checks; a write
+ * gated by one half alone holds either no credential lock or no tenant row.
+ */
+const GATES: ReadonlySet<string> = new Set(["lockFootholdWriter", "lockTeamServiceAccountWriter"]);
+const GATE = [...GATES].join(" / ");
 const GATE_MODULE = "@/lib/tenant/foothold-write-gate";
 const WEBHOOK_MODELS: ReadonlySet<string> = new Set(["tenantWebhook", "teamWebhook"]);
 const WEBHOOK_TABLES: ReadonlySet<string> = new Set(["tenant_webhooks", "team_webhooks"]);
@@ -473,20 +479,20 @@ interface Analysis {
   writers: (Site & { gate: "ok" | "missing" | "after-lock" | "after-write" | "no-import" })[];
 }
 
-function hasGateImport(file: SourceFile): boolean {
+function hasGateImport(file: SourceFile, gate: string): boolean {
   return file.getImportDeclarations().some(
-    (d) => d.getModuleSpecifierValue() === GATE_MODULE && d.getNamedImports().some((n) => n.getName() === GATE && !n.getAliasNode()),
+    (d) => d.getModuleSpecifierValue() === GATE_MODULE && d.getNamedImports().some((n) => n.getName() === gate && !n.getAliasNode()),
   );
 }
 
 /** Whether a gate call precedes the site, and nothing locks or writes before the gate in its callback. */
 function gateStatus(site: Site, file: SourceFile): Analysis["writers"][number]["gate"] {
-  const gates = file.getDescendantsOfKind(SyntaxKind.CallExpression).filter((c) => calleeName(c) === GATE);
+  const gates = file.getDescendantsOfKind(SyntaxKind.CallExpression).filter((c) => GATES.has(calleeName(c) ?? ""));
   const chain: Node[] = [...functionChain(site.node), file];
   for (const fn of chain) {
     const gate = gates.find((g) => scopeOf(g) === fn && g.getStart() < site.node.getStart());
     if (!gate) continue;
-    if (!hasGateImport(file)) return "no-import";
+    if (!hasGateImport(file, calleeName(gate) ?? "")) return "no-import";
     const calls = inDirectScope<Node>(fn, SyntaxKind.CallExpression, fn).filter((c) => c.getStart() < gate.getStart());
     if (calls.some((c) => calleeName(c) === "advisoryXactLock")) return "after-lock";
     const wroteBefore = calls.some((c) => {
@@ -730,6 +736,43 @@ describe("foothold member set (positive controls)", () => {
       await tx.scimToken.create({ data: {} });
     }`;
     expect(run(source)).toEqual([]);
+  });
+
+  it("passes a write gated by the team service-account lock", () => {
+    const source = `import { lockTeamServiceAccountWriter } from "${GATE_MODULE}";\nexport async function teamCreate(tx: any) {
+      await lockTeamServiceAccountWriter(tx);
+      await tx.serviceAccount.create({ data: {} });
+    }`;
+    expect(run(source)).toEqual([]);
+  });
+
+  it("fails a team write without the lock", () => {
+    const source = `export async function teamCreate(tx: any) { await tx.serviceAccount.create({ data: {} }); }`;
+    expect(run(source)).toEqual(["unclassified foothold write (write): src/fixture.ts::teamCreate::serviceAccount.create"]);
+  });
+
+  it("fails a write gated only by lockFootholdRows (no credential lock)", () => {
+    const source = `import { lockFootholdRows } from "${GATE_MODULE}";\nexport async function POST(tx: any) {
+      await lockFootholdRows(tx);
+      await tx.serviceAccount.create({ data: {} });
+    }`;
+    expect(run(source)).toEqual(["unclassified foothold write (write): src/fixture.ts::POST::serviceAccount.create"]);
+  });
+
+  it("fails a write gated only by lockFootholdCredentials (no tenant row lock)", () => {
+    const source = `import { lockFootholdCredentials } from "${GATE_MODULE}";\nexport async function POST(tx: any) {
+      await lockFootholdCredentials(tx);
+      await tx.serviceAccount.create({ data: {} });
+    }`;
+    expect(run(source)).toEqual(["unclassified foothold write (write): src/fixture.ts::POST::serviceAccount.create"]);
+  });
+
+  it("fails the team gate imported from elsewhere", () => {
+    const source = `import { lockTeamServiceAccountWriter } from "./other";\nexport async function POST(tx: any) {
+      await lockTeamServiceAccountWriter(tx);
+      await tx.serviceAccount.create({ data: {} });
+    }`;
+    expect(run(source)).toEqual([`${GATE} is not imported from ${GATE_MODULE}: src/fixture.ts::POST::serviceAccount.create`]);
   });
 
   it("fails an unclassified write", () => {

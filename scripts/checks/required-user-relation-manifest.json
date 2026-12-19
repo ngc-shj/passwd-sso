@@ -24,6 +24,11 @@
     "reason": "GET's `where` starts as { createdById: session user } and conditionally adds passwordEntryId and teamPasswordEntryId. All three are scalar columns.",
     "calls": 1
   },
+  "src/app/api/teams/[teamId]/service-accounts/route.ts": {
+    "disposition": "dynamic-where",
+    "reason": "`where: saListWhere(scope)` (lib/services/service-account-scope.ts). Its keys: tenantId and teamId, both scalar columns; neither is the required createdBy relation, which this read does not select.",
+    "calls": 1
+  },
   "src/app/api/tenant/breakglass/route.ts": {
     "disposition": "active-membership",
     "reason": "The grant target must hold an ACTIVE membership here (deactivatedAt: null) before a grant is created.",
@@ -62,6 +67,11 @@
   "src/lib/services/scim-group-service.ts": {
     "disposition": "active-membership",
     "reason": "loadGroupMembers requires an active membership in the tenant as a relation filter; the same restriction as the Groups route entry.",
+    "calls": 1
+  },
+  "src/lib/services/service-account-scope.ts": {
+    "disposition": "dynamic-where",
+    "reason": "activeTokenCount's `serviceAccount: saWhere(scope, saId)` relation filter holds only the scalar columns id, tenantId and teamId of the ServiceAccount; it never names its required createdBy relation or any User relation.",
     "calls": 1
   },
   "src/lib/tenant/member-containment.ts": {

@@ -273,6 +273,7 @@ function containedFields(contained: ContainedCounts, unlinkedAccountIds: readonl
     ...Object.fromEntries(Object.entries(contained).flatMap(([kind, c]) => [
       [`${kind}Contained`, c.revoked],
       [`${kind}Skipped`, c.skipped],
+      ...(c.alreadyInactive === undefined ? [] : [[`${kind}AlreadyInactive`, c.alreadyInactive]]),
     ])),
     ...(contained.accounts
       ? {

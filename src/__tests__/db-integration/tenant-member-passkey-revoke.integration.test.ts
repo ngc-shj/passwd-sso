@@ -418,12 +418,22 @@ describe("tenant admin revokes a member's passkey — real-DB integration", () =
     return id;
   }
 
-  async function serviceAccount(creator: string, tenant = tenantId, state: Liveness = "live"): Promise<string> {
+  /**
+   * A service account. "dead" is one already contained (inactive, deactivated_via
+   * CONTAINMENT): containment takes every other state of the member's SAs, an
+   * inactive one included (team-admin-service-accounts-plan.md C5).
+   */
+  async function serviceAccount(
+    creator: string,
+    tenant = tenantId,
+    state: Liveness | "team-deactivated" | "tenant-deactivated" = "live",
+  ): Promise<string> {
     const id = randomUUID();
+    const via = { live: null, dead: "CONTAINMENT", "team-deactivated": "TEAM", "tenant-deactivated": null }[state];
     await sql(
-      `INSERT INTO service_accounts (id, tenant_id, name, created_by_id, is_active, created_at, updated_at)
-       VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5, now(), now())`,
-      id, tenant, `sa-${id.slice(0, 8)}`, creator, state === "live",
+      `INSERT INTO service_accounts (id, tenant_id, name, created_by_id, is_active, deactivated_via, created_at, updated_at)
+       VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5, $6::"SaDeactivationSource", now(), now())`,
+      id, tenant, `sa-${id.slice(0, 8)}`, creator, state === "live", via,
     );
     return id;
   }
@@ -922,7 +932,9 @@ describe("tenant admin revokes a member's passkey — real-DB integration", () =
 
     const res = await containAs(owner, target, { revoke: { [bodyKey]: [live, ...skipped, dead] } });
     expect(res.status).toBe(200);
-    expect((await res.json()).contained).toEqual({ [kind]: { revoked: 1, skipped: skipped.length + 1 } });
+    // Service accounts also count how many written rows were already inactive.
+    const saExtra = kind === "serviceAccounts" ? { alreadyInactive: 0 } : {};
+    expect((await res.json()).contained).toEqual({ [kind]: { revoked: 1, skipped: skipped.length + 1, ...saExtra } });
 
     expect(await written(live)).toBe(true);
     for (const id of skipped) expect(await rowText(table, id)).toBe(before[id]);
@@ -1088,6 +1100,52 @@ describe("tenant admin revokes a member's passkey — real-DB integration", () =
     expect(audits.find((r) => r.action === "MCP_CLIENT_UPDATE")?.metadata).toMatchObject({ isActive: false, tokensRevoked: 2 });
   });
 
+  it("cell 3: an SA the team already deactivated is listed, stamped CONTAINMENT, its tokens revoked CONTAINED, and audited alreadyInactive", async () => {
+    const owner = await memberWithRole("OWNER");
+    const target = await memberWithRole("ADMIN");
+    const teamDeactivated = await serviceAccount(target, tenantId, "team-deactivated");
+    const tenantDeactivated = await serviceAccount(target, tenantId, "tenant-deactivated");
+    const contained = await serviceAccount(target, tenantId, "dead");
+    // A token left unrevoked by the earlier deactivation (deactivation alone revokes none).
+    const token = await saToken(teamDeactivated, target);
+
+    const listed = JSON.parse((await listRaw(owner, target)).text);
+    const listedIds = (listed.createdFootholds.serviceAccounts as { id: string }[]).map((r) => r.id).sort();
+    expect(listedIds).toEqual([teamDeactivated, tenantDeactivated].sort());
+
+    const res = await containAs(owner, target, { revoke: { serviceAccountIds: [teamDeactivated, tenantDeactivated, contained] } });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.contained).toEqual({ serviceAccounts: { revoked: 2, skipped: 1, alreadyInactive: 2 } });
+    // The preview and the result agree: nothing of the kind is left live.
+    expect(body.remaining?.serviceAccounts ?? 0).toBe(0);
+
+    const state = await sql<{ id: string; is_active: boolean; via: string | null }>(
+      `SELECT id, is_active, deactivated_via::text AS via FROM service_accounts WHERE id = ANY($1::uuid[])`,
+      [teamDeactivated, tenantDeactivated, contained],
+    );
+    expect(Object.fromEntries(state.map((r) => [r.id, [r.is_active, r.via]]))).toEqual({
+      [teamDeactivated]: [false, "CONTAINMENT"],
+      [tenantDeactivated]: [false, "CONTAINMENT"],
+      [contained]: [false, "CONTAINMENT"],
+    });
+    const [tok] = await sql<{ revoked: boolean; reason: string | null }>(
+      `SELECT revoked_at IS NOT NULL AS revoked, revoked_reason::text AS reason FROM service_account_tokens WHERE id = $1::uuid`,
+      token.id,
+    );
+    expect(tok).toEqual({ revoked: true, reason: "CONTAINED" });
+
+    const audits = (await auditRows(tenantId)).filter((r) => r.action === "SERVICE_ACCOUNT_UPDATE");
+    expect(Object.fromEntries(audits.map((r) => [r.targetId, r.metadata]))).toEqual({
+      [teamDeactivated]: { isActive: false, alreadyInactive: true, tokensRevoked: 1, targetUserId: target },
+      [tenantDeactivated]: { isActive: false, alreadyInactive: true, tokensRevoked: 0, targetUserId: target },
+    });
+    const revokeAll = (await auditRows(tenantId)).find((r) => r.action === "TENANT_MEMBER_PASSKEY_REVOKE_ALL");
+    expect(revokeAll?.metadata).toMatchObject({ serviceAccountsContained: 2, serviceAccountsSkipped: 1, serviceAccountsAlreadyInactive: 2 });
+    const after = JSON.parse((await listRaw(owner, target)).text);
+    expect(after.createdFootholds.serviceAccounts).toEqual([]);
+  });
+
   it("cell 3: a ticked token on a ticked service account is counted contained, not skipped, and audited once as revoked with it", async () => {
     const owner = await memberWithRole("OWNER");
     const target = await memberWithRole("ADMIN");
@@ -1096,7 +1154,7 @@ describe("tenant admin revokes a member's passkey — real-DB integration", () =
 
     const res = await containAs(owner, target, { revoke: { serviceAccountIds: [sa], serviceAccountTokenIds: [token.id] } });
     expect((await res.json()).contained).toEqual({
-      serviceAccounts: { revoked: 1, skipped: 0 },
+      serviceAccounts: { revoked: 1, skipped: 0, alreadyInactive: 0 },
       serviceAccountTokens: { revoked: 1, skipped: 0 },
     });
     expect(await isRevoked("service_account_tokens")(token.id)).toBe(true);
@@ -1181,7 +1239,7 @@ describe("tenant admin revokes a member's passkey — real-DB integration", () =
     expect(res.status).toBe(200);
     const all = { revoked: n, skipped: 0 };
     expect((await res.json()).contained).toEqual({
-      accounts: all, scimTokens: all, serviceAccounts: all, serviceAccountTokens: all, mcpClients: all, breakglassGrants: all, emergencyAccessGrants: all,
+      accounts: all, scimTokens: all, serviceAccounts: { ...all, alreadyInactive: 0 }, serviceAccountTokens: all, mcpClients: all, breakglassGrants: all, emergencyAccessGrants: all,
     });
     const [left] = await sql<Record<string, number>>(
       `SELECT (SELECT count(*)::int FROM service_account_tokens WHERE tenant_id = $1::uuid AND revoked_at IS NULL) AS sa_tokens,

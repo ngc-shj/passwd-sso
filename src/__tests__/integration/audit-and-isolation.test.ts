@@ -20,7 +20,7 @@ const {
   mockAuditInfo: vi.fn(),
   mockUserFindUnique: vi.fn(),
   mockWithBypassRls: vi.fn(async (prisma: unknown, fn: (tx: unknown) => unknown) => fn(prisma)),
-  mockValidateServiceAccountToken: vi.fn(),
+  mockValidateServiceAccountToken: vi.fn<typeof import("@/lib/auth/tokens/service-account-token").validateServiceAccountToken>(),
   mockAuth: vi.fn(),
 }));
 

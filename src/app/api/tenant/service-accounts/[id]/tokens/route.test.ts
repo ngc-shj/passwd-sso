@@ -17,6 +17,7 @@ const {
   mockServiceAccountTokenCreate,
   mockTenantMemberFindMany,
   mockDepartureFindMany,
+  mockTeamMemberFindMany,
   mockSaExecuteRaw,
   mockHashToken,
   mockRequireRecentSession,
@@ -36,6 +37,7 @@ const {
   mockServiceAccountTokenCreate: vi.fn(),
   mockTenantMemberFindMany: vi.fn(),
   mockDepartureFindMany: vi.fn(),
+  mockTeamMemberFindMany: vi.fn(),
   mockSaExecuteRaw: vi.fn().mockResolvedValue(0),
   mockHashToken: vi.fn().mockReturnValue("hashed-token"),
   mockRequireRecentSession: vi.fn().mockResolvedValue(null),
@@ -70,6 +72,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     tenantMember: { findMany: mockTenantMemberFindMany },
     tenantMemberDeparture: { findMany: mockDepartureFindMany },
+    teamMember: { findMany: mockTeamMemberFindMany },
     // Advisory lock used to serialize concurrent SA token issuance.
     $executeRaw: mockSaExecuteRaw,
   },
@@ -110,7 +113,11 @@ const makeToken = (overrides: Record<string, unknown> = {}) => ({
   createdAt: new Date("2026-02-01T00:00:00Z"),
   revokedAt: null,
   lastUsedAt: null,
+  revokedReason: null,
+  issuedVia: "TENANT",
   createdById: null,
+  creatorUnrecorded: true,
+  serviceAccount: { teamId: null },
   ...overrides,
 });
 
@@ -136,6 +143,47 @@ describe("GET /api/tenant/service-accounts/[id]/tokens", () => {
     mockRequireRecentSession.mockResolvedValue(null);
     mockTenantMemberFindMany.mockResolvedValue([]);
     mockDepartureFindMany.mockResolvedValue([]);
+    mockTeamMemberFindMany.mockResolvedValue([]);
+  });
+
+  it("returns issuedVia and revokedReason, and none of the adjudicator's inputs", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+    mockServiceAccountFindUnique.mockResolvedValue({ id: SA_ID, tenantId: "tenant-1" });
+    mockServiceAccountTokenFindMany.mockResolvedValue([
+      makeToken({ issuedVia: "TEAM", revokedAt: new Date("2026-03-01T00:00:00Z"), revokedReason: "CREATOR_AUTHORITY_LOST" }),
+    ]);
+
+    const res = await GET(createRequest("GET", `http://localhost/api/tenant/service-accounts/${SA_ID}/tokens`), createParams({ id: SA_ID }));
+    const { json } = await parseResponse(res);
+    expect(json[0]).toMatchObject({ issuedVia: "TEAM", revokedReason: "CREATOR_AUTHORITY_LOST" });
+    expect(json[0]).not.toHaveProperty("creatorUnrecorded");
+    expect(json[0]).not.toHaveProperty("serviceAccount");
+    expect(mockServiceAccountTokenFindMany.mock.calls[0][0].select).toMatchObject({ issuedVia: true, revokedReason: true });
+  });
+
+  it("decides creatorAuthorized through the SA-token adjudicator: a NULL creator after recording began is false, a TEAM token follows its team role", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+    mockServiceAccountFindUnique.mockResolvedValue({ id: SA_ID, tenantId: "tenant-1" });
+    mockServiceAccountTokenFindMany.mockResolvedValue([
+      makeToken({ id: "unrecorded", createdById: null, creatorUnrecorded: false }),
+      makeToken({ id: "team-ok", createdById: "u-team", issuedVia: "TEAM", serviceAccount: { teamId: "team-1" } }),
+      makeToken({ id: "team-tenant-admin", createdById: "u-admin", issuedVia: "TEAM", serviceAccount: { teamId: "team-1" } }),
+    ]);
+    mockTenantMemberFindMany.mockResolvedValue([
+      { userId: "u-team", role: "MEMBER", deactivatedAt: null },
+      { userId: "u-admin", role: "ADMIN", deactivatedAt: null },
+    ]);
+    mockTeamMemberFindMany.mockResolvedValue([
+      { teamId: "team-1", userId: "u-team", role: "ADMIN", admittedAt: null, createdAt: new Date("2026-01-01T00:00:00Z") },
+    ]);
+
+    const res = await GET(createRequest("GET", `http://localhost/api/tenant/service-accounts/${SA_ID}/tokens`), createParams({ id: SA_ID }));
+    const { json } = await parseResponse(res);
+    expect(Object.fromEntries(json.map((t: { id: string; creatorAuthorized: boolean | null }) => [t.id, t.creatorAuthorized]))).toEqual({
+      unrecorded: false, "team-ok": true, "team-tenant-admin": false,
+    });
   });
 
   it("reports creatorAuthorized per token (true / false / null for a legacy token) and never createdById", async () => {

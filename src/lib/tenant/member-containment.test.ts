@@ -127,6 +127,15 @@ describe("member containment predicates", () => {
         expect(candidates, kind).toEqual({ id: { in: [expect.any(String)] }, ...(live as object) });
         const [removal] = writes.wheres[model].deleteMany;
         expect(removal, kind).toEqual({ id: { in: [expect.any(String)] }, ...(live as object) });
+      } else if (model === "serviceAccount") {
+        // Two compare-and-set statements on the named ids and the predicate,
+        // partitioned by isActive: the active rows are deactivated, the
+        // inactive ones stamped CONTAINMENT. Together they cover exactly `live`.
+        const idWrites = writes.wheres[model].updateManyAndReturn.filter((w) => "id" in (w as object));
+        expect(idWrites, kind).toEqual([
+          { id: { in: [expect.any(String)] }, isActive: true, ...(live as object) },
+          { id: { in: [expect.any(String)] }, isActive: false, ...(live as object) },
+        ]);
       } else {
         // One compare-and-set statement on the named ids and the same predicate.
         // (A contained service account's own token revocation is keyed by its
@@ -150,7 +159,7 @@ describe("member containment predicates", () => {
   it("revokes a contained service account's and MCP client's tokens by the parents the write returned, not the ids requested", async () => {
     // Of two named, only one matches live.
     const writes = recordingTx({
-      serviceAccount: () => [{ id: "sa-live" }],
+      serviceAccount: (where) => (where.isActive === true ? [{ id: "sa-live" }] : []),
       mcpClient: () => [{ id: "mcp-live" }],
       serviceAccountToken: () => [],
       mcpAccessToken: () => [],
@@ -165,7 +174,52 @@ describe("member containment predicates", () => {
     for (const model of ["mcpAccessToken", "mcpRefreshToken"]) {
       expect(writes.wheres[model].updateManyAndReturn).toEqual([{ clientId: { in: ["mcp-live"] }, tenantId: TENANT, revokedAt: null }]);
     }
-    expect(result.contained).toEqual({ serviceAccounts: { revoked: 1, skipped: 1 }, mcpClients: { revoked: 1, skipped: 1 } });
+    expect(result.contained).toEqual({ serviceAccounts: { revoked: 1, skipped: 1, alreadyInactive: 0 }, mcpClients: { revoked: 1, skipped: 1 } });
+  });
+
+  it("lists and contains the member's service accounts whatever their state, unless already contained", async () => {
+    const listing = recordingTx();
+    await listMemberContainment(listing.tx, { tenantId: TENANT, targetUserId: TARGET, role: "OWNER", now: NOW });
+    expect(listing.wheres.serviceAccount.findMany[0]).toEqual({
+      tenantId: TENANT,
+      createdById: TARGET,
+      OR: [{ deactivatedVia: null }, { deactivatedVia: { in: ["TENANT", "TEAM"] } }],
+    });
+  });
+
+  it("stamps an already-inactive service account CONTAINMENT, revokes its tokens CONTAINED and audits it alreadyInactive", async () => {
+    const writes = recordingTx({
+      serviceAccount: (where) => (where.isActive === true ? [{ id: "sa-active" }] : [{ id: "sa-team-deactivated" }]),
+      serviceAccountToken: (where) =>
+        "serviceAccountId" in where
+          ? [{ id: "tok-1", serviceAccountId: "sa-team-deactivated", createdById: "someone", expiresAt: NOW }]
+          : [],
+    });
+    const request = toContainmentRequest({ revoke: { serviceAccountIds: ["sa-active", "sa-team-deactivated", "sa-gone"] } });
+    const result = await containMemberInTx(writes.tx, containArgs(request!));
+
+    expect(writes.updates.serviceAccount).toEqual([
+      { isActive: false, deactivatedVia: "CONTAINMENT" },
+      { deactivatedVia: "CONTAINMENT" },
+    ]);
+    expect(writes.wheres.serviceAccountToken.updateManyAndReturn[0]).toEqual({
+      serviceAccountId: { in: ["sa-active", "sa-team-deactivated"] },
+      tenantId: TENANT,
+      revokedAt: null,
+    });
+    expect(writes.updates.serviceAccountToken[0]).toEqual({ revokedAt: NOW, revokedReason: "CONTAINED" });
+    expect(result.contained.serviceAccounts).toEqual({ revoked: 2, skipped: 1, alreadyInactive: 1 });
+    const rows = vi.mocked(logAuditBulkInTx).mock.calls[0][2];
+    expect(rows.map((r) => [r.targetId, (r.metadata as { alreadyInactive: boolean; tokensRevoked: number }).alreadyInactive, (r.metadata as { tokensRevoked: number }).tokensRevoked])).toEqual([
+      ["sa-active", false, 0],
+      ["sa-team-deactivated", true, 1],
+    ]);
+  });
+
+  it("revokes a named token with reason CONTAINED", async () => {
+    const writes = recordingTx();
+    await containMemberInTx(writes.tx, containArgs(toContainmentRequest({ revoke: { serviceAccountTokenIds: ["tok-1"] } })!));
+    expect(writes.updates.serviceAccountToken).toEqual([{ revokedAt: NOW, revokedReason: "CONTAINED" }]);
   });
 
   it("audits exactly the rows each bulk write returned, in one batch per kind", async () => {
@@ -183,7 +237,7 @@ describe("member containment predicates", () => {
   it("counts a token revoked with its service account as contained only when it was the member's and unexpired", async () => {
     const LATER = new Date(NOW.getTime() + 60_000);
     const writes = recordingTx({
-      serviceAccount: () => [{ id: "sa-1" }],
+      serviceAccount: (where) => (where.isActive === true ? [{ id: "sa-1" }] : []),
       // The service account's statement revokes all three; the token statement then finds none live.
       serviceAccountToken: (where) =>
         "serviceAccountId" in where

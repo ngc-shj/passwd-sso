@@ -11,7 +11,7 @@ const {
   mockAuth: vi.fn(),
   mockValidateExtensionToken: vi.fn(),
   mockValidateApiKey: vi.fn(),
-  mockValidateServiceAccountToken: vi.fn(),
+  mockValidateServiceAccountToken: vi.fn<typeof import("@/lib/auth/tokens/service-account-token").validateServiceAccountToken>(),
   mockValidateMcpToken: vi.fn(),
 }));
 

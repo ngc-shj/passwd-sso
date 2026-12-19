@@ -39,7 +39,7 @@ describe("endCreatorFootholdsInTx", () => {
 
     expect(raw.serviceAccountToken.updateManyAndReturn).toHaveBeenCalledWith({
       where: { tenantId: TENANT, createdById: { in: ["u1", "u2"] }, revokedAt: null, expiresAt: { gt: expect.any(Date) } },
-      data: { revokedAt: expect.any(Date) },
+      data: { revokedAt: expect.any(Date), revokedReason: "CREATOR_DEPARTED" },
       select: { id: true, serviceAccountId: true, createdById: true },
     });
   });

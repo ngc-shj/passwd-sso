@@ -22,6 +22,7 @@ import {
   unauthorized,
 } from "@/lib/http/api-response";
 import { saGrantReadLimiter, saGrantWriteLimiter } from "@/lib/security/rate-limiters";
+import { lockServiceAccount } from "@/lib/services/service-account-scope";
 import { hexAuthTag, hexIv, hexSalt, hexString } from "@/lib/validations/common";
 import {
   canonicalEcPublicJwk,
@@ -123,10 +124,6 @@ class GrantRefusal extends Error {
 }
 
 type LockedEntryRow = { item_key_version: number; item_key_id: string | null; deleted_at: Date | null };
-type LockedAccountRow = {
-  is_active: boolean;
-  ecdh_public_key_fingerprint: string | null;
-};
 
 // POST /api/teams/[teamId]/passwords/[id]/sa-grants
 async function handlePOST(req: NextRequest, { params }: RouteContext) {
@@ -187,14 +184,7 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
       `;
       if (!entry) throw new GrantRefusal(API_ERROR.NOT_FOUND);
 
-      const [account] = await tx.$queryRaw<LockedAccountRow[]>`
-        SELECT is_active, ecdh_public_key_fingerprint
-          FROM service_accounts
-         WHERE id = ${body.serviceAccountId}::uuid
-           AND team_id = ${teamId}::uuid
-           AND tenant_id = ${tenantId}::uuid
-         FOR SHARE
-      `;
+      const account = await lockServiceAccount(tx, { kind: "team", tenantId, teamId }, body.serviceAccountId, "share");
       if (!account) throw new GrantRefusal(API_ERROR.NOT_FOUND);
 
       // The actor's authority under the locks: a demotion committed since

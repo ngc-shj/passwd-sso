@@ -74,7 +74,7 @@ src/app/api/share-links/[id]/content/route.ts # atomic view_count increment + re
 src/app/api/teams/[teamId]/passwords/[id]/history/[historyId]/restore/route.ts # row lock (FOR UPDATE) so the pre-restore snapshot sources the committed row, serialising with concurrent PUTs
 src/app/api/teams/[teamId]/passwords/[id]/rekey/route.ts # re-key POST row locks: the entry FOR UPDATE, then its history and attachment rows FOR UPDATE for the exact-set check
 src/app/api/teams/[teamId]/passwords/[id]/sa-grants/[grantId]/route.ts # SA grant revoke takes the entry FOR UPDATE first, serialising with the grant POST that holds it
-src/app/api/teams/[teamId]/passwords/[id]/sa-grants/route.ts # SA grant POST row locks: the entry FOR UPDATE, then the service account FOR SHARE, before the stale-input comparison and the upsert
+src/app/api/teams/[teamId]/passwords/[id]/sa-grants/route.ts # SA grant POST row lock: the entry FOR UPDATE (then the service account FOR SHARE through lockServiceAccount), before the stale-input comparison and the upsert
 src/app/api/teams/[teamId]/rekey/route.ts # re-key pass work list: count of history rows whose item_key_id differs from their entry's (a column comparison across the join)
 src/app/api/teams/[teamId]/rotate-key/route.ts # teams FOR NO KEY UPDATE CAS before reading its inputs (after the rotating member's tenant-row lock), serialising rotation with the writers of its inputs
 src/app/api/v1/passwords/[id]/route.ts # row lock (FOR UPDATE) for atomic blob snapshot+update on concurrent PUT
@@ -92,6 +92,7 @@ src/lib/directory-sync/engine.ts # conditional status-transition UPDATE guarding
 src/lib/health.ts # liveness/readiness probes: SELECT 1 and audit outbox depth/age metrics
 src/lib/prisma/raw-sql.ts # names $queryRawUnsafe/$executeRawUnsafe in its header comment describing the values Unsafe call sites elsewhere must use; mints/renders SqlIdentifier/SqlFragment but issues no raw-SQL call itself
 src/lib/prisma/savepoint.ts # SAVEPOINT / ROLLBACK TO / RELEASE around one item of a multi-item transaction so a rejected statement does not abort the rest
+src/lib/services/service-account-scope.ts # lockServiceAccount: the service-account row in scope (tenant, and team in team scope) FOR UPDATE or FOR SHARE
 src/lib/services/scim-user-service.ts # DELETE team_members ... RETURNING team_id, checking every left team was locked against key rotation; the SCIM DELETE departure record and invitation expiry, stamped with clock_timestamp()
 src/lib/services/team-password-service.ts # row lock (FOR UPDATE) for atomic team entry blob snapshot+update
 src/lib/share/share-admission.ts # calls share_creator_admitted(uuid), the single spelling of whether a share link may still be served (issue 990)
@@ -99,9 +100,9 @@ src/lib/team/team-attachment-lock.ts # team attachment writer locks: entry FOR S
 src/lib/team/team-departure.ts # tenant departure/return: conditional tenant_members UPDATE stamped with clock_timestamp(), team_members marker writes RETURNING team_id, invitation expiry
 src/lib/team/team-key-rotation-lock.ts # teams FOR SHARE locks (and lock_timeout) serialising entry, member-key and membership writers with team key rotation
 src/lib/team/tenant-row-lock.ts # tenant_members FOR SHARE / FOR UPDATE row locks (ORDER BY user_id) and the departure-record read, under the bounded lock wait
-src/lib/tenant-rls-grants.ts # the single writer and reader of the bypass GUCs (set_config for app.bypass_rls / app.bypass_purpose / app.tenant_id / app.bypass_tables) and setLockTimeout
+src/lib/tenant-rls-grants.ts # the single writer and reader of the bypass GUCs (set_config for app.bypass_rls / app.bypass_purpose / app.tenant_id / app.bypass_tables), setLockTimeout, and the C9 departure-mark setting (read/write primitives)
 src/lib/tenant-rls.ts # defines the RLS context helpers: set_config for app.tenant_id, and the shared pg_advisory_xact_lock helper
-src/lib/tenant/foothold-write-gate.ts # passes the writing transaction to lockTenantRows and the batch credential lock (raw row and advisory locks); issues no SQL of its own
+src/lib/tenant/foothold-write-gate.ts # lockTeamServiceAccountWriter's team_members and tenants (policy) rows FOR SHARE; otherwise passes the writing transaction to lockTenantRows, the team rotation lock and the batch credential lock
 src/lib/tenant/tenant-claim-event.ts # append-only routing-history INSERT with no RETURNING (passwd_app holds INSERT but not SELECT)
 src/lib/tenant/tenant-management.ts # SAVEPOINT-protected slug-collision retry when creating a tenant + claim row
 src/lib/vault/key-version-guard.ts # row lock (FOR SHARE) reading users.key_version for the personal-vault stale-write guard

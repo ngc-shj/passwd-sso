@@ -20,7 +20,7 @@ import {
 import { saTokenCreateSchema } from "@/lib/validations/service-account";
 import { MS_PER_DAY } from "@/lib/constants/time";
 import { requireRecentCurrentAuthMethod } from "@/lib/auth/session/recent-current-auth-method";
-import { creatorAuthorizedOf, creatorVerdicts } from "@/lib/tenant/creator-authority";
+import { saTokenCreatorAuthorizedOf, saTokenCreatorVerdicts } from "@/lib/tenant/sa-token-creator-authority";
 import { lockFootholdWriter } from "@/lib/tenant/foothold-write-gate";
 import { footholdWriteErrorResponse } from "@/lib/http/lock-conflict-response";
 
@@ -72,15 +72,20 @@ async function handleGET(req: NextRequest, { params }: Params) {
         createdAt: true,
         revokedAt: true,
         lastUsedAt: true,
+        revokedReason: true,
+        issuedVia: true,
         createdById: true,
+        creatorUnrecorded: true,
+        serviceAccount: { select: { teamId: true } },
       },
       orderBy: { createdAt: "desc" },
     });
-    const verdicts = await creatorVerdicts(tx, actor.tenantId, rows, TENANT_PERMISSION.SERVICE_ACCOUNT_MANAGE);
-    // createdById itself stays server-side; a NULL creator is legacy: null.
-    return rows.map(({ createdById: _createdById, ...rest }) => ({
+    const verdicts = await saTokenCreatorVerdicts(tx, actor.tenantId, rows);
+    // The creator and the adjudicator's inputs stay server-side; a legacy
+    // (pre-recording) NULL creator answers null.
+    return rows.map(({ createdById: _createdById, creatorUnrecorded: _creatorUnrecorded, serviceAccount: _sa, ...rest }) => ({
       ...rest,
-      creatorAuthorized: creatorAuthorizedOf(verdicts.get(rest.id)),
+      creatorAuthorized: saTokenCreatorAuthorizedOf(verdicts.get(rest.id)),
     }));
   });
 

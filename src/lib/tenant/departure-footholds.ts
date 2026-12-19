@@ -36,7 +36,7 @@ export async function endCreatorFootholdsInTx(
 
   const tokens = await tx.serviceAccountToken.updateManyAndReturn({
     where: { tenantId, createdById: { in: members }, revokedAt: null, expiresAt: { gt: now } },
-    data: { revokedAt: now },
+    data: { revokedAt: now, revokedReason: "CREATOR_DEPARTED" },
     select: { id: true, serviceAccountId: true, createdById: true },
   });
   const resets = await tx.adminVaultReset.updateManyAndReturn({

@@ -46,6 +46,7 @@ function departureTx(teams: string[]) {
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = record(strings, values);
       if (sql.includes("current_setting('lock_timeout')")) return [{ lock_timeout: "0", statement_timeout: "0" }];
+      if (sql.includes("current_setting('app.member_departure_users', true)")) return [{ mark: null }];
       if (sql.includes("UPDATE tenant_members")) return [{ user_id: USER }];
       if (sql.includes("SELECT DISTINCT team_id")) return teams.map((team_id) => ({ team_id }));
       if (sql.includes("FROM teams")) return teams.map((id) => ({ id }));
@@ -107,6 +108,20 @@ describe("departFromTenant", () => {
       mockLogAuditInTx.mock.invocationCallOrder[0]!,
     );
     expect(result.revocation.counts).toMatchObject({ sessions: 1, operatorTokens: 1, mcpAuthorizationCodes: 1 });
+  });
+
+  it("marks exactly the transitioned users around the team-membership end, and restores the mark after it", async () => {
+    const { tx, statements } = departureTx(["team-1"]);
+
+    await departFromTenant(tx, TENANT, [USER, "user-already-inactive"], { actor: ACTOR, alreadyLocked: true });
+
+    const marks = statements.flatMap((s, i) => (s.sql.includes("set_config('app.member_departure_users'") ? [{ i, value: s.values[0] }] : []));
+    const ended = statements.findIndex((s) => s.sql.includes("UPDATE team_members"));
+    expect(marks.map((m) => m.value)).toEqual([USER, ""]);
+    expect(marks[0]!.i).toBeLessThan(ended);
+    expect(marks[1]!.i).toBeGreaterThan(ended);
+    // Restored before the credential lock and the foothold revocation.
+    expect(marks[1]!.i).toBeLessThan(userAuthLock(statements));
   });
 
   it("revokes for exactly the transitioned users, in the tenant, with a bounded wait", async () => {
@@ -177,6 +192,18 @@ describe("departCreatedMembership", () => {
     expect(userAuthLock(statements)).toBeGreaterThan(statements.findIndex((s) => s.sql.includes("UPDATE team_members")));
     expect(raw.session.deleteMany).toHaveBeenCalledWith({ where: { userId: { in: [USER] }, tenantId: TENANT } });
     expect(revocation.sessionTokens).toEqual(["digest-1"]);
+  });
+
+  it("marks the created users around the team-membership end", async () => {
+    const { tx, statements } = departureTx(["team-1"]);
+
+    await departCreatedMembership(tx, TENANT, [USER], { actor: ACTOR, budget: createLockBudget() });
+
+    const marks = statements.flatMap((s, i) => (s.sql.includes("set_config('app.member_departure_users'") ? [{ i, value: s.values[0] }] : []));
+    const ended = statements.findIndex((s) => s.sql.includes("UPDATE team_members"));
+    expect(marks.map((m) => m.value)).toEqual([USER, ""]);
+    expect(marks[0]!.i).toBeLessThan(ended);
+    expect(marks[1]!.i).toBeGreaterThan(ended);
   });
 
   it("ends the creator footholds of the created users, after the revocation", async () => {

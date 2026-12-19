@@ -103,6 +103,14 @@ vi.mock("@/lib/prisma", () => ({
       create: mockServiceAccountTokenCreate,
     },
     serviceAccountEntryGrant: { findMany: vi.fn().mockResolvedValue([]) },
+    // The validator's creator-authority read (saTokenCreatorVerdicts): VALIDATE_CREATOR is an active ADMIN.
+    tenantMember: {
+      findMany: vi.fn().mockResolvedValue([
+        { userId: "c0000000-0000-4000-8000-000000000001", role: "ADMIN", deactivatedAt: null },
+      ]),
+    },
+    tenantMemberDeparture: { findMany: vi.fn().mockResolvedValue([]) },
+    teamMember: { findMany: vi.fn().mockResolvedValue([]) },
     // Advisory lock used to serialize concurrent SA token issuance.
     $executeRaw: vi.fn().mockResolvedValue(0),
   },
@@ -162,6 +170,7 @@ import {
 import {
   validateServiceAccountToken,
   parseSaTokenScopes,
+  type SaTokenValidateRow,
 } from "@/lib/auth/tokens/service-account-token";
 import { authOrToken } from "@/lib/auth/session/auth-or-token";
 
@@ -198,6 +207,25 @@ const BASE_TOKEN = {
   revokedAt: null,
   lastUsedAt: null,
 };
+
+const VALIDATE_CREATOR = "c0000000-0000-4000-8000-000000000001";
+
+/** The row validateServiceAccountToken selects, typed against its select. */
+const validateRow = (over: Partial<SaTokenValidateRow> = {}): SaTokenValidateRow => ({
+  id: BASE_TOKEN.id,
+  serviceAccountId: BASE_TOKEN.serviceAccountId,
+  tenantId: BASE_TOKEN.tenantId,
+  scope: BASE_TOKEN.scope,
+  expiresAt: BASE_TOKEN.expiresAt,
+  revokedAt: null,
+  lastUsedAt: null,
+  createdById: VALIDATE_CREATOR,
+  createdAt: BASE_TOKEN.createdAt,
+  issuedVia: "TENANT",
+  creatorUnrecorded: false,
+  serviceAccount: { isActive: true, tenantId: BASE_TOKEN.tenantId, teamId: null },
+  ...over,
+}) satisfies SaTokenValidateRow;
 
 // ─── Scenario 1: SA CRUD lifecycle ───────────────────────────────────────────
 
@@ -337,10 +365,7 @@ describe("Scenario 2: SA token issuance and authentication", () => {
   it("validates token — hashToken(plaintext) → findUnique → returns valid data", async () => {
     // Simulate the DB lookup that validateServiceAccountToken performs internally.
     // mockHashToken is already wired to return "hashed-token".
-    mockServiceAccountTokenFindUnique.mockResolvedValue({
-      ...BASE_TOKEN,
-      serviceAccount: { isActive: true, tenantId: BASE_TOKEN.tenantId },
-    });
+    mockServiceAccountTokenFindUnique.mockResolvedValue(validateRow());
     mockServiceAccountTokenUpdate.mockResolvedValue({});
 
     // validateServiceAccountToken is the real implementation from service-account-token.ts;
@@ -372,10 +397,7 @@ describe("Scenario 3: SA deactivation → token rejection", () => {
   });
 
   it("token validates when SA is active", async () => {
-    mockServiceAccountTokenFindUnique.mockResolvedValue({
-      ...BASE_TOKEN,
-      serviceAccount: { isActive: true, tenantId: BASE_TOKEN.tenantId },
-    });
+    mockServiceAccountTokenFindUnique.mockResolvedValue(validateRow());
     mockServiceAccountTokenUpdate.mockResolvedValue({});
 
     const { NextRequest } = await import("next/server");
@@ -389,10 +411,9 @@ describe("Scenario 3: SA deactivation → token rejection", () => {
 
   it("token is rejected with SA_INACTIVE when SA is deactivated", async () => {
     // Same token hash, but serviceAccount.isActive is now false
-    mockServiceAccountTokenFindUnique.mockResolvedValue({
-      ...BASE_TOKEN,
-      serviceAccount: { isActive: false },
-    });
+    mockServiceAccountTokenFindUnique.mockResolvedValue(
+      validateRow({ serviceAccount: { isActive: false, tenantId: BASE_TOKEN.tenantId, teamId: null } }),
+    );
 
     const { NextRequest } = await import("next/server");
     const req = new NextRequest("http://localhost/api/v1/test", {
@@ -507,11 +528,7 @@ describe("Scenario 5: SA token on v1 endpoint — authOrToken dispatch and scope
     // When a token is stored with scope "passwords:read,tags:read" and later
     // retrieved, parseSaTokenScopes must return both scopes.
     const storedScope = "passwords:read,tags:read";
-    mockServiceAccountTokenFindUnique.mockResolvedValue({
-      ...BASE_TOKEN,
-      scope: storedScope,
-      serviceAccount: { isActive: true, tenantId: BASE_TOKEN.tenantId },
-    });
+    mockServiceAccountTokenFindUnique.mockResolvedValue(validateRow({ scope: storedScope }));
     mockServiceAccountTokenUpdate.mockResolvedValue({});
 
     const { NextRequest } = await import("next/server");
