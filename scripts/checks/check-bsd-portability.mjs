@@ -18,9 +18,10 @@
  *
  * Scope: every *.sh under scripts/ (fixtures included — they run on the same
  * hosts). Not .github/workflows: those steps run on ubuntu only. Comments and
- * heredoc bodies are skipped; the scan is per command segment of the whole
- * file (continuations joined, quotes spanning lines), quote- and
- * substitution-aware.
+ * heredoc bodies are skipped (but not the substitutions an unquoted body
+ * runs); the scan is per command segment of the whole file (continuations
+ * joined, quotes spanning lines), quote- and substitution-aware. A file whose
+ * scan ends inside a quote, a substitution or a heredoc fails as SCAN_LOST.
  *
  * Run: node scripts/checks/check-bsd-portability.mjs
  * BSD_PORTABILITY_ROOT overrides the scan root (self-test fixtures only).
@@ -65,18 +66,26 @@ function* walk(dir) {
  * quotes too — is scanned as segments of its own, and the command it sits in
  * continues after it, so `grep "$(cat p)" -P f` stays one grep. A process
  * substitution `<( … )` is kept as a word (an operand) of its command.
- * Comments are dropped, and so are heredoc bodies: they are input to a
- * command, not commands of this script. Not a shell parser: enough to tell a
+ * Comments are dropped. A heredoc body is input to its command, not commands
+ * of this script; but with an unquoted delimiter the shell still runs the
+ * substitutions in it, so those are scanned. Inside `$(( … ))` / `(( … ))`
+ * a `<<` is a shift, not a heredoc. Not a shell parser: enough to tell a
  * command's own arguments from the next command's.
+ *
+ * Returns { segs, lost }: lost is [line, reason] when the scan ended inside a
+ * quote, a substitution or a heredoc body — it lost its place, and everything
+ * after that point may not have been scanned as commands.
  */
-function segments(text) {
+function segments(text, firstLine = 1) {
   const segs = [];
+  let lost = null;
   let words = [];
   let cur = "";
   let have = false;
   let q = "";
-  let line = 1;
-  let segLine = 1;
+  let qLine = firstLine;
+  let line = firstLine;
+  let segLine = firstLine;
   // Open substitutions: the state of the command they interrupt.
   const stack = [];
   // Heredoc delimiters whose bodies start after the current line.
@@ -94,10 +103,11 @@ function segments(text) {
   const startWord = () => {
     if (words.length === 0 && !have) segLine = line;
   };
+  const inArith = () => stack.length > 0 && stack[stack.length - 1].arith;
   // joins: the substitution's output is part of the word it sits in ($( ),
   // backticks), not a subshell or a process substitution's own word.
-  const open = (close, joins) => {
-    stack.push({ q, close, joins, words, cur, have, segLine });
+  const open = (close, joins, arith = inArith()) => {
+    stack.push({ q, close, joins, arith, words, cur, have, segLine, line });
     words = [];
     cur = "";
     have = false;
@@ -108,22 +118,42 @@ function segments(text) {
     endSeg();
     const s = stack.pop();
     ({ q, words, cur, segLine } = s);
+    // The output stands in the word as a non-option placeholder, so a
+    // substitution glued to an option (-sd$(…), -e`…`) still reads as that
+    // option's value.
+    if (s.joins) cur += "$";
     have = s.joins || s.have;
+  };
+  // Heredoc bodies, scanned only for what the shell would run in them.
+  const scanBody = (body, start) => {
+    // A double-quoted string runs the same substitutions; only \$ \` \\ and
+    // \newline are escapes in a body, so quote everything else literally.
+    const asDq = body.replace(/\\(?![$`\\\n])/g, "\\\\").replace(/"/g, '\\"');
+    const inner = segments(`"${asDq}"`, start);
+    segs.push(...inner.segs);
+    if (inner.lost && !lost) lost = inner.lost;
   };
   const skipHeredocBodies = (i) => {
     // i is at a newline; consume each pending body up to its delimiter line.
     while (heredocs.length) {
-      const { word, strip } = heredocs.shift();
+      const { word, strip, quoted, opened } = heredocs.shift();
+      const start = line;
+      const body = [];
       for (;;) {
-        if (i >= text.length) return i;
+        if (i >= text.length) {
+          if (!lost) lost = [opened, `heredoc '${word}' never ends`];
+          return i;
+        }
         const end = text.indexOf("\n", i + 1);
         const stop = end < 0 ? text.length : end;
-        let body = text.slice(i + 1, stop);
-        if (strip) body = body.replace(/^\t+/, "");
+        let ln = text.slice(i + 1, stop);
+        if (strip) ln = ln.replace(/^\t+/, "");
         line++;
         i = stop;
-        if (body === word) break;
+        if (ln === word) break;
+        body.push(ln);
       }
+      if (!quoted && body.length) scanBody(body.join("\n"), start);
     }
     return i;
   };
@@ -133,17 +163,22 @@ function segments(text) {
     while (text[i] === " " || text[i] === "\t") i++;
     let word = "";
     let dq = "";
+    let quoted = false;
     for (; i < text.length; i++) {
       const c = text[i];
       if (dq) {
         if (c === dq) dq = "";
         else word += c;
-      } else if (c === "'" || c === '"') dq = c;
-      else if (c === "\\") word += text[++i] ?? "";
-      else if (/[\s;&|<>()]/.test(c)) break;
+      } else if (c === "'" || c === '"') {
+        dq = c;
+        quoted = true;
+      } else if (c === "\\") {
+        word += text[++i] ?? "";
+        quoted = true;
+      } else if (/[\s;&|<>()]/.test(c)) break;
       else word += c;
     }
-    if (word) heredocs.push({ word, strip });
+    if (word) heredocs.push({ word, strip, quoted, opened: line });
     return i - 1;
   };
   for (let i = 0; i < text.length; i++) {
@@ -154,6 +189,19 @@ function segments(text) {
       if (c === "\n") line++;
       continue;
     }
+    if (q === "$'") {
+      // ANSI-C quoting: a backslash escapes the next character, \' included.
+      if (c === "'") q = "";
+      else if (c === "\\") {
+        const n = text[++i] ?? "";
+        if (n === "\n") line++;
+        cur += n;
+      } else {
+        if (c === "\n") line++;
+        cur += c;
+      }
+      continue;
+    }
     if (q === '"') {
       if (c === '"') q = "";
       else if (c === "\\") {
@@ -161,7 +209,7 @@ function segments(text) {
         if (n === "\n") line++;
         else cur += n;
       } else if (c === "$" && text[i + 1] === "(") {
-        open(")", true);
+        open(")", true, inArith() || text[i + 2] === "(");
         i++;
       } else if (c === "`") open("`", true);
       else {
@@ -179,7 +227,8 @@ function segments(text) {
     }
     if (c === "'" || c === '"') {
       startWord();
-      q = c;
+      q = c === "'" && cur.endsWith("$") ? "$'" : c;
+      qLine = line;
       have = true;
     } else if (c === "\\") {
       const n = text[++i] ?? "";
@@ -196,7 +245,7 @@ function segments(text) {
       cur += "<<<";
       have = true;
       i += 2;
-    } else if (c === "<" && text[i + 1] === "<") {
+    } else if (c === "<" && text[i + 1] === "<" && !inArith()) {
       flush();
       const strip = text[i + 2] === "-";
       i = readDelimiter(i + (strip ? 3 : 2), strip);
@@ -207,13 +256,15 @@ function segments(text) {
       open(")", false);
       i++;
     } else if (c === "(") {
+      // $(( … )) and (( … )) are arithmetic.
+      const arith = inArith() || text[i + 1] === "(";
       if (cur.endsWith("$")) {
         // $( … ): the output becomes (part of) a word of this command.
         cur = cur.slice(0, -1);
-        open(")", true);
+        open(")", true, arith);
       } else {
         endSeg();
-        open(")", false);
+        open(")", false, arith);
       }
     } else if (c === ")") {
       if (closes(")")) close();
@@ -232,7 +283,12 @@ function segments(text) {
     }
   }
   endSeg();
-  return segs;
+  if (!lost) {
+    if (q) lost = [qLine, "a quote never closes"];
+    else if (stack.length) lost = [stack[stack.length - 1].line, "a substitution or subshell never closes"];
+    else if (heredocs.length) lost = [heredocs[0].opened, `heredoc '${heredocs[0].word}' never ends`];
+  }
+  return { segs, lost };
 }
 
 /** grep (or a grep_* wrapper) given -P (alone or in a cluster) or --perl-regexp. */
@@ -294,11 +350,14 @@ for (const file of walk(scanDir)) {
   const rel = relative(ROOT, file);
   const text = readFileSync(file, "utf8");
   const lines = text.split("\n");
-  for (const [lineNo, words] of segments(text)) {
+  const { segs, lost } = segments(text);
+  for (const [lineNo, words] of segs) {
     const line = (lines[lineNo - 1] ?? "").trim();
     if (grepPerl(words)) violations.push(`GREP_P: ${rel}:${lineNo}: ${line}`);
     if (pasteNoOperand(words)) violations.push(`PASTE_NO_OPERAND: ${rel}:${lineNo}: ${line}`);
   }
+  // Fail closed: past the point the scan lost its place, offenders go unseen.
+  if (lost) violations.push(`SCAN_LOST: ${rel}:${lost[0]}: ${lost[1]} — the rest of the file was not scanned as commands`);
 }
 
 if (scanned === 0) {

@@ -106,7 +106,7 @@ describe("check-bsd-portability — deny", () => {
     expect(r.out).toContain("GREP_P: scripts/a.sh:5:");
   });
 
-  it("does not end a <<- body at a delimiter its tab-strip would not reach", () => {
+  it("does not end a << body at a tab-indented delimiter", () => {
     writeScript("a.sh", "cat <<EOF\n\tEOF\nEOF\ngrep -P x f");
     const r = runGuard();
     expect(r.code).toBe(1);
@@ -150,6 +150,58 @@ describe("check-bsd-portability — allow", () => {
     ["paste -sd, inside a multi-line quoted string", `echo "first\nx | paste -sd, ; y"`],
   ];
   for (const [name, body] of cases) {
+    it(`passes ${name}`, () => {
+      writeScript("a.sh", body);
+      const r = runGuard();
+      expect(r.out).toContain("check-bsd-portability: OK");
+      expect(r.code).toBe(0);
+    });
+  }
+});
+
+describe("check-bsd-portability — round 4: the scan keeps its place", () => {
+  // [name, body, expected marker] — each offender sits after the construct,
+  // so a scan that loses its place there reports OK instead.
+  const deny = [
+    ["grep -P after an arithmetic shift", "x=$(( 1 << 2 ))\ngrep -P x f", "GREP_P: scripts/a.sh:3:"],
+    ["grep -P after an unspaced arithmetic shift", "x=$((1<<2))\ngrep -P x f", "GREP_P: scripts/a.sh:3:"],
+    ["grep -P after an arithmetic command with <<=", "(( n <<= 1 ))\ngrep -P x f", "GREP_P: scripts/a.sh:3:"],
+    ["grep -P after a quoted arithmetic shift", 'y="$((1<<2))"\ngrep -P x f', "GREP_P: scripts/a.sh:3:"],
+    ["grep -P after ANSI-C quoting with an escaped quote", "echo $'it\\'s'\ngrep -P x f", "GREP_P: scripts/a.sh:3:"],
+    ["grep -P run by a $( ) in an unquoted heredoc body", "cat <<EOF\n$(grep -P a f)\nEOF", "GREP_P: scripts/a.sh:3:"],
+    ["paste run by backticks in an unquoted heredoc body", "cat <<EOF\n`cut -f1 x | paste -sd,`\nEOF", "PASTE_NO_OPERAND: scripts/a.sh:3:"],
+    ["grep -P after a <<- body that ends at its tab-indented delimiter", "cat <<-EOF\n\tbody\n\tEOF\ngrep -P x f", "GREP_P: scripts/a.sh:5:"],
+    ["grep -P after a <<\\EOF body", "cat <<\\EOF\nbody\nEOF\ngrep -P x f", "GREP_P: scripts/a.sh:5:"],
+    ["-P after a backtick value glued to -e", "grep -e`cat p` -P f", "GREP_P: scripts/a.sh:2:"],
+    ["-P after a backtick argument of -e", "grep -e `cat p` -P f", "GREP_P: scripts/a.sh:2:"],
+    ["grep -P after a multi-line double-quoted string", 'msg="one\ntwo"\ngrep -P x f', "GREP_P: scripts/a.sh:4:"],
+    ["grep -P after a backslash-newline inside double quotes", 'msg="one\\\ntwo"\ngrep -P x f', "GREP_P: scripts/a.sh:4:"],
+    ["grep -P after an unquoted backslash-newline", "echo a \\\n b\ngrep -P x f", "GREP_P: scripts/a.sh:4:"],
+    ["a grep whose substitution argument spans lines, at its first line", 'grep -o "$(\ncat p)" -P f', "GREP_P: scripts/a.sh:2:"],
+    ["a quote that never closes", 'echo "open\ngrep -P x f', "SCAN_LOST: scripts/a.sh:2:"],
+    ["a heredoc that never ends", "cat <<EOF\nbody", "SCAN_LOST: scripts/a.sh:2:"],
+    ["a substitution that never closes", "x=$(echo a\ny=1", "SCAN_LOST: scripts/a.sh:2:"],
+  ];
+  for (const [name, body, marker] of deny) {
+    it(`flags ${name}`, () => {
+      writeScript("a.sh", body);
+      const r = runGuard();
+      expect(r.code).toBe(1);
+      expect(r.out).toContain(marker);
+    });
+  }
+
+  const allow = [
+    ["grep -P in a << body that a tab-indented EOF does not end", "cat <<EOF\n\tEOF\ngrep -P x f\nEOF"],
+    ["grep -P in a body whose delimiter follows a space", "cat << EOF\ngrep -P x f\nEOF"],
+    ["grep -P in the second of two heredocs on one line", "cat <<A <<B\na\nA\ngrep -P x f\nB"],
+    ["a substitution glued to paste -sd's value", "paste -sd$(printf ,) f"],
+    ["a $( ) in a quoted heredoc body (not run)", "cat <<'EOF'\n$(grep -P a f)\nEOF"],
+    ["a $( ) in a backslash-quoted heredoc body (not run)", "cat <<\\EOF\n$(grep -P a f)\nEOF"],
+    ["an escaped $( ) in an unquoted heredoc body (not run)", "cat <<EOF\n\\$(grep -P a f)\nEOF"],
+    ["a double quote in an unquoted heredoc body", 'cat <<EOF\nsay "hi" and \\"x\nEOF\necho ok'],
+  ];
+  for (const [name, body] of allow) {
     it(`passes ${name}`, () => {
       writeScript("a.sh", body);
       const r = runGuard();

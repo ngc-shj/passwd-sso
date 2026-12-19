@@ -1,13 +1,13 @@
 # Code Review: pre-pr-macos-portability
 Date: 2026-12-19
-Review round: 3 (code)
+Review round: 4 (code)
 
 Two branches were reviewed together, because the second exists to make the first pushable:
 
 - **A** — passwd-sso `fix/pre-pr-macos-portability` (commit `eba9d5e36` + review fixes): `scripts/pre-pr.sh` and its self-tests failed on macOS (BSD `paste`, no `grep -P`, bash 3.2, APFS case-insensitivity, `/var` → `/private/var`), so the Claude push hook blocked every push from a Mac.
 - **B** — claude-code-config `fix/pre-pr-push-target` (`hooks/check-pre-pr.sh`, `tests/check-pre-pr.bats`): the push hook gated `$CLAUDE_PROJECT_DIR`'s tree whatever was pushed, so a push from another worktree, or of a branch other than HEAD, was verified against the wrong tree.
 
-Round 1 is recorded first (findings, then its Resolution Status); rounds 2 and 3 follow under "Round 2" and "Round 3".
+Round 1 is recorded first (findings, then its Resolution Status); rounds 2 to 4 follow under "Round 2", "Round 3" and "Round 4".
 
 ## Changes from Previous Round
 Round 1: initial review. Three expert sub-agents (functionality, security, testing) reviewed both branches; seed pre-screening was unavailable.
@@ -515,3 +515,100 @@ N/A — no environment constraints declared in Phase 1. Local verification on ma
 ### Mutation verification (round 3)
 - **B:** 20 single-clause mutants of the round-3 changes and of the clauses T-R3-2/5/6/7 named, against the full suite: all killed.
 - **A:** round 2's implementation fails five of the new cases (both substitution-argument forms, both heredoc bodies, the multi-line string).
+
+# Round 4
+
+## Changes from Previous Round
+Round 3's fixes were reviewed: B `2fffb67`, A `038196715`. Several findings were raised by more than one expert and are handled together:
+- F-R4-3 and S-R4-1: the negated dry run.
+- F-R4-4 and S-R4-2: worktree list parsing.
+- F-R4-1, S-R4-3 and T-R4-5(a): an arithmetic `<<` taken for a heredoc.
+- F-R4-2 and S-R4-5: ANSI-C quoting.
+
+## Functionality Findings (round 4)
+- **F-R4-1 [Major]:** in A, an arithmetic `<<` (`$((1<<2))`, `(( n <<= 1 ))`) is read as a heredoc. The rest of the file then goes unscanned, which is a regression from round 2.
+- **F-R4-2 [Minor]:** in A, `\'` inside `$'…'` closes the quote early, and the quote state flips for the rest of the file.
+- **F-R4-3 [Minor]:** in B, `-n --no-dry-run` and `-d --no-delete` skip the source check (same as S-R4-1).
+- **F-R4-4 [Minor]:** in B, a worktree whose path holds a newline is missed, so the push is falsely blocked.
+- **F-R4-5 [Minor]:** in B, the project directory is called the safety net even when the command pushes from it.
+- **F-R4-6 [Minor]:** in B, the header and the `resolve_push_target` doc are stale after F-R3-4.
+
+## Security Findings (round 4)
+- **S-R4-1 [Major]:** in B, git takes the last of `--dry-run`/`--no-dry-run` (and of `--delete`/`--no-delete`). A real push spelled `-n --no-dry-run` therefore skips the source check. The `-d` half was already open before round 3.
+- **S-R4-2 [Major]:** in B, `_worktree_at_commit` trusts newline-separated porcelain output and stale entries. Either way a plain directory can vouch for a source that no checked-out tree holds:
+  - a worktree path spelling `\nHEAD <sha>`;
+  - a directory recreated at a removed worktree's path.
+- **S-R4-3 [Minor]:** in A, the arithmetic `<<` is read as a heredoc (see F-R4-1). Separately, the scan should fail closed when it loses its place.
+- **S-R4-4 [Minor]:** in A, an unquoted heredoc body runs its substitutions, but round 3 skipped the body entirely.
+- **S-R4-5 [Minor]:** in A, the ANSI-C quoting problem (see F-R4-2).
+
+## Testing Findings (round 4)
+- **T-R4-1 [Major]:** in A, mutants of the `<<-` tab strip, the `<<\EOF` delimiter and the backtick-argument join all survive and fail open.
+- **T-R4-2 [Minor]:** in A, a test's name says `<<-` but its input uses `<<`.
+- **T-R4-3 [Minor]:** in A, line counting is pinned only for single-quoted strings and heredocs.
+- **T-R4-4 [Minor]:** in A, the false-positive mutants (`<< EOF`, two heredocs on one line) are unpinned.
+- **T-R4-5 [Minor]:** in A, the arithmetic `<<` (see F-R4-1). Also a false positive: `paste -sd$(printf ,) f` is flagged.
+- **T-R4-6 [Minor]:** in B, the reorder guard is unpinned. Dropping it causes a wrong block.
+- **T-R4-7 [Minor]:** in B, the `$prefix` on another worktree's tree is unpinned.
+- **T-R4-8 [Minor]:** in B, the WHERE `-gt 1` condition is unpinned.
+- **T-R4-9 [Minor]:** in B, three guidance-text fragments are unpinned.
+
+## Recurring Issue Check (round 4)
+- **R47 / RT7:** the parser disagrees with the real tool in three places (git's negatable options, porcelain without `-z`, shell arithmetic and ANSI-C quoting): F-R4-1..4, S-R4-1..5, T-R4-1/5.
+- **R49:** the header doc (F-R4-6).
+- **RT5 / RT8:** T-R4-2..4 and T-R4-6..9.
+- The invariant "project + start tree always gated" held throughout. The rule "a source is refused or gated where it is checked out" was broken by S-R4-1 and S-R4-2, and both are now fixed.
+- **Others:** OK or N/A.
+
+## Environment Verification Report (round 4)
+N/A — no environment constraints declared in Phase 1. Local verification ran on macOS (`/bin/bash` 3.2.57); see Resolution Status.
+
+## Resolution Status (round 4)
+
+### S-R4-1 / F-R4-3 negated dry run and deletion — fixed
+- **Action:** `dry` and `del` are separate flags, and the last spelling of each wins: `-n`, `--dry-run` and its abbreviations set `dry`; `--no-dry-run` and its abbreviations clear it. `-d`/`--delete` works the same way. The source check is skipped only if a flag is still set at the end. A short cluster (`-nf`) is not read, so its sources are still judged.
+- **Tests:** deny rows for:
+  - `-n --no-dry-run` before the refspec;
+  - `-n --no-dry-run` after the refspec;
+  - `--dry-run --no-dry`;
+  - `-d --no-delete`.
+
+### S-R4-2 / F-R4-4 worktree lookup — fixed
+- **Action:** `git worktree list --porcelain -z` is read NUL-separated, and `bare` and `prunable` entries are skipped. A candidate must pass three checks:
+  - it is a worktree of the same repository;
+  - it is at its own toplevel;
+  - it has the sha at HEAD.
+- **Tests:**
+  - deny: the forged `\nHEAD <sha>` path;
+  - deny: a directory recreated at a removed worktree's path;
+  - allow: a real worktree whose path holds a newline, gated there.
+
+### F-R4-5 safety-net wording — fixed
+- **Action:** `PROJECT_PUSHED` records whether a followed segment runs in or sends from the project directory. The safety-net wording is used only when nothing does.
+- **Test:** `<push> origin HEAD && cd $wt && <push> origin HEAD` with a failing project. The reason says `(in <project>)` and does not say "always gated too".
+
+### F-R4-6 — fixed
+- **Action:** the header and the `resolve_push_target` doc now describe sources that are gated in another worktree.
+
+### T-R4-6..9 — fixed
+- **Tests added:**
+  - a project without the script still gates both non-project trees (reorder guard);
+  - a subdirectory project gates a source's other worktree at the subdirectory;
+  - a single-tree failure does not claim that other trees passed.
+- **Fragments now asserted:** "in a separate command", "is gated in that worktree instead", "the other tree(s) passed", "cannot prove from the command text".
+
+### F-R4-1 / F-R4-2 / S-R4-3..5 / T-R4-1..5 (A) — fixed
+- **Arithmetic:** a frame opened by `$((` or `((`, and any frame nested in it, is arithmetic. `<<` inside it is not a heredoc.
+- **`$'…'`:** an ANSI-C mode treats a backslash as escaping the next character.
+- **Unquoted heredoc bodies:** they are scanned for what the shell runs in them. The body is scanned as a double-quoted string, with `"` and the non-escaping backslashes quoted literally. A quoted delimiter (`'EOF'`, `"EOF"`, `\EOF`) still skips its body.
+- **Substitution placeholder:** a substitution's output stands in its word as a placeholder (`$`), so `-sd$(printf ,)` and ``-e`cat p` `` read as that option's value.
+- **Fails closed:** a file whose scan ends inside a quote, a substitution or a heredoc body now fails as `SCAN_LOST`. The real tree passes (53 scripts).
+- **Tests:** 90 cases, up from 64. They are T-R4-1..5's witnesses with the offender placed after each construct, plus line-pinned cases for double-quoted and backslash-newline strings and the three `SCAN_LOST` forms. The `<<`/`<<-` test name now matches its input.
+
+### Mutation verification (round 4)
+- **B:** 12 mutants of the round-4 changes, run against the full suite (161 tests); 8 killed.
+  - The 4 survivors are the layered checks in `_worktree_at_commit`: the prunable skip, the same-repo recheck, the toplevel recheck and the HEAD recheck.
+  - Each survives alone because the other layers already refuse the same inputs. Example: a directory recreated at a stale path is both `prunable` and outside the repository.
+  - With all four removed, the stale-path deny test fails.
+  - Accepted as deliberate redundancy. No bats fixture can produce a candidate that only one layer refuses without faking git's output.
+- **A:** 13 mutants of the new clauses; 12 killed. The survivor, the `quoted` flag for a `\EOF` delimiter, is now pinned by an allow case (a `$(grep -P)` in a `<<\EOF` body), and the suite passes (90).
