@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
+import { z } from "zod";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { logAuditAsync, tenantAuditBase } from "@/lib/audit/audit";
 import { requireTenantPermission } from "@/lib/auth/access/tenant-auth";
-import { API_ERROR } from "@/lib/http/api-error-codes";
 import { parseBody } from "@/lib/http/parse-body";
 import { requireRecentCurrentAuthMethod } from "@/lib/auth/session/recent-current-auth-method";
 import { TENANT_PERMISSION } from "@/lib/constants/auth/tenant-permission";
@@ -12,12 +11,17 @@ import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "@/lib/constants";
 import { withTenantRls } from "@/lib/tenant-rls";
 import { displayIdentityOf, fetchUserDisplayMap } from "@/lib/audit/audit-user-lookup";
 import { withRequestLog } from "@/lib/http/with-request-log";
-import { errorResponse, handleAuthError, notFound, unauthorized } from "@/lib/http/api-response";
+import { handleAuthError, notFound, unauthorized } from "@/lib/http/api-response";
 import { serviceAccountUpdateSchema } from "@/lib/validations/service-account";
 import { BYPASS_GRANT } from "@/lib/tenant-rls-grants";
-import { lockFootholdWriter } from "@/lib/tenant/foothold-write-gate";
-import { footholdWriteErrorResponse } from "@/lib/http/lock-conflict-response";
-import { classifySaGrant, SA_GRANT_STATUS } from "@/lib/team/sa-grant-status";
+import {
+  classifySaUpdate,
+  findServiceAccountInScope,
+  resumableGrantCount,
+  tenantDeleteServiceAccount,
+  tenantUpdateServiceAccount,
+} from "@/lib/services/service-account-service";
+import { serviceAccountWriteErrorResponse } from "@/lib/http/service-account-response";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -43,6 +47,7 @@ async function handleGET(req: NextRequest, { params }: Params) {
   }
 
   const { id } = await params;
+  if (!z.string().uuid().safeParse(id).success) return notFound();
 
   const result = await withTenantRls(prisma, actor.tenantId, async (tx) => {
     const account = await tx.serviceAccount.findUnique({
@@ -53,6 +58,7 @@ async function handleGET(req: NextRequest, { params }: Params) {
         description: true,
         identityType: true,
         isActive: true,
+        deactivatedVia: true,
         teamId: true,
         tenantId: true,
         ecdhPublicKey: true,
@@ -69,35 +75,17 @@ async function handleGET(req: NextRequest, { params }: Params) {
       },
     });
     if (!account || account.tenantId !== actor.tenantId) return null;
-    const grants = await tx.serviceAccountEntryGrant.findMany({
-      where: { serviceAccountId: account.id },
-      select: {
-        itemKeyId: true,
-        recipientKeyFingerprint: true,
-        invalidatedAt: true,
-        invalidatedReason: true,
-        entry: { select: { itemKeyId: true, deletedAt: true } },
-      },
-    });
-    return { account, grants };
+    // Grants that would be served were the account active — what the
+    // reactivation confirmation tells the admin resumes (plan C3).
+    return { account, resumableGrantCount: await resumableGrantCount(tx, account) };
   });
 
   if (!result) {
     return notFound();
   }
 
-  // Grants that would be served were the account active — what the
-  // reactivation confirmation tells the admin resumes (plan C3).
-  const { account, grants } = result;
-  const resumableGrantCount = grants.filter(
-    (g) =>
-      classifySaGrant(g, g.entry, {
-        isActive: true,
-        ecdhPublicKeyFingerprint: account.ecdhPublicKeyFingerprint,
-      }).status === SA_GRANT_STATUS.LIVE,
-  ).length;
-
-  return NextResponse.json({ ...(await withCreatorIdentity(account)), resumableGrantCount });
+  const { account, resumableGrantCount: resumable } = result;
+  return NextResponse.json({ ...(await withCreatorIdentity(account)), resumableGrantCount: resumable });
 }
 
 /**
@@ -130,15 +118,14 @@ async function handlePUT(req: NextRequest, { params }: Params) {
   }
 
   const { id } = await params;
+  if (!z.string().uuid().safeParse(id).success) return notFound();
 
+  const scope = { kind: "tenant", tenantId: actor.tenantId } as const;
   const existing = await withTenantRls(prisma, actor.tenantId, async (tx) =>
-    tx.serviceAccount.findUnique({
-      where: { id },
-      select: { id: true, tenantId: true },
-    }),
+    findServiceAccountInScope(tx, scope, id),
   );
 
-  if (!existing || existing.tenantId !== actor.tenantId) {
+  if (!existing) {
     return notFound();
   }
 
@@ -149,46 +136,18 @@ async function handlePUT(req: NextRequest, { params }: Params) {
   const result = await parseBody(req, serviceAccountUpdateSchema);
   if (!result.ok) return result.response;
 
+  // The transition read before the transaction, re-checked under the row lock
+  // (a change answers SA_STATE_CHANGED).
+  const expected = classifySaUpdate(existing, result.data);
+
   let sa;
   try {
-    sa = await withTenantRls(prisma, actor.tenantId, async (tx) => {
-      // Re-activation undoes a containment; deactivating stays ungated.
-      if (result.data.isActive === true) {
-        await lockFootholdWriter(tx, req, {
-          tenantId: actor.tenantId,
-          actorId: session.user.id,
-          permission: TENANT_PERMISSION.SERVICE_ACCOUNT_MANAGE,
-        });
-      }
-      return tx.serviceAccount.update({
-        where: { id, tenantId: actor.tenantId },
-        data: {
-          ...(result.data.name !== undefined && { name: result.data.name }),
-          ...(result.data.description !== undefined && { description: result.data.description }),
-          ...(result.data.isActive !== undefined && { isActive: result.data.isActive }),
-        },
-        select: {
-          id: true,
-          name: true,
-          description: true,
-          identityType: true,
-          isActive: true,
-          teamId: true,
-          createdAt: true,
-          updatedAt: true,
-          createdById: true,
-        },
-      });
-    });
+    sa = await withTenantRls(prisma, actor.tenantId, async (tx) =>
+      tenantUpdateServiceAccount(tx, { req, scope, actorId: session.user.id }, id, result.data, expected),
+    );
   } catch (err) {
-    const footholdResponse = footholdWriteErrorResponse(err);
-    if (footholdResponse) return footholdResponse;
-    if (
-      err instanceof Prisma.PrismaClientKnownRequestError &&
-      err.code === "P2002"
-    ) {
-      return errorResponse(API_ERROR.SA_NAME_CONFLICT);
-    }
+    const response = serviceAccountWriteErrorResponse(err, { nameConflict: true });
+    if (response) return response;
     throw err;
   }
 
@@ -221,15 +180,14 @@ async function handleDELETE(req: NextRequest, { params }: Params) {
   }
 
   const { id } = await params;
+  if (!z.string().uuid().safeParse(id).success) return notFound();
 
+  const scope = { kind: "tenant", tenantId: actor.tenantId } as const;
   const sa = await withTenantRls(prisma, actor.tenantId, async (tx) =>
-    tx.serviceAccount.findUnique({
-      where: { id },
-      select: { id: true, tenantId: true },
-    }),
+    findServiceAccountInScope(tx, scope, id),
   );
 
-  if (!sa || sa.tenantId !== actor.tenantId) {
+  if (!sa) {
     return notFound();
   }
 
@@ -238,11 +196,13 @@ async function handleDELETE(req: NextRequest, { params }: Params) {
   if (stepUpError) return stepUpError;
 
   // Hard-delete: cascade removes tokens and access requests automatically
-  await withTenantRls(prisma, actor.tenantId, async (tx) =>
-    tx.serviceAccount.delete({
-      where: { id, tenantId: actor.tenantId },
-    }),
-  );
+  try {
+    await withTenantRls(prisma, actor.tenantId, async (tx) => tenantDeleteServiceAccount(tx, scope, id));
+  } catch (err) {
+    const response = serviceAccountWriteErrorResponse(err);
+    if (response) return response;
+    throw err;
+  }
 
   await logAuditAsync({
     ...tenantAuditBase(req, session.user.id, actor.tenantId),

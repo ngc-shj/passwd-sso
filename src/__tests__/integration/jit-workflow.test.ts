@@ -134,7 +134,7 @@ import { MS_PER_HOUR } from "@/lib/constants/time";
 
 const ACTOR = { tenantId: "a0000000-0000-4000-8000-000000000001", role: "ADMIN" };
 const SA_ID = "00000000-0000-4000-a000-000000000001";
-const REQUEST_ID = "req-00000001";
+const REQUEST_ID = "b0000000-0000-4000-8000-000000000002";
 
 describe("Scenario 1: Full JIT workflow", () => {
   beforeEach(() => vi.clearAllMocks());

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { logAuditAsync, tenantAuditBase } from "@/lib/audit/audit";
@@ -42,6 +43,9 @@ async function handlePOST(req: NextRequest, { params }: Params) {
     return handleAuthError(err);
   }
 
+  const { id: requestId } = await params;
+  if (!z.string().uuid().safeParse(requestId).success) return notFound();
+
   // @stepup id:access-request-deny method:POST
   const stepUpError = await requireRecentCurrentAuthMethod(req, session.user.id);
   if (stepUpError) return stepUpError;
@@ -55,8 +59,6 @@ async function handlePOST(req: NextRequest, { params }: Params) {
     tenantId: actor.tenantId,
   });
   if (blocked) return blocked;
-
-  const { id: requestId } = await params;
 
   // Verify the access request exists and belongs to this tenant
   const request = await withTenantRls(prisma, actor.tenantId, async (tx) =>

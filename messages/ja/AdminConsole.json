@@ -32,6 +32,7 @@
   "navTeamPolicy": "ポリシー",
   "navTeamKeyRotation": "キーローテーション",
   "navTeamWebhooks": "Webhook",
+  "navTeamServiceAccounts": "サービスアカウント",
 
   "subTabPassword": "パスワード",
   "subTabSession": "セッション",
@@ -94,6 +95,8 @@
   "teamSectionKeyRotationDesc": "チームの暗号化鍵をローテーションします。",
   "teamSectionWebhooks": "Webhook",
   "teamSectionWebhooksDesc": "チーム単位のイベントを外部システムへ送出する Webhook を設定します。",
+  "teamSectionServiceAccounts": "サービスアカウント",
+  "teamSectionServiceAccountsDesc": "このチームに紐づくサービスアカウントと、そのトークンおよび公開鍵を管理します。",
   "teamSectionAuditLogs": "監査ログ",
   "teamSectionAuditLogsDesc": "チームのアクティビティとセキュリティイベントを確認します。",
 

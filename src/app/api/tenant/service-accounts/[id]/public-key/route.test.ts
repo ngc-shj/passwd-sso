@@ -33,7 +33,10 @@ const { mockLockFootholdWriter } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
-vi.mock("@/lib/tenant/foothold-write-gate", () => ({ lockFootholdWriter: mockLockFootholdWriter }));
+vi.mock("@/lib/tenant/foothold-write-gate", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/tenant/foothold-write-gate")>()),
+  lockFootholdWriter: mockLockFootholdWriter,
+}));
 vi.mock("@/lib/auth/access/tenant-auth", () => {
   class TenantAuthError extends Error {
     status: number;

@@ -104,9 +104,9 @@ describe("a membership end revokes the member's creator footholds — real-DB in
   async function token(serviceAccountId: string, createdBy: string, expires: "future" | "past"): Promise<string> {
     const id = randomUUID();
     await sql(
-      `INSERT INTO service_account_tokens (id, service_account_id, tenant_id, token_hash, prefix, name, scope, expires_at, created_by_id, created_at)
+      `INSERT INTO service_account_tokens (id, service_account_id, tenant_id, token_hash, prefix, name, scope, expires_at, created_by_id, creator_unrecorded, created_at)
        VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'sa_test', 'token', 'credentials:list',
-               now() + ${expires === "future" ? "interval '1 day'" : "interval '-1 day'"}, $5::uuid, now())`,
+               now() + ${expires === "future" ? "interval '1 day'" : "interval '-1 day'"}, $5::uuid, false, now())`,
       id, serviceAccountId, tenantId, hex(32), createdBy,
     );
     return id;

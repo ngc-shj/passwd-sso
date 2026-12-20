@@ -9,9 +9,11 @@ import { buildPersonalEntryAAD, VAULT_TYPE } from "@/lib/crypto/crypto-aad";
 import {
   API_PATH,
   AUDIT_ACTION,
-  AUDIT_ACTION_GROUP,
+  AUDIT_ACTION_GROUP_LABEL,
   AUDIT_ACTION_GROUPS_PERSONAL,
   AUDIT_TARGET_TYPE,
+  type AuditActionGroupValue,
+  type AuditActionValue,
 } from "@/lib/constants";
 import { formatUserName } from "@/lib/format/format-user";
 import { useAuditDelegationLabel } from "@/components/audit/audit-delegation-detail";
@@ -27,22 +29,13 @@ type UserMap = Record<
   { id: string; name: string | null; email: string | null; image: string | null }
 >;
 
-export const PERSONAL_AUDIT_ACTION_GROUPS = [
-  { label: "groupAuth", value: AUDIT_ACTION_GROUP.AUTH, actions: AUDIT_ACTION_GROUPS_PERSONAL[AUDIT_ACTION_GROUP.AUTH] },
-  { label: "groupEntry", value: AUDIT_ACTION_GROUP.ENTRY, actions: AUDIT_ACTION_GROUPS_PERSONAL[AUDIT_ACTION_GROUP.ENTRY] },
-  { label: "groupBulk", value: AUDIT_ACTION_GROUP.BULK, actions: AUDIT_ACTION_GROUPS_PERSONAL[AUDIT_ACTION_GROUP.BULK] },
-  { label: "groupTransfer", value: AUDIT_ACTION_GROUP.TRANSFER, actions: AUDIT_ACTION_GROUPS_PERSONAL[AUDIT_ACTION_GROUP.TRANSFER] },
-  { label: "groupAttachment", value: AUDIT_ACTION_GROUP.ATTACHMENT, actions: AUDIT_ACTION_GROUPS_PERSONAL[AUDIT_ACTION_GROUP.ATTACHMENT] },
-  { label: "groupTeam", value: AUDIT_ACTION_GROUP.TEAM, actions: AUDIT_ACTION_GROUPS_PERSONAL[AUDIT_ACTION_GROUP.TEAM] },
-  { label: "groupShare", value: AUDIT_ACTION_GROUP.SHARE, actions: AUDIT_ACTION_GROUPS_PERSONAL[AUDIT_ACTION_GROUP.SHARE] },
-  { label: "groupSend", value: AUDIT_ACTION_GROUP.SEND, actions: AUDIT_ACTION_GROUPS_PERSONAL[AUDIT_ACTION_GROUP.SEND] },
-  { label: "groupEmergency", value: AUDIT_ACTION_GROUP.EMERGENCY, actions: AUDIT_ACTION_GROUPS_PERSONAL[AUDIT_ACTION_GROUP.EMERGENCY] },
-  ...(AUDIT_ACTION_GROUPS_PERSONAL[AUDIT_ACTION_GROUP.DELEGATION] ? [{
-    label: "groupDelegation" as const,
-    value: AUDIT_ACTION_GROUP.DELEGATION,
-    actions: AUDIT_ACTION_GROUPS_PERSONAL[AUDIT_ACTION_GROUP.DELEGATION],
-  }] : []),
-] as const;
+// Every personal group, labelled by AUDIT_ACTION_GROUP_LABEL, so a group added
+// to AUDIT_ACTION_GROUPS_PERSONAL is offered here without a second list to update.
+export const PERSONAL_AUDIT_ACTION_GROUPS = Object.entries(AUDIT_ACTION_GROUPS_PERSONAL).map(([value, actions]) => ({
+  label: AUDIT_ACTION_GROUP_LABEL[value as AuditActionGroupValue],
+  value,
+  actions: actions as AuditActionValue[],
+}));
 
 /**
  * The personal audit log: the shared audit-log list state plus the personal

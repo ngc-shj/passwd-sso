@@ -12,7 +12,7 @@ const {
     mockHasScope: vi.fn(),
     mockValidateApiKey: vi.fn(),
     mockHasApiKeyScope: vi.fn(),
-    mockValidateServiceAccountToken: vi.fn(),
+    mockValidateServiceAccountToken: vi.fn<typeof import("@/lib/auth/tokens/service-account-token").validateServiceAccountToken>(),
     mockHasSaTokenScope: vi.fn(),
   }),
 );

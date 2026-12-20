@@ -64,7 +64,7 @@ export async function departFromTenant(tx, tenantId, userIds, options) {
     UPDATE tenant_members SET deactivated_at = clock_timestamp(), updated_at = clock_timestamp()
      WHERE tenant_id = \${tenantId}::uuid AND user_id = ANY(\${[...userIds]}::uuid[]) AND deactivated_at IS NULL
     RETURNING user_id\`;
-  await endTeamMemberships(tx, tenantId, transitioned, options);
+  await withMemberDepartureMark(tx, transitioned, () => endTeamMemberships(tx, tenantId, transitioned, options));
   const revocation = await revokeUsersAuthArtifactsInTx(tx, transitioned, { tenantFilter: { tenantId }, boundedLockWait: true });
   await endCreatorFootholdsInTx(tx, tenantId, transitioned, options.actor);
   return { userIds: transitioned, revocation };
@@ -73,7 +73,7 @@ export async function departCreatedMembership(tx, tenantId, userIds, options) {
   await tx.$executeRaw\`
     UPDATE tenant_members SET deactivated_at = clock_timestamp(), updated_at = clock_timestamp()
      WHERE tenant_id = \${tenantId}::uuid AND user_id = ANY(\${[...userIds]}::uuid[]) AND deactivated_at IS NOT NULL\`;
-  await endTeamMemberships(tx, tenantId, userIds, options);
+  await withMemberDepartureMark(tx, userIds, () => endTeamMemberships(tx, tenantId, userIds, options));
   const revocation = await revokeUsersAuthArtifactsInTx(tx, userIds, { tenantFilter: { tenantId }, boundedLockWait: true });
   await endCreatorFootholdsInTx(tx, tenantId, userIds, options.actor);
   return revocation;
@@ -137,7 +137,13 @@ export const apply = withTenantRls(prisma, tenantId, async (tx) => {
 
 let root;
 
-function run({ writes = 1, tenantWrites = 0, admissions = 0, departureWriters = 0, tenantDeletes = 0, creations = [] } = {}) {
+/** The mark callers the seeds hold (the real pin adds deactivateScimUser, whose seed has no team_members write). */
+const SEEDED_MARK_CALLERS = [
+  "src/lib/team/team-departure.ts::departFromTenant",
+  "src/lib/team/team-departure.ts::departCreatedMembership",
+];
+
+function run({ writes = 1, tenantWrites = 0, admissions = 0, departureWriters = 0, tenantDeletes = 0, creations = [], markCallers = [] } = {}) {
   try {
     return {
       code: 0,
@@ -152,6 +158,7 @@ function run({ writes = 1, tenantWrites = 0, admissions = 0, departureWriters = 
           TEAM_ROTATION_INPUT_LOCK_DEPARTURE_WRITERS: String(departureWriters + SEEDED_DEPARTURE_WRITERS),
           TEAM_ROTATION_INPUT_LOCK_TENANT_DELETES: String(tenantDeletes + EXEMPT_TENANT_DELETES),
           TEAM_ROTATION_INPUT_LOCK_EXTRA_CREATIONS: JSON.stringify(creations),
+          TEAM_ROTATION_INPUT_LOCK_MARK_CALLERS: JSON.stringify([...SEEDED_MARK_CALLERS, ...markCallers]),
         },
         stdio: ["ignore", "pipe", "pipe"],
       }),
@@ -457,8 +464,9 @@ export const rotate = withTenantRls(prisma, tenantId, async (tx) => {
       .replace(/export async function departFromTenant[\s\S]*?\n}\n/, `export async function departFromTenant(tx) { ${body} }\n`);
 
     it("accepts the same UPDATE with endTeamMemberships after it", () => {
-      replaceFile(DEPARTURE, asDepartFromTenant(`${rawOff} await endTeamMemberships(tx, t, [u], options); ${REVOKE_AFTER}`));
-      expect(run().code).toBe(0);
+      replaceFile(DEPARTURE, asDepartFromTenant(`${rawOff} await withMemberDepartureMark(tx, [u], () => endTeamMemberships(tx, t, [u], options)); ${REVOKE_AFTER}`));
+      const r = run();
+      expect(r.code, r.out).toBe(0);
     });
 
     it("refuses the departFromTenant UPDATE when endTeamMemberships is dropped (positive control)", () => {
@@ -1110,6 +1118,114 @@ export const POST = async (req) => approveScimPending(tx, t, { ...extractRequest
   await withBypassRls(prisma, async (tx) => { await tx.tenantMember.deleteMany({ where: { userId, tenantId } }); });
 }`);
       expectDenied(run(), /exemption\(s\) matching no site, or several[\s\S]*membership-end::src\/auth\.ts::<anonymous>::tenantMember\.deleteMany/);
+    });
+  });
+
+  describe("rule 9: the departure mark", () => {
+    const MARK_SETTING = "app.member_departure_users";
+
+    it("passes the seeded departures, each marking the users it ends", () => {
+      const r = run();
+      expect(r.code, r.out).toBe(0);
+      expect(r.out).not.toMatch(/departure-mark/);
+    });
+
+    it("refuses endTeamMemberships outside the mark (a missing wrap)", () => {
+      replaceFile(DEPARTURE, MEMBERSHIP_END_FILES[DEPARTURE].replace(
+        "await withMemberDepartureMark(tx, transitioned, () => endTeamMemberships(tx, tenantId, transitioned, options));",
+        "await endTeamMemberships(tx, tenantId, transitioned, options);",
+      ));
+      expectDenied(run({ markCallers: [] }), /departure-mark  src\/lib\/team\/team-departure\.ts:\d+  endTeamMemberships outside withMemberDepartureMark/);
+    });
+
+    it("refuses a mark naming other users than those endTeamMemberships ends", () => {
+      replaceFile(DEPARTURE, MEMBERSHIP_END_FILES[DEPARTURE].replace(
+        "withMemberDepartureMark(tx, transitioned, () => endTeamMemberships(tx, tenantId, transitioned, options))",
+        "withMemberDepartureMark(tx, userIds, () => endTeamMemberships(tx, tenantId, transitioned, options))",
+      ));
+      expectDenied(run(), /withMemberDepartureMark marks userIds, not the users endTeamMemberships ends \(transitioned\)/);
+    });
+
+    const SCIM_DELETE = (deleteTeamMembers) => `
+export async function deactivateScimUser(tenantId, userId, actor) {
+  return prisma.$transaction(async (tx) => {
+    await lockTenantRows(tx, tenantId, [userId], "update", budget);
+    await lockMemberTeamsAgainstRotation(tx, userId, tenantId, budget);
+    ${deleteTeamMembers}
+    await tx.tenantMember.delete({ where: { tenantId_userId: { tenantId, userId } } });
+    const revoked = await revokeUserAuthArtifactsInTx(tx, userId, { tenantFilter: { tenantId }, boundedLockWait: true });
+    await endCreatorFootholdsInTx(tx, tenantId, [userId], actor);
+    return revoked;
+  });
+}
+`;
+    const SCIM_CALLER = "src/lib/services/scim-user-service.ts::deactivateScimUser";
+
+    it("passes a departure whose team_members write is inside the mark", () => {
+      replaceFile(SCIM_USER_SERVICE, SCIM_DELETE("await withMemberDepartureMark(tx, [userId], () => tx.$queryRaw`DELETE FROM team_members WHERE tenant_id = ${tenantId}::uuid AND user_id = ${userId}::uuid`);"));
+      const r = run({ writes: 2, markCallers: [SCIM_CALLER] });
+      expect(r.code, r.out).toBe(0);
+    });
+
+    it("refuses a batch team_members write outside the mark in a departure", () => {
+      replaceFile(SCIM_USER_SERVICE, SCIM_DELETE("await tx.$queryRaw`DELETE FROM team_members WHERE tenant_id = ${tenantId}::uuid AND user_id = ANY(${ids}::uuid[])`;"));
+      expectDenied(run({ writes: 2 }), /departure-mark  src\/lib\/services\/scim-user-service\.ts:\d+  team_members write in a departure outside withMemberDepartureMark/);
+    });
+
+    it("refuses a Prisma team_members delete outside the mark in a departure", () => {
+      replaceFile(SCIM_USER_SERVICE, SCIM_DELETE("await tx.teamMember.deleteMany({ where: { tenantId, userId } });"));
+      expectDenied(run({ writes: 2 }), /team_members write in a departure outside withMemberDepartureMark/);
+    });
+
+    it("refuses a call from a non-departure path", () => {
+      write("src/lib/team/elsewhere.ts", "export async function demote(tx, ids) { await withMemberDepartureMark(tx, ids, async () => {}); }");
+      expectDenied(run(), /unexpected: src\/lib\/team\/elsewhere\.ts:\d+  src\/lib\/team\/elsewhere\.ts::demote/);
+    });
+
+    it("refuses a missing pinned caller", () => {
+      expectDenied(run({ markCallers: [SCIM_CALLER] }), new RegExp(`missing: ${SCIM_CALLER}`));
+    });
+
+    it("refuses an alias of the helper", () => {
+      write("src/lib/team/elsewhere.ts", "import { withMemberDepartureMark } from './member-departure-mark';\nexport const mark = withMemberDepartureMark;");
+      expectDenied(run(), /withMemberDepartureMark referenced without being called/);
+    });
+
+    it("refuses the setting's literal elsewhere in src", () => {
+      write("src/lib/team/elsewhere.ts", `export const f = (tx) => tx.$executeRaw\`SELECT set_config('${MARK_SETTING}', '', true)\`;`);
+      expectDenied(run(), /departure-mark {2}src\/lib\/team\/elsewhere\.ts {2}names app\.member_departure_users/);
+    });
+
+    it("refuses the literal in another migration and in a script", () => {
+      replaceFile("prisma/migrations/20990101000000_other/migration.sql", `SELECT set_config('${MARK_SETTING}', '', true);`);
+      replaceFile("scripts/ops.sh", `psql -c "SELECT set_config('${MARK_SETTING}', 'x', true)"`);
+      const r = run();
+      expectDenied(r, /prisma\/migrations\/20990101000000_other\/migration\.sql  names/);
+      expect(r.out).toMatch(/scripts\/ops\.sh  names/);
+    });
+
+    it("refuses the mark primitives named outside the helper's module", () => {
+      write("src/lib/team/elsewhere.ts", "import { writeMemberDepartureMark } from '@/lib/tenant-rls-grants';\nexport const f = (tx) => writeMemberDepartureMark(tx, '');");
+      expectDenied(run(), /writeMemberDepartureMark named outside src\/lib\/team\/member-departure-mark\.ts/);
+    });
+
+    it("allows the primitives in the helper's module and the grants module", () => {
+      replaceFile("src/lib/team/member-departure-mark.ts", "import { readMemberDepartureMark, writeMemberDepartureMark } from '@/lib/tenant-rls-grants';\nexport const f = (tx) => writeMemberDepartureMark(tx, readMemberDepartureMark(tx));");
+      const r = run();
+      expect(r.code, r.out).toBe(0);
+    });
+
+    it("refuses the literal in the helper's module (it goes through the primitives)", () => {
+      replaceFile("src/lib/team/member-departure-mark.ts", `export const S = "${MARK_SETTING}";`);
+      expectDenied(run(), /src\/lib\/team\/member-departure-mark\.ts  names app\.member_departure_users/);
+    });
+
+    it("allows the literal in the primitives' module, the trigger migration and test code", () => {
+      replaceFile("src/lib/tenant-rls-grants.ts", `export const S = "${MARK_SETTING}";`);
+      replaceFile("prisma/migrations/20261220000000_team_admin_service_accounts/migration.sql", `SELECT current_setting('${MARK_SETTING}', true);`);
+      replaceFile("src/__tests__/db-integration/mark.integration.test.ts", `export const S = "${MARK_SETTING}";`);
+      const r = run();
+      expect(r.code, r.out).toBe(0);
     });
   });
 

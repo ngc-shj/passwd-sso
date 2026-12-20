@@ -285,6 +285,7 @@ describe("AdminSidebar — team scope", () => {
       "/admin/teams/team-1/policy",
       "/admin/teams/team-1/key-rotation",
       "/admin/teams/team-1/webhooks",
+      "/admin/teams/team-1/service-accounts",
       "/admin/teams/team-1/audit-logs",
     ];
 

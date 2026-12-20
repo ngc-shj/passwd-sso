@@ -48,10 +48,12 @@ const {
 // A containment model: every named id is the member's and live (findMany and
 // a bulk write return one row per id; a sweep keyed by parent ids, one row per
 // parent), and each compare-and-set write lands. Each write is recorded by
-// model, for the write order.
-type ContainmentWhere = { id?: { in: string[] }; serviceAccountId?: { in: string[] }; clientId?: { in: string[] } };
+// model, for the write order. Every named row is active: a write that only
+// takes inactive rows (the service-account CONTAINMENT stamp) matches none.
+type ContainmentWhere = { id?: { in: string[] }; serviceAccountId?: { in: string[] }; clientId?: { in: string[] }; isActive?: boolean };
 function containmentModel(name: string, row: Record<string, unknown> = {}) {
   const rows = (where: ContainmentWhere) => {
+    if (where.isActive === false) return [];
     const parents = where.serviceAccountId?.in ?? where.clientId?.in;
     if (parents) return parents.map((p) => ({ id: `${p}-child`, serviceAccountId: p, clientId: p, tenantId: "tenant-1", ...row }));
     return (where.id?.in ?? []).map((id) => ({ id, tenantId: "tenant-1", ...row }));
@@ -494,7 +496,7 @@ describe("DELETE /api/tenant/members/[userId]/passkeys", () => {
         contained: {
           accounts: one,
           scimTokens: one,
-          serviceAccounts: one,
+          serviceAccounts: { ...one, alreadyInactive: 0 },
           serviceAccountTokens: one,
           mcpClients: one,
           breakglassGrants: one,
@@ -522,7 +524,7 @@ describe("DELETE /api/tenant/members/[userId]/passkeys", () => {
         "delete", "revoke",
         "account",
         "scimToken",
-        "serviceAccount", "serviceAccountToken",
+        "serviceAccount", "serviceAccount", "serviceAccountToken",
         "serviceAccountToken",
         "mcpClient", "mcpAccessToken", "mcpRefreshToken",
         "personalLogAccessGrant",

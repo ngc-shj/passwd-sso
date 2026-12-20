@@ -87,6 +87,8 @@
     "FUNCTION:passwd_app\tpublic.rls_bypass_admits(table_name text)\tEXECUTE",
     "FUNCTION:passwd_app\tpublic.rls_bypass_enforced()\tEXECUTE",
     "FUNCTION:passwd_app\tpublic.share_creator_admitted(p_share_id uuid)\tEXECUTE",
+    "FUNCTION:passwd_app\tpublic.team_role_grants_team_update(p_role \"TeamRole\")\tEXECUTE",
+    "FUNCTION:passwd_app\tpublic.tenant_role_grants_sa_manage(p_role \"TenantRole\")\tEXECUTE",
     "FUNCTION:passwd_audit_chain_verifier\tpublic.audit_outbox_before_delete_guard()\tEXECUTE",
     "FUNCTION:passwd_audit_chain_verifier\tpublic.enforce_tenant_id_from_context()\tEXECUTE",
     "FUNCTION:passwd_audit_chain_verifier\tpublic.ensure_tenant_owner_membership_after_user_insert()\tEXECUTE",

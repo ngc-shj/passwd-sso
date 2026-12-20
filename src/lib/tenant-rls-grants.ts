@@ -205,7 +205,7 @@ export const BYPASS_GRANT = Object.freeze({
   SCIM_TOKEN_VALIDATE: defineGrant(BYPASS_PURPOSE.TOKEN_LIFECYCLE, ["scimToken"]),
   SCIM_USER_MAPPING_LOOKUP: defineGrant(BYPASS_PURPOSE.CROSS_TENANT_LOOKUP, ["scimExternalMapping", "tenantMember", "user"]),
   SERVICE_ACCOUNT_LOOKUP: defineGrant(BYPASS_PURPOSE.CROSS_TENANT_LOOKUP, ["serviceAccount"]),
-  SERVICE_ACCOUNT_TOKEN_VALIDATE: defineGrant(BYPASS_PURPOSE.TOKEN_LIFECYCLE, ["serviceAccountToken", "serviceAccount"]),
+  SERVICE_ACCOUNT_TOKEN_VALIDATE: defineGrant(BYPASS_PURPOSE.TOKEN_LIFECYCLE, ["serviceAccountToken", "serviceAccount", "tenantMember", "tenantMemberDeparture", "teamMember"]),
   SHARE_LINK_PUBLIC_ACCESS: defineGrant(BYPASS_PURPOSE.CROSS_TENANT_LOOKUP, ["passwordShare", "shareAccessLog"]),
   SHARE_LINK_VERIFY_ACCESS: defineGrant(BYPASS_PURPOSE.CROSS_TENANT_LOOKUP, ["passwordShare"]),
   SYSTEM_MAINTENANCE_TENANT_LOOKUP: defineGrant(BYPASS_PURPOSE.SYSTEM_MAINTENANCE, ["tenant"]),
@@ -323,6 +323,36 @@ export async function restoreWaitTimeouts(tx: Pick<Prisma.TransactionClient, "$e
   const valid = /^\d+(us|ms|s|min|h|d)?$/;
   if (!valid.test(value.lockTimeout) || !valid.test(value.statementTimeout)) throw new Error("not a timeout value");
   await tx.$executeRaw`SELECT set_config('lock_timeout', ${value.lockTimeout}, true), set_config('statement_timeout', ${value.statementTimeout}, true)`;
+}
+
+/**
+ * The transaction-local departure mark the C9 role triggers read (migration
+ * 20261220000000, team-admin-service-accounts-plan.md C9): a comma-separated
+ * list of lowercase user ids, or empty. Only withMemberDepartureMark
+ * (src/lib/team/member-departure-mark.ts) calls these
+ * (check-team-rotation-input-lock.mjs rule 9); they live here because session
+ * settings are written only in this module and tenant-rls.ts
+ * (check-bypass-rls.mjs, writer rule).
+ */
+export async function readMemberDepartureMark(tx: Pick<Prisma.TransactionClient, "$queryRaw">): Promise<string> {
+  const [row] = await tx.$queryRaw<{ mark: string | null }[]>`
+    SELECT current_setting('app.member_departure_users', true) AS mark
+  `;
+  if (!row) throw new Error("departure mark read returned no row");
+  return row.mark ?? "";
+}
+
+/**
+ * Lowercase ids, comma-separated, or empty: the triggers split on commas and
+ * cast each element to uuid, so anything else would make every trigger firing
+ * in the transaction fail rather than skip.
+ */
+const DEPARTURE_MARK_VALUE = /^(?:[0-9a-z-]+(?:,[0-9a-z-]+)*)?$/;
+
+/** `SET LOCAL` the departure mark to `value` (lowercase ids, comma-separated, or empty). */
+export async function writeMemberDepartureMark(tx: Pick<Prisma.TransactionClient, "$executeRaw">, value: string): Promise<void> {
+  if (!DEPARTURE_MARK_VALUE.test(value)) throw new Error("departure mark must be a list of lowercase ids");
+  await tx.$executeRaw`SELECT set_config('app.member_departure_users', ${value}, true)`;
 }
 
 export type BypassState = {

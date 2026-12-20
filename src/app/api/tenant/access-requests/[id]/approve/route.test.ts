@@ -141,7 +141,7 @@ if (!rateLimiterInstance) {
 }
 
 const ACTOR = { tenantId: "tenant-1", role: "ADMIN" };
-const REQUEST_ID = "req-00000001";
+const REQUEST_ID = "a0000000-0000-4000-8000-000000000001";
 const SA_ID = "00000000-0000-4000-a000-000000000001";
 
 const makeAccessRequest = (overrides: Record<string, unknown> = {}) => ({
@@ -382,6 +382,41 @@ describe("POST /api/tenant/access-requests/[id]/approve", () => {
     const { status } = await parseResponse(res);
 
     expect(status).toBe(404);
+  });
+
+  it("returns 404 for a non-uuid id, with no step-up, limiter, read, write or audit", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+
+    const req = createRequest("POST", "http://localhost/api/tenant/access-requests/not-a-uuid/approve");
+    const res = await POST(req, createParams({ id: "not-a-uuid" }));
+    const { status } = await parseResponse(res);
+
+    expect(status).toBe(404);
+    expect(mockRequireTenantPermission).toHaveBeenCalled();
+    expect(mockRequireRecentSession).not.toHaveBeenCalled();
+    expect(mockRateLimiterCheck).not.toHaveBeenCalled();
+    expect(mockAccessRequestFindUnique).not.toHaveBeenCalled();
+    expect(mockSaTokenCreate).not.toHaveBeenCalled();
+    expect(mockAccessRequestUpdateMany).not.toHaveBeenCalled();
+    expect(mockLockFootholdWriter).not.toHaveBeenCalled();
+    expect(mockLogAudit).not.toHaveBeenCalled();
+  });
+
+  it("reads a valid uuid that matches no request, then returns 404 (allow pair of the non-uuid cell)", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+    mockAccessRequestFindUnique.mockResolvedValue(null);
+
+    const res = await POST(
+      createRequest("POST", `http://localhost/api/tenant/access-requests/${REQUEST_ID}/approve`),
+      createParams({ id: REQUEST_ID }),
+    );
+
+    expect(res.status).toBe(404);
+    expect(mockRequireRecentSession).toHaveBeenCalled();
+    expect(mockRateLimiterCheck).toHaveBeenCalled();
+    expect(mockAccessRequestFindUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: REQUEST_ID } }));
   });
 
   it("returns 404 when request belongs to a different tenant", async () => {

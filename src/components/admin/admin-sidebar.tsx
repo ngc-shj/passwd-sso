@@ -93,6 +93,11 @@ export function getTeamNavItems(t: TFn, teamId: string): NavItem[] {
       icon: <Webhook className="h-4 w-4 shrink-0" />,
     },
     {
+      href: `/admin/teams/${teamId}/service-accounts`,
+      label: t("navTeamServiceAccounts"),
+      icon: <Bot className="h-4 w-4 shrink-0" />,
+    },
+    {
       href: `/admin/teams/${teamId}/audit-logs`,
       label: t("navAuditLogs"),
       icon: <ScrollText className="h-4 w-4 shrink-0" />,

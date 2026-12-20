@@ -377,6 +377,22 @@ describe("deactivateScimUser", () => {
     expect(teamLock.order).toBeLessThan(expiry.order);
   });
 
+  it("marks the user as departing around the team_members DELETE, and restores the mark after it", async () => {
+    mockTenantMemberFindUnique.mockResolvedValueOnce({ id: "tm1", role: "MEMBER" });
+    mockQueryRaw.mockImplementation(lockAnswers());
+
+    await deactivateScimUser(TENANT_ID, USER_ID, ACTOR);
+
+    const marks = executedSql()
+      .map((s, i) => ({ ...s, value: mockExecuteRaw.mock.calls[i][1] }))
+      .filter((s) => s.sql.includes("set_config('app.member_departure_users'"));
+    const deleteAt = mockQueryRaw.mock.calls.findIndex((c) => (c[0] as TemplateStringsArray).join("?").includes("DELETE FROM team_members"));
+    const deleteOrder = mockQueryRaw.mock.invocationCallOrder[deleteAt];
+    expect(marks.map((m) => m.value)).toEqual([USER_ID.toLowerCase(), ""]);
+    expect(marks[0].order).toBeLessThan(deleteOrder);
+    expect(marks[1].order).toBeGreaterThan(deleteOrder);
+  });
+
   it("refuses the deletion when a membership's team was not locked", async () => {
     // The lock covered team-1, but the delete removed a team-2 membership
     // too: one joined after the lock was taken (or one whose team RLS hid).

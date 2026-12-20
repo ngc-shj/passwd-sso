@@ -7,7 +7,7 @@ const {
   mockHasSaTokenScope,
 } = vi.hoisted(() => ({
   mockValidateApiKeyOnly: vi.fn(),
-  mockValidateServiceAccountToken: vi.fn(),
+  mockValidateServiceAccountToken: vi.fn<typeof import("@/lib/auth/tokens/service-account-token").validateServiceAccountToken>(),
   mockHasSaTokenScope: vi.fn(),
 }));
 

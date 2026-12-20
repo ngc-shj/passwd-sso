@@ -8,6 +8,7 @@ import {
   lockTeamsAgainstRotation,
 } from "@/lib/team/team-key-rotation-lock";
 import { lockTenantRows } from "@/lib/team/tenant-row-lock";
+import { withMemberDepartureMark } from "@/lib/team/member-departure-mark";
 import { endCreatorFootholdsInTx } from "@/lib/tenant/departure-footholds";
 import {
   type UserAuthArtifactCounts,
@@ -163,7 +164,11 @@ export async function departFromTenant(
       RETURNING user_id
     `
   ).map((row) => row.user_id);
-  if (transitioned.length > 0) await endTeamMemberships(tx, tenantId, transitioned, options);
+  // Marked: the role trigger skips these users, whose tokens
+  // endCreatorFootholdsInTx revokes below with per-token audit rows.
+  if (transitioned.length > 0) {
+    await withMemberDepartureMark(tx, transitioned, () => endTeamMemberships(tx, tenantId, transitioned, options));
+  }
   // Last, after the team locks and writes (C1 lock order), on a budget of its
   // own: a directory-sync run spends the transition budget on its own work.
   const revocation = await revokeUsersAuthArtifactsInTx(tx, transitioned, revokeInTenant(tenantId));
@@ -260,7 +265,7 @@ export async function departCreatedMembership(
      WHERE tenant_id = ${tenantId}::uuid AND user_id = ANY(${[...userIds]}::uuid[]) AND deactivated_at IS NOT NULL
   `;
   if (stamped !== userIds.length) throw new Error("departCreatedMembership: a created row is not deactivated");
-  await endTeamMemberships(tx, tenantId, userIds, options);
+  await withMemberDepartureMark(tx, userIds, () => endTeamMemberships(tx, tenantId, userIds, options));
   const revocation = await revokeUsersAuthArtifactsInTx(tx, userIds, revokeInTenant(tenantId));
   await endCreatorFootholdsInTx(tx, tenantId, userIds, options.actor);
   return revocation;

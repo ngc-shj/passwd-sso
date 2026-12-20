@@ -27,6 +27,7 @@ import { handleStepUpError } from "@/lib/http/handle-step-up-error";
 import { toastApiError } from "@/lib/http/toast-api-error";
 import { PrivateKeySuppliedError } from "@/lib/crypto/crypto-sa-grant";
 import { canonicalizePastedJwk, displayFingerprint } from "@/lib/team/sa-grant-ui";
+import { TENANT_SA_UI_SCOPE, type ServiceAccountUiScope } from "@/components/settings/developer/service-account-scope";
 
 interface RegisteredKey {
   fingerprint: string | null;
@@ -37,10 +38,17 @@ type Retry = { type: "register" } | { type: "clear" };
 
 interface ServiceAccountPublicKeyPanelProps {
   serviceAccountId: string;
+  scope?: ServiceAccountUiScope;
+  /** False: show the registered key only (team scope while team management is off). */
+  canChange?: boolean;
 }
 
-/** Public-key registration for one service account (tenant admin). */
-export function ServiceAccountPublicKeyPanel({ serviceAccountId }: ServiceAccountPublicKeyPanelProps) {
+/** Public-key registration for one service account (tenant admin, or a team admin for a team-bound one). */
+export function ServiceAccountPublicKeyPanel({
+  serviceAccountId,
+  scope = TENANT_SA_UI_SCOPE,
+  canChange = true,
+}: ServiceAccountPublicKeyPanelProps) {
   const t = useTranslations("MachineIdentity");
   const tCommon = useTranslations("Common");
   const tApi = useTranslations("ApiErrors");
@@ -61,9 +69,14 @@ export function ServiceAccountPublicKeyPanel({ serviceAccountId }: ServiceAccoun
   const retryRef = useRef<(retry: Retry) => Promise<void>>(async () => {});
   const inlineReauth = useInlineReauth<Retry>((retry) => retryRef.current(retry));
 
+  const teamId = scope.kind === "team" ? scope.teamId : null;
   const load = useCallback(
     () =>
-      fetchApi(apiPath.tenantServiceAccountById(serviceAccountId))
+      fetchApi(
+        teamId === null
+          ? apiPath.tenantServiceAccountById(serviceAccountId)
+          : apiPath.teamServiceAccountById(teamId, serviceAccountId),
+      )
         .then(async (res) => {
           if (!res.ok) {
             setLoadFailed(true);
@@ -80,7 +93,7 @@ export function ServiceAccountPublicKeyPanel({ serviceAccountId }: ServiceAccoun
           setLoadFailed(false);
         })
         .catch(() => setLoadFailed(true)),
-    [serviceAccountId],
+    [serviceAccountId, teamId],
   );
 
   useEffect(() => {
@@ -123,12 +136,19 @@ export function ServiceAccountPublicKeyPanel({ serviceAccountId }: ServiceAccoun
     setBusy(true);
     try {
       const { canonical } = await canonicalizePastedJwk(pasted);
-      // @stepup id:service-account-public-key-put
-      const res = await fetchApi(apiPath.tenantServiceAccountPublicKey(serviceAccountId), {
+      const init = {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ publicKeyJwk: canonical }),
-      });
+      };
+      let res: Response;
+      if (teamId === null) {
+        // @stepup id:service-account-public-key-put
+        res = await fetchApi(apiPath.tenantServiceAccountPublicKey(serviceAccountId), init);
+      } else {
+        // @stepup id:team-sa-public-key-put
+        res = await fetchApi(apiPath.teamServiceAccountPublicKey(teamId, serviceAccountId), init);
+      }
       if (!res.ok) {
         if (await handleStepUpError(res, inlineReauth.triggerOnStaleError, { type: "register" })) return;
         await toastApiError(res, tApi);
@@ -147,10 +167,14 @@ export function ServiceAccountPublicKeyPanel({ serviceAccountId }: ServiceAccoun
   const handleClear = async () => {
     setBusy(true);
     try {
-      // @stepup id:service-account-public-key-delete
-      const res = await fetchApi(apiPath.tenantServiceAccountPublicKey(serviceAccountId), {
-        method: "DELETE",
-      });
+      let res: Response;
+      if (teamId === null) {
+        // @stepup id:service-account-public-key-delete
+        res = await fetchApi(apiPath.tenantServiceAccountPublicKey(serviceAccountId), { method: "DELETE" });
+      } else {
+        // @stepup id:team-sa-public-key-delete
+        res = await fetchApi(apiPath.teamServiceAccountPublicKey(teamId, serviceAccountId), { method: "DELETE" });
+      }
       if (!res.ok) {
         if (await handleStepUpError(res, inlineReauth.triggerOnStaleError, { type: "clear" })) return;
         await toastApiError(res, tApi);
@@ -210,6 +234,8 @@ export function ServiceAccountPublicKeyPanel({ serviceAccountId }: ServiceAccoun
         <p className="text-xs text-muted-foreground">{t("saKeyNone")}</p>
       )}
 
+      {canChange && (
+      <>
       <div className="space-y-1">
         <Label htmlFor={`sa-key-${serviceAccountId}`} className="text-xs">
           {t("saKeyPasteLabel")}
@@ -263,6 +289,8 @@ export function ServiceAccountPublicKeyPanel({ serviceAccountId }: ServiceAccoun
           </Button>
         )}
       </div>
+      </>
+      )}
 
       <AlertDialog open={clearOpen} onOpenChange={setClearOpen}>
         <AlertDialogContent>

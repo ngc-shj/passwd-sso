@@ -109,6 +109,19 @@ export const saGrantReadLimiter = createRateLimiter({
 });
 
 /**
+ * Per-(team, user) limiter for the team admins' service-account reads
+ * (`GET /api/teams/[teamId]/service-accounts/manage`, `…/[saId]` and
+ * `…/[saId]/tokens`). One key, so the three share one budget.
+ */
+export const teamSaManageReadLimiter = createRateLimiter({
+  windowMs: MS_PER_MINUTE,
+  max: 60,
+});
+
+export const teamSaManageReadKey = (teamId: string, userId: string): string =>
+  `rl:team_sa_manage_read:${teamId}:${userId}`;
+
+/**
  * Per-(team, user) limiter for `POST|DELETE
  * /api/teams/[teamId]/passwords/[id]/sa-grants`. A bulk refresh after a rekey
  * pass issues one POST per grant, so the budget covers a full team's entries.

@@ -29,7 +29,8 @@ describe("audit log page group values", () => {
     );
 
     expect(personalPage).not.toMatch(/value:\s*"group:[^"]+"/);
-    expect(personalHook).toMatch(/value:\s*AUDIT_ACTION_GROUP\./);
+    // Derived from the constant (parity pinned in use-personal-audit-logs.test.ts).
+    expect(personalHook).toMatch(/Object\.entries\(AUDIT_ACTION_GROUPS_PERSONAL\)/);
     expect(personalHook).not.toMatch(/value:\s*"group:[^"]+"/);
     expect(teamPage).not.toMatch(/value:\s*"group:[^"]+"/);
     expect(tenantPage).not.toMatch(/value:\s*"group:[^"]+"/);

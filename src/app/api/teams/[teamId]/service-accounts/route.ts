@@ -6,6 +6,7 @@ import { TEAM_PERMISSION } from "@/lib/constants";
 import { withTeamTenantRls } from "@/lib/tenant-context";
 import { handleAuthError, rateLimited, unauthorized } from "@/lib/http/api-response";
 import { saGrantReadLimiter } from "@/lib/security/rate-limiters";
+import { saListWhere } from "@/lib/services/service-account-scope";
 
 type RouteContext = { params: Promise<{ teamId: string }> };
 
@@ -33,7 +34,7 @@ async function handleGET(req: NextRequest, { params }: RouteContext) {
   const serviceAccounts = await withTeamTenantRls(teamId, async (tenantId, tx) =>
     tx.serviceAccount.findMany({
       // Both predicates: the team and that team's own tenant.
-      where: { teamId, tenantId },
+      where: saListWhere({ kind: "team", tenantId, teamId }),
       select: {
         id: true,
         name: true,

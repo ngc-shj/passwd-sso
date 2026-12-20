@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { AuditDeliveryStatus, type Prisma, type TenantRole } from "@prisma/client";
+import { AuditDeliveryStatus, SaDeactivationSource, SaTokenRevokedReason, type Prisma, type TenantRole } from "@prisma/client";
 import { logAuditBulkInTx, tenantAuditBase } from "@/lib/audit/audit";
 import type { AuditLogParams } from "@/lib/audit/audit-payload";
 import { hasTenantPermission, type TenantPermission } from "@/lib/auth/access/tenant-permissions";
@@ -129,7 +129,11 @@ export function refusedContainmentKinds(role: TenantRole, request: MemberContain
 // held equal to the other by member-containment.test.ts.
 //
 // - SCIM token: the admin's tenant, minted by the member, not revoked, not expired.
-// - Service account / MCP client: the admin's tenant, created by the member, active.
+// - Service account: the admin's tenant, created by the member, not yet
+//   contained (deactivated_via is not CONTAINMENT), active or not: an SA the
+//   team surface deactivated (TEAM) is stamped CONTAINMENT too, so it cannot
+//   be reactivated there. Active rows have NULL (trigger-enforced).
+// - MCP client: the admin's tenant, created by the member, active.
 // - Service-account token: the admin's tenant (any of its service accounts),
 //   minted by the member, not revoked, not expired.
 // - Break-glass grant: the admin's tenant, requested by the member, not
@@ -167,7 +171,7 @@ export async function listMemberContainment(
   { tenantId, targetUserId, role, now = new Date() }: { tenantId: string; targetUserId: string; role: TenantRole; now?: Date },
 ): Promise<MemberContainmentListing> {
   const scimLive = { tenantId, createdById: targetUserId, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] };
-  const saLive = { tenantId, createdById: targetUserId, isActive: true };
+  const saLive = { tenantId, createdById: targetUserId, OR: [{ deactivatedVia: null }, { deactivatedVia: { in: [SaDeactivationSource.TENANT, SaDeactivationSource.TEAM] } }] };
   const saTokenLive = { tenantId, createdById: targetUserId, revokedAt: null, expiresAt: { gt: now } };
   const mcpLive = { tenantId, createdById: targetUserId, isActive: true };
   const breakglassLive = { tenantId, requesterId: targetUserId, revokedAt: null, expiresAt: { gt: now } };
@@ -335,8 +339,12 @@ export async function listMemberContainment(
 
 export type ContainmentKind = "accounts" | FootholdKind;
 
-/** Per kind the request named: rows written, and ids that matched nothing live of the member's. */
-export type ContainedCounts = Partial<Record<ContainmentKind, { revoked: number; skipped: number }>>;
+/**
+ * Per kind the request named: rows written, and ids that matched nothing live
+ * of the member's. For service accounts, `alreadyInactive` is how many of the
+ * written rows were inactive before (stamped, not deactivated).
+ */
+export type ContainedCounts = Partial<Record<ContainmentKind, { revoked: number; skipped: number; alreadyInactive?: number }>>;
 
 /** What a containment wrote under another tenant, for that tenant's own row. */
 export interface OtherTenantContainment {
@@ -395,7 +403,7 @@ export async function containMemberInTx(
   },
 ): Promise<MemberContainmentResult> {
   const scimLive = { tenantId, createdById: targetUserId, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] };
-  const saLive = { tenantId, createdById: targetUserId, isActive: true };
+  const saLive = { tenantId, createdById: targetUserId, OR: [{ deactivatedVia: null }, { deactivatedVia: { in: [SaDeactivationSource.TENANT, SaDeactivationSource.TEAM] } }] };
   const saTokenLive = { tenantId, createdById: targetUserId, revokedAt: null, expiresAt: { gt: now } };
   const mcpLive = { tenantId, createdById: targetUserId, isActive: true };
   const breakglassLive = { tenantId, requesterId: targetUserId, revokedAt: null, expiresAt: { gt: now } };
@@ -468,34 +476,49 @@ export async function containMemberInTx(
   }
 
   // Service accounts: deactivated AND their live tokens revoked — stronger
-  // than PUT isActive:false, so a later reactivation revives no token. The
-  // tokens are found by the service accounts this statement deactivated,
-  // never by the ids the request named.
+  // than PUT isActive:false, so a later reactivation revives no token. An SA
+  // already inactive (deactivated by the team surface, a tenant admin, or
+  // before the source was recorded) is stamped CONTAINMENT too — the trigger
+  // allows only that stricter move — and its tokens revoked, so the team
+  // surface cannot reactivate it; it is counted and audited as
+  // alreadyInactive. The tokens are found by the service accounts these
+  // statements wrote, never by the ids the request named.
   const saIds = request.revoke.serviceAccounts;
   // Tokens revoked with their service account, for the token step below.
   const revokedWithServiceAccount = new Map<string, { serviceAccountId: string; createdById: string | null; expiresAt: Date }>();
   if (saIds.length > 0) {
     const deactivated = await tx.serviceAccount.updateManyAndReturn({
-      where: { id: { in: [...saIds] }, ...saLive },
-      data: { isActive: false },
+      where: { id: { in: [...saIds] }, isActive: true, ...saLive },
+      data: { isActive: false, deactivatedVia: SaDeactivationSource.CONTAINMENT },
       select: { id: true },
     });
-    const tokens = deactivated.length > 0
+    const stamped = await tx.serviceAccount.updateManyAndReturn({
+      where: { id: { in: [...saIds] }, isActive: false, ...saLive },
+      data: { deactivatedVia: SaDeactivationSource.CONTAINMENT },
+      select: { id: true },
+    });
+    const written = [...deactivated, ...stamped];
+    const tokens = written.length > 0
       ? await tx.serviceAccountToken.updateManyAndReturn({
-          where: { serviceAccountId: { in: deactivated.map((sa) => sa.id) }, tenantId, revokedAt: null },
-          data: { revokedAt: now },
+          where: { serviceAccountId: { in: written.map((sa) => sa.id) }, tenantId, revokedAt: null },
+          data: { revokedAt: now, revokedReason: SaTokenRevokedReason.CONTAINED },
           select: { id: true, serviceAccountId: true, createdById: true, expiresAt: true },
         })
       : [];
     for (const { id, ...token } of tokens) revokedWithServiceAccount.set(id, token);
     const tokensRevoked = tally(tokens.map((t) => t.serviceAccountId));
-    await audit(deactivated.map((sa) => ({
+    await audit([
+      ...deactivated.map((sa) => ({ sa, alreadyInactive: false })),
+      ...stamped.map((sa) => ({ sa, alreadyInactive: true })),
+    ].map(({ sa, alreadyInactive }) => ({
       action: AUDIT_ACTION.SERVICE_ACCOUNT_UPDATE,
       targetType: AUDIT_TARGET_TYPE.SERVICE_ACCOUNT,
       targetId: sa.id,
-      metadata: { isActive: false, tokensRevoked: tokensRevoked.get(sa.id) ?? 0, targetUserId },
+      metadata: { isActive: false, alreadyInactive, tokensRevoked: tokensRevoked.get(sa.id) ?? 0, targetUserId },
     })));
-    count(FOOTHOLD_KIND.SERVICE_ACCOUNTS, saIds, deactivated.length);
+    count(FOOTHOLD_KIND.SERVICE_ACCOUNTS, saIds, written.length);
+    const saCounts = contained[FOOTHOLD_KIND.SERVICE_ACCOUNTS];
+    if (saCounts) saCounts.alreadyInactive = stamped.length;
   }
 
   // Tokens the member minted, on any service account of the tenant. A named
@@ -506,7 +529,7 @@ export async function containMemberInTx(
   if (saTokenIds.length > 0) {
     const revoked = await tx.serviceAccountToken.updateManyAndReturn({
       where: { id: { in: [...saTokenIds] }, ...saTokenLive },
-      data: { revokedAt: now },
+      data: { revokedAt: now, revokedReason: SaTokenRevokedReason.CONTAINED },
       select: { id: true, serviceAccountId: true },
     });
     const withServiceAccount = saTokenIds.flatMap((id) => {

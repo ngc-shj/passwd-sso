@@ -60,6 +60,9 @@ vi.mock("@/components/audit/audit-log-list", () => ({ AuditLogList: () => null }
 import TeamAdminAuditLogsPage from "./page";
 import { buildTeamEntryAAD } from "@/lib/crypto/crypto-aad";
 import { aadGatedDecrypt } from "@/__tests__/helpers/aad-model-decrypt";
+import { AUDIT_ACTION, AUDIT_ACTION_GROUP, AUDIT_ACTION_GROUPS_TEAM } from "@/lib/constants";
+import enAuditLog from "../../../../../../../messages/en/AuditLog.json";
+import jaAuditLog from "../../../../../../../messages/ja/AuditLog.json";
 
 const TEAM_ID = "team-1";
 const ENTRY_ID = "entry-1";
@@ -104,5 +107,43 @@ describe("TeamAdminAuditLogsPage entry names", () => {
 
     expect(names.get(ENTRY_ID)).toBe(title);
     expect(mockDecryptData).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("TeamAdminAuditLogsPage action filter", () => {
+  beforeEach(() => {
+    captured.config = null;
+    mockFetch.mockReset();
+    mockFetch.mockResolvedValue({ ok: false });
+  });
+
+  it("offers the team's service-account group with the team-surface service-account actions", () => {
+    render(<TeamAdminAuditLogsPage params={resolvedParams()} />);
+    const group = captured.config?.actionGroups?.find((g) => g.value === AUDIT_ACTION_GROUP.SERVICE_ACCOUNT);
+
+    expect(group?.label).toBe("groupServiceAccount");
+    expect(group?.actions).toEqual(AUDIT_ACTION_GROUPS_TEAM[AUDIT_ACTION_GROUP.SERVICE_ACCOUNT]);
+    expect(group?.actions).toContain(AUDIT_ACTION.SERVICE_ACCOUNT_TOKEN_CREATE);
+  });
+
+  it("offers every group the team audit API accepts, each with its actions, in order", () => {
+    render(<TeamAdminAuditLogsPage params={resolvedParams()} />);
+    const offered = captured.config?.actionGroups?.map((g) => [g.value, g.actions]);
+
+    expect(offered).toEqual(Object.entries(AUDIT_ACTION_GROUPS_TEAM));
+    for (const group of [AUDIT_ACTION_GROUP.FOLDER, AUDIT_ACTION_GROUP.HISTORY, AUDIT_ACTION_GROUP.SCIM, AUDIT_ACTION_GROUP.WEBHOOK]) {
+      expect(offered?.map(([value]) => value)).toContain(group);
+    }
+  });
+
+  it("labels every offered group with a message present in en and ja", () => {
+    render(<TeamAdminAuditLogsPage params={resolvedParams()} />);
+    const labels = captured.config?.actionGroups?.map((g) => g.label) ?? [];
+
+    expect(labels).toHaveLength(Object.keys(AUDIT_ACTION_GROUPS_TEAM).length);
+    for (const label of labels) {
+      expect(enAuditLog).toHaveProperty([label]);
+      expect(jaAuditLog).toHaveProperty([label]);
+    }
   });
 });

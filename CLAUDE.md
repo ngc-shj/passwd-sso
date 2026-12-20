@@ -333,6 +333,11 @@ All password data is encrypted **client-side** before reaching the server. The s
 | `/api/teams/[teamId]/passwords/[id]/sa-grants/[grantId]` | DELETE | Revoke a service-account grant (step-up) |
 | `/api/teams/[teamId]/sa-grants` | GET | Every service-account grant in the team with status |
 | `/api/teams/[teamId]/service-accounts` | GET | Service accounts bound to the team and their ECDH public keys |
+| `/api/teams/[teamId]/service-accounts/manage` | GET, POST | Team SA management list with `managementEnabled` / create an SA bound to the team (POST step-up; tenant policy `allowTeamServiceAccountManagement`) |
+| `/api/teams/[teamId]/service-accounts/[saId]` | GET, PUT, DELETE | View / edit, deactivate or reactivate / delete a team-bound SA (step-up; deactivate works with the policy off; reactivate and delete need no tenant footprint) |
+| `/api/teams/[teamId]/service-accounts/[saId]/tokens` | GET, POST | List the SA's tokens with creator status / issue a team token (`vault:status`, `grants:read` only; step-up) |
+| `/api/teams/[teamId]/service-accounts/[saId]/tokens/[tokenId]` | DELETE | Revoke a token of a team-bound SA (step-up; works with the policy off) |
+| `/api/teams/[teamId]/service-accounts/[saId]/public-key` | PUT, DELETE | Register / clear a team-bound SA's ECDH public key (step-up; needs the current team key) |
 | `/api/teams/[teamId]/passwords/bulk-archive` | POST | Bulk archive team entries |
 | `/api/teams/[teamId]/passwords/bulk-restore` | POST | Bulk restore team entries |
 | `/api/teams/[teamId]/passwords/bulk-trash` | POST | Bulk soft-delete team entries |
@@ -466,7 +471,7 @@ All password data is encrypted **client-side** before reaching the server. The s
 
 | Endpoint | Methods | Purpose |
 |----------|---------|---------|
-| `/api/tenant/service-accounts` | GET, POST | List/create service accounts |
+| `/api/tenant/service-accounts` | GET, POST | List/create service accounts (POST step-up) |
 | `/api/tenant/service-accounts/[id]` | GET, PUT, DELETE | CRUD single SA (DELETE = hard delete) |
 | `/api/tenant/service-accounts/[id]/public-key` | PUT, DELETE | Register / clear the SA's ECDH public key; a change invalidates its grants (step-up) |
 | `/api/tenant/service-accounts/[id]/tokens` | GET, POST | List/create SA tokens |

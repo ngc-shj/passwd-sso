@@ -23,6 +23,8 @@ import {
   teamEntryRekeyLimiter,
   saGrantFetchLimiter,
   teamRekeyReadLimiter,
+  teamSaManageReadKey,
+  teamSaManageReadLimiter,
   v1ApiKeyLimiter,
 } from "./rate-limiters";
 import { MAX_ATTACHMENTS_PER_ENTRY, TEAM_ROTATE_ENTRIES_MAX } from "@/lib/validations/common";
@@ -83,6 +85,21 @@ describe("rate-limiters", () => {
       expect(result.allowed).toBe(false);
       expect(result.redisErrored).toBeUndefined();
       expect(result.retryAfterMs).toBe(5_000);
+    });
+  });
+
+  describe("teamSaManageReadLimiter", () => {
+    it("keys the team admins' SA reads by team and user, one key for all three routes", () => {
+      expect(teamSaManageReadKey("team-1", "user-1")).toBe("rl:team_sa_manage_read:team-1:user-1");
+    });
+
+    it("allows 60 reads a minute and refuses the 61st (Redis path)", async () => {
+      const pipeline = makePipeline([[null, 61], [null, 1], [null, 30_000]]);
+      mockGetRedis.mockReturnValue({ pipeline: () => pipeline });
+      const refused = await teamSaManageReadLimiter.check("test:team-sa-read:61");
+      expect(refused.allowed).toBe(false);
+      mockGetRedis.mockReturnValue({ pipeline: () => makePipeline([[null, 60], [null, 1], [null, 30_000]]) });
+      expect((await teamSaManageReadLimiter.check("test:team-sa-read:60")).allowed).toBe(true);
     });
   });
 

@@ -52,7 +52,7 @@ import { TenantAuthError } from "@/lib/auth/access/tenant-auth";
 import { MS_PER_HOUR } from "@/lib/constants/time";
 
 const ACTOR = { tenantId: "tenant-1", role: "ADMIN" };
-const REQUEST_ID = "req-00000001";
+const REQUEST_ID = "a0000000-0000-4000-8000-000000000001";
 const SA_ID = "00000000-0000-4000-a000-000000000001";
 
 const makeAccessRequest = (overrides: Record<string, unknown> = {}) => ({
@@ -110,6 +110,33 @@ describe("GET /api/tenant/access-requests/[id]", () => {
     const { status } = await parseResponse(res);
 
     expect(status).toBe(404);
+  });
+
+  it("returns 404 for a non-uuid id, with no read", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+
+    const req = createRequest("GET", "http://localhost/api/tenant/access-requests/not-a-uuid");
+    const res = await GET(req, createParams({ id: "not-a-uuid" }));
+    const { status } = await parseResponse(res);
+
+    expect(status).toBe(404);
+    expect(mockRequireTenantPermission).toHaveBeenCalled();
+    expect(mockAccessRequestFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("reads a valid uuid that matches no request, then returns 404 (allow pair of the non-uuid cell)", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+    mockAccessRequestFindUnique.mockResolvedValue(null);
+
+    const res = await GET(
+      createRequest("GET", `http://localhost/api/tenant/access-requests/${REQUEST_ID}`),
+      createParams({ id: REQUEST_ID }),
+    );
+
+    expect(res.status).toBe(404);
+    expect(mockAccessRequestFindUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: REQUEST_ID } }));
   });
 
   it("returns 404 when request belongs to a different tenant", async () => {

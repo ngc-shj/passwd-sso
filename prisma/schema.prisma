@@ -527,6 +527,10 @@ model Tenant {
   /// as a full logout (token cleared) rather than a local lock. Overrides the
   /// client's own timeout-action setting; enforced client-side (see C10).
   requireVaultTimeoutLogout            Boolean  @default(false) @map("require_vault_timeout_logout")
+  /// When true, a team OWNER/ADMIN may manage the service accounts bound to
+  /// their team (team-admin-service-accounts plan, C1). Containment actions
+  /// (deactivate, token revoke) stay available to them when false.
+  allowTeamServiceAccountManagement    Boolean  @default(false) @map("allow_team_service_account_management")
   createdAt                            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt                            DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1852,6 +1856,10 @@ model ServiceAccount {
   ecdhPublicKey             String?   @map("ecdh_public_key") @db.Text
   ecdhPublicKeyFingerprint  String?   @map("ecdh_public_key_fingerprint") @db.VarChar(64)
   ecdhPublicKeyRegisteredAt DateTime? @map("ecdh_public_key_registered_at") @db.Timestamptz(3)
+  // Who deactivated it. NULL while active (a trigger forces that) and on SAs
+  // deactivated before the column existed, which count as TENANT. While the
+  // SA stays inactive the trigger allows only a move to a stricter source.
+  deactivatedVia            SaDeactivationSource? @map("deactivated_via")
 
   tenant         Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   team           Team?                 @relation(fields: [teamId], references: [id], onDelete: SetNull)
@@ -1885,6 +1893,13 @@ model ServiceAccountToken {
   // Who minted it: the admin for a direct mint, the approver for a JIT token.
   // NULL for tokens minted directly before the column existed.
   createdById      String?   @map("created_by_id") @db.Uuid
+  // Which surface minted it; fixed at insert (trigger-enforced).
+  issuedVia         SaTokenIssuer         @default(TENANT) @map("issued_via")
+  // True only for a NULL-creator token minted before creators were recorded
+  // (backfilled once; a trigger refuses setting it afterwards).
+  creatorUnrecorded Boolean               @default(false) @map("creator_unrecorded")
+  // Why it was revoked; NULL on rows revoked before the column existed.
+  revokedReason     SaTokenRevokedReason? @map("revoked_reason")
 
   // Composite FK (serviceAccountId, tenantId) → ServiceAccount(id, tenantId)
   // enforces tenant-boundary consistency at the DB level: a token cannot point
@@ -1898,6 +1913,25 @@ model ServiceAccountToken {
   @@index([tenantId])
   @@index([expiresAt])
   @@map("service_account_tokens")
+}
+
+enum SaTokenIssuer {
+  TENANT
+  TEAM
+}
+
+enum SaTokenRevokedReason {
+  MANUAL
+  CREATOR_DEPARTED
+  CONTAINED
+  CREATOR_AUTHORITY_LOST
+  SA_UNBOUND
+}
+
+enum SaDeactivationSource {
+  TENANT
+  TEAM
+  CONTAINMENT
 }
 
 enum SaGrantInvalidReason {

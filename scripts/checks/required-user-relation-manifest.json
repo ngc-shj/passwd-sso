@@ -24,6 +24,11 @@
     "reason": "GET's `where` starts as { createdById: session user } and conditionally adds passwordEntryId and teamPasswordEntryId. All three are scalar columns.",
     "calls": 1
   },
+  "src/app/api/teams/[teamId]/service-accounts/route.ts": {
+    "disposition": "dynamic-where",
+    "reason": "`where: saListWhere(scope)` (lib/services/service-account-scope.ts). Its keys: tenantId and teamId, both scalar columns; neither is the required createdBy relation, which this read does not select.",
+    "calls": 1
+  },
   "src/app/api/tenant/breakglass/route.ts": {
     "disposition": "active-membership",
     "reason": "The grant target must hold an ACTIVE membership here (deactivatedAt: null) before a grant is created.",
@@ -44,11 +49,6 @@
     "reason": "Role updates on the target membership the same request has just read with deactivatedAt: null.",
     "calls": 2
   },
-  "src/app/api/tenant/service-accounts/route.ts": {
-    "disposition": "actor",
-    "reason": "The create returns its creator, who is the requesting user (createdById: session.user.id) and visible in their own tenant context.",
-    "calls": 1
-  },
   "src/lib/auth/webauthn/webauthn-server.ts": {
     "disposition": "dynamic-where",
     "reason": "verifyAssertionCore's credential lookup uses `where: buildWhere(responseCredentialId)`, whose return type is declared as `{ id, userId, credentialId } | { userId, credentialId }` \u2014 scalar columns only, enforced by the type rather than by this entry.",
@@ -63,6 +63,16 @@
     "disposition": "active-membership",
     "reason": "loadGroupMembers requires an active membership in the tenant as a relation filter; the same restriction as the Groups route entry.",
     "calls": 1
+  },
+  "src/lib/services/service-account-scope.ts": {
+    "disposition": "dynamic-where",
+    "reason": "activeTokenCount's `serviceAccount: saWhere(scope, saId)` relation filter holds only the scalar columns id, tenantId and teamId of the ServiceAccount; it never names its required createdBy relation or any User relation.",
+    "calls": 1
+  },
+  "src/lib/services/service-account-service.ts": {
+    "disposition": "dynamic-where",
+    "reason": "Every where is a service-account-scope.ts helper (saWhere / saWhereUnique / saListWhere / saTokenWhere / saTokenUnrevokedWhere / saTokenListWhere): id, tenantId, teamId and serviceAccountId scalars, plus a serviceAccount relation filter built from the same scalars; none is the required createdBy relation. The selects name scalars and createdById only, never createdBy; the routes hydrate the creator after the context closes.",
+    "calls": 14
   },
   "src/lib/tenant/member-containment.ts": {
     "disposition": "caller-bypass",

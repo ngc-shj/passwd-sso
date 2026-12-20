@@ -21,7 +21,7 @@ const {
   mockPasskeyGateBlocks,
 } = vi.hoisted(() => ({
   mockAuth: vi.fn(),
-  mockValidateSaToken: vi.fn(),
+  mockValidateSaToken: vi.fn<typeof import("@/lib/auth/tokens/service-account-token").validateServiceAccountToken>(),
   mockPrismaPasswordEntry: {
     findMany: vi.fn(),
     create: vi.fn(),

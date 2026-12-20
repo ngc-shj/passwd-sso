@@ -246,6 +246,36 @@
       "class": "exempt",
       "calls": 2,
       "reason": "Logger redaction list: names tokenHash and codeHash so pino redacts them; a list of keys to hide, not a lookup."
+    },
+    "src/lib/services/service-account-service.ts#findServiceAccountTokenInScope": {
+      "class": "opaque-where",
+      "calls": 1,
+      "reason": "The 404 pre-read of one token on the addressed SA (team-admin-service-accounts C2); where is saTokenWhere / saTokenListWhere / saTokenUnrevokedWhere (service-account-scope.ts): the token id, its SA and the SA's tenant (and team) scope, never a digest. Reads id and revokedAt; authenticates nothing."
+    },
+    "src/lib/services/service-account-service.ts#listServiceAccountTokens": {
+      "class": "opaque-where",
+      "calls": 1,
+      "reason": "The admin token list of one SA on either surface; where is saTokenWhere / saTokenListWhere / saTokenUnrevokedWhere (service-account-scope.ts): the token id, its SA and the SA's tenant (and team) scope, never a digest. Returns no digest; authenticates nothing."
+    },
+    "src/lib/services/service-account-service.ts#tenantRevokeServiceAccountToken": {
+      "class": "opaque-where",
+      "calls": 1,
+      "reason": "Tenant token DELETE; where is saTokenWhere / saTokenListWhere / saTokenUnrevokedWhere (service-account-scope.ts): the token id, its SA and the SA's tenant (and team) scope, never a digest. Revocation only (revokedAt, revokedReason)."
+    },
+    "src/lib/services/service-account-service.ts#teamRevokeServiceAccountToken": {
+      "class": "opaque-where",
+      "calls": 1,
+      "reason": "Team token DELETE; where is saTokenWhere / saTokenListWhere / saTokenUnrevokedWhere (service-account-scope.ts): the token id, its SA and the SA's tenant (and team) scope, never a digest. Revocation only (revokedAt, revokedReason)."
+    },
+    "src/lib/services/service-account-service.ts#tenantUpdateServiceAccount": {
+      "class": "opaque-where",
+      "calls": 1,
+      "reason": "Tenant SA PUT: data is updateDataOf(input, deactivatedVia), the SA's name, description, isActive and deactivatedVia; it writes no token row and no digest."
+    },
+    "src/lib/services/service-account-service.ts#teamUpdateServiceAccount": {
+      "class": "opaque-where",
+      "calls": 1,
+      "reason": "Team SA PUT: data is updateDataOf(input, deactivatedVia), the SA's name, description, isActive and deactivatedVia; it writes no token row and no digest."
     }
   },
   "sqlObjects": {
@@ -272,6 +302,9 @@
     },
     "prisma/migrations/20261115000300_share_creator_leftover/migration.sql": {
       "reason": "Replaces share_creator_admitted with one more serve-time rule: a team share is refused when its creator departed the tenant at or after their team membership began (team_members.admitted_at or created_at against tenant_members.deactivated_at and tenant_member_departures.departed_at). Still reads password_shares by id and returns a boolean; no digest column is named."
+    },
+    "prisma/migrations/20261220000000_team_admin_service_accounts/migration.sql": {
+      "reason": "Defines the service_account_tokens guard (refuses setting creator_unrecorded and changing issued_via) and the revoked_reason fill as BEFORE triggers on the token table, three C9 trigger functions that revoke service_account_tokens rows (set revoked_at and revoked_reason) matched by creator user id, issuer, tenant id and service account / team id, and a one-time backfill that revokes TENANT-issued tokens whose recorded creator holds no SERVICE_ACCOUNT_MANAGE role in the token's tenant (matched by creator user id, issuer and tenant id). None reads or matches token_hash, and none looks a token up by a presented value."
     }
   },
   "pgPools": {

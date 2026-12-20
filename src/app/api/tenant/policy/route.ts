@@ -106,6 +106,7 @@ async function handleGET(_req: NextRequest) {
         vaultAutoLockMinutes: true,
         requireVaultTimeoutLogout: true,
         allowAppSideAutofill: true,
+        allowTeamServiceAccountManagement: true,
         allowedCidrs: true,
         tailscaleEnabled: true,
         tailscaleTailnet: true,
@@ -151,6 +152,7 @@ async function handleGET(_req: NextRequest) {
     vaultAutoLockMinutes: user?.tenant?.vaultAutoLockMinutes ?? null,
     requireVaultTimeoutLogout: user?.tenant?.requireVaultTimeoutLogout ?? false,
     allowAppSideAutofill: user?.tenant?.allowAppSideAutofill ?? false,
+    allowTeamServiceAccountManagement: user?.tenant?.allowTeamServiceAccountManagement ?? false,
     allowedCidrs: user?.tenant?.allowedCidrs ?? [],
     tailscaleEnabled: user?.tenant?.tailscaleEnabled ?? false,
     tailscaleTailnet: user?.tenant?.tailscaleTailnet ?? null,
@@ -220,6 +222,7 @@ async function handlePATCH(req: NextRequest) {
     vaultAutoLockMinutes,
     requireVaultTimeoutLogout,
     allowAppSideAutofill,
+    allowTeamServiceAccountManagement,
     allowedCidrs,
     tailscaleEnabled,
     tailscaleTailnet,
@@ -289,6 +292,16 @@ async function handlePATCH(req: NextRequest) {
   // provider; default-deny protects against AutoFill phishing in apps that
   // do not publish AASA. (S24 of ios-autofill-mvp plan.)
   if (allowAppSideAutofill !== undefined && typeof allowAppSideAutofill !== "boolean") {
+    return validationError();
+  }
+
+  // Validate allowTeamServiceAccountManagement: boolean (default false). Lets
+  // a team OWNER/ADMIN manage the service accounts bound to their team
+  // (team-admin-service-accounts plan C1); read under lock by the team writes.
+  if (
+    allowTeamServiceAccountManagement !== undefined &&
+    typeof allowTeamServiceAccountManagement !== "boolean"
+  ) {
     return validationError();
   }
 
@@ -871,6 +884,9 @@ async function handlePATCH(req: NextRequest) {
   if (allowAppSideAutofill !== undefined) {
     updateData.allowAppSideAutofill = allowAppSideAutofill;
   }
+  if (allowTeamServiceAccountManagement !== undefined) {
+    updateData.allowTeamServiceAccountManagement = allowTeamServiceAccountManagement;
+  }
   if (allowedCidrs !== undefined) {
     updateData.allowedCidrs = allowedCidrs ?? [];
   }
@@ -1039,6 +1055,7 @@ async function handlePATCH(req: NextRequest) {
         vaultAutoLockMinutes: true,
         requireVaultTimeoutLogout: true,
         allowAppSideAutofill: true,
+        allowTeamServiceAccountManagement: true,
         allowedCidrs: true,
         tailscaleEnabled: true,
         tailscaleTailnet: true,
@@ -1129,6 +1146,7 @@ async function handlePATCH(req: NextRequest) {
       vaultAutoLockMinutes: updated.vaultAutoLockMinutes,
       requireVaultTimeoutLogout: updated.requireVaultTimeoutLogout,
       allowAppSideAutofill: updated.allowAppSideAutofill,
+      allowTeamServiceAccountManagement: updated.allowTeamServiceAccountManagement,
       allowedCidrs: updated.allowedCidrs,
       tailscaleEnabled: updated.tailscaleEnabled,
       tailscaleTailnet: updated.tailscaleTailnet,
@@ -1181,6 +1199,7 @@ async function handlePATCH(req: NextRequest) {
     vaultAutoLockMinutes: updated.vaultAutoLockMinutes,
     requireVaultTimeoutLogout: updated.requireVaultTimeoutLogout,
     allowAppSideAutofill: updated.allowAppSideAutofill,
+    allowTeamServiceAccountManagement: updated.allowTeamServiceAccountManagement,
     allowedCidrs: updated.allowedCidrs,
     tailscaleEnabled: updated.tailscaleEnabled,
     tailscaleTailnet: updated.tailscaleTailnet,

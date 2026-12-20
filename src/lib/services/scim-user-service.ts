@@ -22,6 +22,7 @@ import {
 } from "@/lib/team/team-departure";
 import { revokeUserAuthArtifactsInTx } from "@/lib/auth/session/user-session-invalidation";
 import { endCreatorFootholdsInTx } from "@/lib/tenant/departure-footholds";
+import { withMemberDepartureMark } from "@/lib/team/member-departure-mark";
 import type { AuditAction } from "@prisma/client";
 import { AUDIT_ACTION } from "@/lib/constants";
 import { userToScimUser, type ScimUserInput, type ScimUserResource } from "@/lib/scim/serializers";
@@ -410,10 +411,12 @@ export async function deactivateScimUser(
       });
       // A membership that appeared after the lock was taken was never
       // serialised with rotation: refuse rather than remove it.
-      const leftTeams = await tx.$queryRaw<{ team_id: string }[]>`
+      // Marked: the role trigger skips this user, whose tokens
+      // endCreatorFootholdsInTx revokes below with per-token audit rows.
+      const leftTeams = await withMemberDepartureMark(tx, [userId], () => tx.$queryRaw<{ team_id: string }[]>`
         DELETE FROM team_members WHERE tenant_id = ${tenantId}::uuid AND user_id = ${userId}::uuid
         RETURNING team_id
-      `;
+      `);
       assertTeamsLocked(lockedTeams, leftTeams.map((row) => row.team_id));
       // Keys after the member rows: a distribution that wrote its key before
       // the delete either holds the member row (the delete waits, then this

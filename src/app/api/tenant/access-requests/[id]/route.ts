@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { requireTenantPermission } from "@/lib/auth/access/tenant-auth";
@@ -31,6 +32,7 @@ async function handleGET(req: NextRequest, { params }: Params) {
   }
 
   const { id } = await params;
+  if (!z.string().uuid().safeParse(id).success) return notFound();
 
   const accessRequest = await withTenantRls(prisma, actor.tenantId, async (tx) =>
     tx.accessRequest.findUnique({

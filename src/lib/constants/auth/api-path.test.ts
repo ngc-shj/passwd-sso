@@ -141,6 +141,15 @@ describe("API_PATH", () => {
     );
     expect(apiPath.teamRekey("team-1")).toBe("/api/teams/team-1/rekey");
     expect(apiPath.teamServiceAccounts("team-1")).toBe("/api/teams/team-1/service-accounts");
+    expect(apiPath.teamServiceAccountsManage("team-1")).toBe("/api/teams/team-1/service-accounts/manage");
+    expect(apiPath.teamServiceAccountById("team-1", "sa-1")).toBe("/api/teams/team-1/service-accounts/sa-1");
+    expect(apiPath.teamServiceAccountPublicKey("team-1", "sa-1")).toBe(
+      "/api/teams/team-1/service-accounts/sa-1/public-key",
+    );
+    expect(apiPath.teamServiceAccountTokens("team-1", "sa-1")).toBe("/api/teams/team-1/service-accounts/sa-1/tokens");
+    expect(apiPath.teamServiceAccountTokenById("team-1", "sa-1", "tok-1")).toBe(
+      "/api/teams/team-1/service-accounts/sa-1/tokens/tok-1",
+    );
     expect(apiPath.teamSaGrants("team-1")).toBe("/api/teams/team-1/sa-grants");
     expect(apiPath.teamPasswordSaGrants("team-1", "pw-1")).toBe(
       "/api/teams/team-1/passwords/pw-1/sa-grants"

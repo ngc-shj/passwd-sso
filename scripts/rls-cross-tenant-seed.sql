@@ -228,9 +228,11 @@ INSERT INTO scim_group_mappings (id, tenant_id, team_id, external_group_id, upda
   (gen_random_uuid(), '00000000-0000-0000-0000-0000000000A0', '00000000-0000-0000-0000-0000000000A2', 'ext-grp-a', NOW()),
   (gen_random_uuid(), '00000000-0000-0000-0000-0000000000B0', '00000000-0000-0000-0000-0000000000B2', 'ext-grp-b', NOW());
 
-INSERT INTO service_account_tokens (id, service_account_id, tenant_id, token_hash, prefix, name, scope, expires_at) VALUES
-  (gen_random_uuid(), '00000000-0000-0000-0000-0000000000A3', '00000000-0000-0000-0000-0000000000A0', md5('rls-x-a-sat')::text, 'satxa', 'rls-x-a-sat', 'passwords:read', NOW() + interval '1 hour'),
-  (gen_random_uuid(), '00000000-0000-0000-0000-0000000000B3', '00000000-0000-0000-0000-0000000000B0', md5('rls-x-b-sat')::text, 'satxb', 'rls-x-b-sat', 'passwords:read', NOW() + interval '1 hour');
+-- NULL creator minted after creators are recorded: creator_unrecorded is false
+-- (the guard trigger refuses an INSERT with true).
+INSERT INTO service_account_tokens (id, service_account_id, tenant_id, token_hash, prefix, name, scope, expires_at, creator_unrecorded) VALUES
+  (gen_random_uuid(), '00000000-0000-0000-0000-0000000000A3', '00000000-0000-0000-0000-0000000000A0', md5('rls-x-a-sat')::text, 'satxa', 'rls-x-a-sat', 'passwords:read', NOW() + interval '1 hour', false),
+  (gen_random_uuid(), '00000000-0000-0000-0000-0000000000B3', '00000000-0000-0000-0000-0000000000B0', md5('rls-x-b-sat')::text, 'satxb', 'rls-x-b-sat', 'passwords:read', NOW() + interval '1 hour', false);
 
 INSERT INTO team_folders (id, tenant_id, team_id, name, updated_at) VALUES
   (gen_random_uuid(), '00000000-0000-0000-0000-0000000000A0', '00000000-0000-0000-0000-0000000000A2', 'rls-x-a-tf', NOW()),

@@ -17,6 +17,7 @@ const {
   mockServiceAccountTokenCreate,
   mockTenantMemberFindMany,
   mockDepartureFindMany,
+  mockTeamMemberFindMany,
   mockSaExecuteRaw,
   mockHashToken,
   mockRequireRecentSession,
@@ -36,6 +37,7 @@ const {
   mockServiceAccountTokenCreate: vi.fn(),
   mockTenantMemberFindMany: vi.fn(),
   mockDepartureFindMany: vi.fn(),
+  mockTeamMemberFindMany: vi.fn(),
   mockSaExecuteRaw: vi.fn().mockResolvedValue(0),
   mockHashToken: vi.fn().mockReturnValue("hashed-token"),
   mockRequireRecentSession: vi.fn().mockResolvedValue(null),
@@ -43,7 +45,10 @@ const {
 }));
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
-vi.mock("@/lib/tenant/foothold-write-gate", () => ({ lockFootholdWriter: mockLockFootholdWriter }));
+vi.mock("@/lib/tenant/foothold-write-gate", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/tenant/foothold-write-gate")>()),
+  lockFootholdWriter: mockLockFootholdWriter,
+}));
 vi.mock("@/lib/auth/access/tenant-auth", () => {
   class TenantAuthError extends Error {
     status: number;
@@ -61,7 +66,7 @@ vi.mock("@/lib/auth/access/tenant-auth", () => {
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     serviceAccount: {
-      findUnique: mockServiceAccountFindUnique,
+      findFirst: mockServiceAccountFindUnique,
     },
     serviceAccountToken: {
       findMany: mockServiceAccountTokenFindMany,
@@ -70,6 +75,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     tenantMember: { findMany: mockTenantMemberFindMany },
     tenantMemberDeparture: { findMany: mockDepartureFindMany },
+    teamMember: { findMany: mockTeamMemberFindMany },
     // Advisory lock used to serialize concurrent SA token issuance.
     $executeRaw: mockSaExecuteRaw,
   },
@@ -98,8 +104,8 @@ import { TENANT_PERMISSION } from "@/lib/constants/auth/tenant-permission";
 import { footholdGateCells } from "@/__tests__/helpers/foothold-gate-cells";
 
 const ACTOR = { tenantId: "tenant-1", role: "ADMIN" };
-const SA_ID = "sa-00000001";
-const TOKEN_ID = "tok-00000001";
+const SA_ID = "5a000000-0000-4000-8000-000000000001";
+const TOKEN_ID = "70000000-0000-4000-8000-000000000001";
 
 const makeToken = (overrides: Record<string, unknown> = {}) => ({
   id: TOKEN_ID,
@@ -110,7 +116,11 @@ const makeToken = (overrides: Record<string, unknown> = {}) => ({
   createdAt: new Date("2026-02-01T00:00:00Z"),
   revokedAt: null,
   lastUsedAt: null,
+  revokedReason: null,
+  issuedVia: "TENANT",
   createdById: null,
+  creatorUnrecorded: true,
+  serviceAccount: { teamId: null },
   ...overrides,
 });
 
@@ -136,6 +146,47 @@ describe("GET /api/tenant/service-accounts/[id]/tokens", () => {
     mockRequireRecentSession.mockResolvedValue(null);
     mockTenantMemberFindMany.mockResolvedValue([]);
     mockDepartureFindMany.mockResolvedValue([]);
+    mockTeamMemberFindMany.mockResolvedValue([]);
+  });
+
+  it("returns issuedVia and revokedReason, and none of the adjudicator's inputs", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+    mockServiceAccountFindUnique.mockResolvedValue({ id: SA_ID, tenantId: "tenant-1" });
+    mockServiceAccountTokenFindMany.mockResolvedValue([
+      makeToken({ issuedVia: "TEAM", revokedAt: new Date("2026-03-01T00:00:00Z"), revokedReason: "CREATOR_AUTHORITY_LOST" }),
+    ]);
+
+    const res = await GET(createRequest("GET", `http://localhost/api/tenant/service-accounts/${SA_ID}/tokens`), createParams({ id: SA_ID }));
+    const { json } = await parseResponse(res);
+    expect(json[0]).toMatchObject({ issuedVia: "TEAM", revokedReason: "CREATOR_AUTHORITY_LOST" });
+    expect(json[0]).not.toHaveProperty("creatorUnrecorded");
+    expect(json[0]).not.toHaveProperty("serviceAccount");
+    expect(mockServiceAccountTokenFindMany.mock.calls[0][0].select).toMatchObject({ issuedVia: true, revokedReason: true });
+  });
+
+  it("decides creatorAuthorized through the SA-token adjudicator: a NULL creator after recording began is false, a TEAM token follows its team role", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+    mockServiceAccountFindUnique.mockResolvedValue({ id: SA_ID, tenantId: "tenant-1" });
+    mockServiceAccountTokenFindMany.mockResolvedValue([
+      makeToken({ id: "unrecorded", createdById: null, creatorUnrecorded: false }),
+      makeToken({ id: "team-ok", createdById: "u-team", issuedVia: "TEAM", serviceAccount: { teamId: "team-1" } }),
+      makeToken({ id: "team-tenant-admin", createdById: "u-admin", issuedVia: "TEAM", serviceAccount: { teamId: "team-1" } }),
+    ]);
+    mockTenantMemberFindMany.mockResolvedValue([
+      { userId: "u-team", role: "MEMBER", deactivatedAt: null },
+      { userId: "u-admin", role: "ADMIN", deactivatedAt: null },
+    ]);
+    mockTeamMemberFindMany.mockResolvedValue([
+      { teamId: "team-1", userId: "u-team", role: "ADMIN", admittedAt: null, createdAt: new Date("2026-01-01T00:00:00Z") },
+    ]);
+
+    const res = await GET(createRequest("GET", `http://localhost/api/tenant/service-accounts/${SA_ID}/tokens`), createParams({ id: SA_ID }));
+    const { json } = await parseResponse(res);
+    expect(Object.fromEntries(json.map((t: { id: string; creatorAuthorized: boolean | null }) => [t.id, t.creatorAuthorized]))).toEqual({
+      unrecorded: false, "team-ok": true, "team-tenant-admin": false,
+    });
   });
 
   it("reports creatorAuthorized per token (true / false / null for a legacy token) and never createdById", async () => {
@@ -385,9 +436,11 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
       },
     });
     expect((await POST(req, createParams({ id: SA_ID }))).status).toBe(201);
-    expect(mockServiceAccountTokenCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({ createdById: DEFAULT_SESSION.user.id }),
-    });
+    expect(mockServiceAccountTokenCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ createdById: DEFAULT_SESSION.user.id, issuedVia: "TENANT" }),
+      }),
+    );
   });
 
   it("acquires the per-SA advisory lock before the limit count (serializes issuance)", async () => {
@@ -656,5 +709,35 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
     const { status } = await parseResponse(res);
 
     expect(status).toBe(401);
+  });
+});
+
+describe("tenant service account tokens: a non-uuid id", () => {
+  const BAD_ID = "not-a-uuid";
+  const url = `http://localhost/api/tenant/service-accounts/${BAD_ID}/tokens`;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+  });
+
+  it.each([
+    ["GET", () => GET(createRequest("GET", url), createParams({ id: BAD_ID }))],
+    [
+      "POST",
+      () => POST(
+        createRequest("POST", url, { body: { name: "t", scope: ["vault:status"], expiresAt: new Date(Date.now() + 86_400_000).toISOString() } }),
+        createParams({ id: BAD_ID }),
+      ),
+    ],
+  ])("%s answers 404 with no read, step-up or write", async (_method, call) => {
+    expect((await call()).status).toBe(404);
+    expect(mockServiceAccountFindUnique).not.toHaveBeenCalled();
+    expect(mockServiceAccountTokenFindMany).not.toHaveBeenCalled();
+    expect(mockRequireRecentSession).not.toHaveBeenCalled();
+    expect(mockLockFootholdWriter).not.toHaveBeenCalled();
+    expect(mockServiceAccountTokenCreate).not.toHaveBeenCalled();
+    expect(mockLogAudit).not.toHaveBeenCalled();
   });
 });

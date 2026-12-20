@@ -61,6 +61,7 @@ import TeamGeneralLayout from "@/app/[locale]/admin/teams/[teamId]/general/layou
 import TeamKeyRotationLayout from "@/app/[locale]/admin/teams/[teamId]/key-rotation/layout";
 import TeamMembersLayout from "@/app/[locale]/admin/teams/[teamId]/members/layout";
 import TeamPolicyLayout from "@/app/[locale]/admin/teams/[teamId]/policy/layout";
+import TeamServiceAccountsLayout from "@/app/[locale]/admin/teams/[teamId]/service-accounts/layout";
 import TeamWebhooksLayout from "@/app/[locale]/admin/teams/[teamId]/webhooks/layout";
 import TenantAuditLogsLayout from "@/app/[locale]/admin/tenant/audit-logs/layout";
 import TenantBreakglassLayout from "@/app/[locale]/admin/tenant/breakglass/layout";
@@ -157,6 +158,7 @@ const teamCases: [string, RouteLayout, ExpectedHeader][] = [
       nav(`/admin/teams/${TEAM_ID}/policy/access-restriction`, "subTabAccessRestriction", Globe),
     ]),
   ],
+  ["team service accounts", TeamServiceAccountsLayout, header(Bot, "teamSectionServiceAccounts")],
   ["team webhooks", TeamWebhooksLayout, header(Webhook, "teamSectionWebhooks")],
 ];
 

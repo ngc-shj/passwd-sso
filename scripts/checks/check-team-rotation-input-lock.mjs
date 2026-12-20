@@ -148,6 +148,25 @@
  *    inside a database function or a trigger, and the model reached by
  *    element access or an alias, are not seen.
  *
+ *    THE DEPARTURE MARK (team-admin-service-accounts-plan.md C9). The C9 role
+ *    triggers skip the users a departure names in `app.member_departure_users`,
+ *    because the departure's endCreatorFootholdsInTx revokes their tokens with
+ *    per-token audit rows. So: in team-departure.ts every `endTeamMemberships`
+ *    call runs inside a `withMemberDepartureMark` callback whose users are the
+ *    ones it ends (the same expression); in a function holding a membership
+ *    end, every team_members write (raw UPDATE / DELETE, Prisma teamMember
+ *    update / delete) runs inside one; the helper is called — never aliased —
+ *    only from the pinned departure functions (EXPECTED_MARK_CALLERS, by
+ *    file and nearest named function); its read / write primitives (in the
+ *    grants module, where check-bypass-rls confines set_config) are named
+ *    only by the helper's module; and the setting's literal appears only in
+ *    those primitives' module, the trigger migration, this gate and test code
+ *    (src/, scripts/ and prisma/migrations/ are read as text, SQL and shell
+ *    included). A mark callback counts as part of the function that calls the
+ *    helper, for this rule and every other: the helper runs it once, in
+ *    place. KNOWN LIMIT: a membership write reached through a function the
+ *    departure calls is seen only for endTeamMemberships.
+ *
  * 10. A TENANT-MEMBERSHIP CREATION REVOKES IN ITS FUNCTION
  *    (session-revocation-failure-surfaces deviation D13). A row created for a
  *    user who already existed would revive what they still hold in that
@@ -205,6 +224,7 @@
  * site to review).
  */
 import { Node, SyntaxKind } from "ts-morph";
+import { readFileSync, readdirSync } from "node:fs";
 import { join, dirname, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAstProject, sourceFilesFrom, unresolvedTargets } from "./lib/ast-project.mjs";
@@ -220,6 +240,34 @@ const IMPLEMENTATIONS = new Set([
   "src/lib/team/team-departure.ts",
   "src/lib/team/tenant-row-lock.ts",
 ]);
+
+/**
+ * Rule 9's departure mark (team-admin-service-accounts-plan.md C9). The helper
+ * that names the departing users to the C9 role triggers, the files that may
+ * spell its setting, and the functions that may call it (by file and nearest
+ * named function).
+ */
+const MARK_HELPER = "withMemberDepartureMark";
+const MARK_SETTING = "app.member_departure_users";
+const MARK_MODULE_FILE = "src/lib/team/member-departure-mark.ts";
+/**
+ * The mark's read and write primitives. They live in the grants module, the
+ * one place (with tenant-rls.ts) check-bypass-rls lets set_config appear, and
+ * only the helper's module may call them.
+ */
+const MARK_PRIMITIVES = new Set(["readMemberDepartureMark", "writeMemberDepartureMark"]);
+const MARK_PRIMITIVES_FILE = "src/lib/tenant-rls-grants.ts";
+const MARK_LITERAL_FILES = new Set([
+  MARK_PRIMITIVES_FILE,
+  "prisma/migrations/20261220000000_team_admin_service_accounts/migration.sql",
+  "scripts/checks/check-team-rotation-input-lock.mjs",
+]);
+const MARK_LITERAL_DIRS = ["src", "scripts", "prisma/migrations"];
+const EXPECTED_MARK_CALLERS = JSON.parse(process.env.TEAM_ROTATION_INPUT_LOCK_MARK_CALLERS ?? "null") ?? [
+  "src/lib/team/team-departure.ts::departFromTenant",
+  "src/lib/team/team-departure.ts::departCreatedMembership",
+  "src/lib/services/scim-user-service.ts::deactivateScimUser",
+];
 
 /** The one file where a tenant active-state write is allowed (a departureWriters site). */
 const DEPARTURE_FILE = "src/lib/team/team-departure.ts";
@@ -442,8 +490,25 @@ function classifyAdmission(call, mm) {
   return null;
 }
 
+/**
+ * The innermost function holding `node`. A withMemberDepartureMark callback
+ * does not count as one: the helper runs it exactly once, in place, so its
+ * statements belong to the function that calls the helper (rule 9's mark).
+ */
 function enclosingFunction(node) {
-  return node.getFirstAncestor((n) => Node.isFunctionLikeDeclaration(n)) ?? null;
+  return node.getFirstAncestor((n) => Node.isFunctionLikeDeclaration(n) && !isMarkCallback(n)) ?? null;
+}
+
+/** Whether `fn` is the callback argument (the third) of a withMemberDepartureMark call. */
+function isMarkCallback(fn) {
+  const call = fn.getParent();
+  return Node.isCallExpression(call) && calleeName(call) === MARK_HELPER && call.getArguments()[2] === fn;
+}
+
+/** The mark call whose callback holds `node`, or null. */
+function enclosingMark(node) {
+  const fn = node.getFirstAncestor((n) => Node.isFunctionLikeDeclaration(n) && isMarkCallback(n));
+  return fn ? fn.getParent() : null;
 }
 
 function functionName(fn) {
@@ -983,6 +1048,105 @@ function membershipEnds(sourceFile, path) {
   return out;
 }
 
+// ── Rule 9, departure mark (team-admin-service-accounts-plan.md C9) ──
+
+/** The nearest named function holding `node` (a callback's caller), for the caller pin. */
+function namedFunctionOf(node) {
+  for (const a of node.getAncestors()) {
+    if (!Node.isFunctionLikeDeclaration(a)) continue;
+    const name = functionName(a);
+    if (name !== "<anonymous>") return name;
+  }
+  return "<module>";
+}
+
+/** A team_members write: a raw UPDATE / DELETE template, or a Prisma teamMember update / delete. */
+function teamMemberWrites(sourceFile) {
+  const out = [];
+  for (const raw of rawWrites(sourceFile)) {
+    const m = RAW_MEMBER_WRITE.exec(raw.getTemplate().getText());
+    if (m && m[2] === "team_members") out.push(raw);
+  }
+  for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+    const mm = modelAndMethod(call);
+    if (mm && mm.model === "teamMember" && /^(update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)$/.test(mm.method)) out.push(call);
+  }
+  return out;
+}
+
+const markCallers = [];
+
+/**
+ * The departure mark: (1) every withMemberDepartureMark call is a call (no
+ * alias) from a pinned departure function; (2) in team-departure.ts every
+ * endTeamMemberships call runs inside a mark naming the same users it ends;
+ * (3) in a function that ends a tenant membership (a rule 9 site), every
+ * team_members write runs inside a mark. The setting's literal is checked
+ * over whole files below.
+ */
+function checkDepartureMark(sourceFile, path) {
+  if (path !== MARK_MODULE_FILE && path !== MARK_PRIMITIVES_FILE) {
+    for (const id of sourceFile.getDescendantsOfKind(SyntaxKind.Identifier)) {
+      if (MARK_PRIMITIVES.has(id.getText())) {
+        violations.push(`departure-mark  ${lineOf(path, id)}  ${id.getText()} named outside ${MARK_MODULE_FILE} (only ${MARK_HELPER} reads or writes the mark)`);
+      }
+    }
+  }
+  if (path === MARK_MODULE_FILE) return;
+  for (const id of sourceFile.getDescendantsOfKind(SyntaxKind.Identifier)) {
+    if (id.getText() !== MARK_HELPER) continue;
+    const parent = id.getParent();
+    if (Node.isImportSpecifier(parent)) {
+      if (parent.getAliasNode()) violations.push(`departure-mark  ${lineOf(path, id)}  ${MARK_HELPER} imported under another name`);
+      continue;
+    }
+    if (Node.isCallExpression(parent) && parent.getExpression() === id) {
+      markCallers.push({ key: `${path}::${namedFunctionOf(parent)}`, line: lineOf(path, parent) });
+      continue;
+    }
+    violations.push(`departure-mark  ${lineOf(path, id)}  ${MARK_HELPER} referenced without being called (an alias escapes the caller pin)`);
+  }
+
+  if (path === DEPARTURE_FILE) {
+    for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+      if (!END_MEMBERSHIPS.has(calleeName(call) ?? "")) continue;
+      const mark = enclosingMark(call);
+      const ended = call.getArguments()[2]?.getText();
+      if (!mark) {
+        violations.push(`departure-mark  ${lineOf(path, call)}  endTeamMemberships outside ${MARK_HELPER} (the role trigger would revoke the departing users' tokens with no departure audit)`);
+      } else if (mark.getArguments()[1]?.getText() !== ended) {
+        violations.push(`departure-mark  ${lineOf(path, call)}  ${MARK_HELPER} marks ${mark.getArguments()[1]?.getText()}, not the users endTeamMemberships ends (${ended})`);
+      }
+    }
+  }
+
+  const endingFns = new Set(membershipEnds(sourceFile, path).map(({ node }) => enclosingFunction(node)).filter((fn) => fn !== null));
+  for (const write of teamMemberWrites(sourceFile)) {
+    if (!endingFns.has(enclosingFunction(write))) continue;
+    if (!enclosingMark(write)) {
+      violations.push(`departure-mark  ${lineOf(path, write)}  team_members write in a departure outside ${MARK_HELPER}`);
+    }
+  }
+}
+
+/** Files under `dir` (recursively) whose text may hold the setting: code, SQL and shell. */
+function walkMarkFiles(dir) {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries.flatMap((e) => {
+    const full = join(dir, e.name);
+    if (e.isDirectory()) return e.name === "node_modules" ? [] : walkMarkFiles(full);
+    return e.isFile() && /\.(ts|tsx|mts|mjs|js|cjs|sql|sh)$/.test(e.name) ? [full] : [];
+  });
+}
+
+/** Test code may name the setting: it is not a writer of production state. */
+const isTestFile = (rel) => /(^|\/)__tests__\//.test(rel) || /\.test\.[a-z]+$/.test(rel);
+
 // ── Rule 10: a tenant-membership creation revokes in its function (deviation D13) ──
 
 const CREATE_METHODS = new Set(["create", "createMany", "createManyAndReturn", "upsert"]);
@@ -1164,6 +1328,8 @@ for (const { rel: path, sf: sourceFile } of sourceFilesFrom(project, TARGETS, RE
     sites.push({ rule: "footholdEnds", key: keyOf("foothold-end", path, node, site), line: lineOf(path, node), ok: footholdsEndAfter(node), detail });
   }
 
+  checkDepartureMark(sourceFile, path);
+
   for (const { node, site, detail, revokers } of membershipCreations(sourceFile)) {
     const key = keyOf("membership-create", path, node, site);
     sites.push({ rule: "membershipCreations", key, line: lineOf(path, node), ok: revokesAfter(node, revokers), detail });
@@ -1288,6 +1454,27 @@ if (unexpectedCreations.length + missingCreations.length + repeatedCreations.len
         ...repeatedCreations.map((k) => `  repeated: ${k}`),
       ].join("\n"),
   );
+}
+const foundMarkCallers = markCallers.map((c) => c.key);
+const unexpectedMarkCallers = markCallers.filter((c) => !EXPECTED_MARK_CALLERS.includes(c.key));
+const missingMarkCallers = EXPECTED_MARK_CALLERS.filter((k) => !foundMarkCallers.includes(k));
+if (unexpectedMarkCallers.length + missingMarkCallers.length > 0) {
+  problems.push(
+    `${MARK_HELPER} callers differ from the departure paths (EXPECTED_MARK_CALLERS); only a departure that ends memberships and revokes their footholds itself may mark:\n` +
+      [
+        ...unexpectedMarkCallers.map((c) => `  unexpected: ${c.line}  ${c.key}`),
+        ...missingMarkCallers.map((k) => `  missing: ${k}`),
+      ].join("\n"),
+  );
+}
+for (const dir of MARK_LITERAL_DIRS) {
+  for (const full of walkMarkFiles(join(REPO_ROOT, dir))) {
+    const rel = posix.normalize(full.slice(REPO_ROOT.length).split("\\").join("/").replace(/^\/+/, ""));
+    if (MARK_LITERAL_FILES.has(rel) || isTestFile(rel)) continue;
+    if (readFileSync(full, "utf8").includes(MARK_SETTING)) {
+      violations.push(`departure-mark  ${rel}  names ${MARK_SETTING} (only the mark primitives in ${MARK_PRIMITIVES_FILE} and the trigger migration may set or read it)`);
+    }
+  }
 }
 const uncovered = sites.filter((s) => !s.ok && !EXEMPTIONS.has(s.key) && s.rule !== "membershipEnds" && s.rule !== "membershipCreations" && s.rule !== "footholdEnds");
 if (uncovered.length > 0) {

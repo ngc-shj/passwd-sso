@@ -456,6 +456,18 @@ BEGIN
   --       whose tenant context hides the grant rows still invalidates them
   --       instead of updating 0 rows. Restore before returning, EXECUTE revoked
   --       from PUBLIC.
+  --   - sa_tokens_revoke_on_team_authority_loss(),
+  --     sa_tokens_revoke_on_tenant_authority_loss() and
+  --     sa_tokens_revoke_on_sa_unbind() (team-admin-service-accounts C9,
+  --     20261220000000). Trigger functions on team_members, tenant_members and
+  --     service_accounts. Each runs one UPDATE of service_account_tokens
+  --     (revoked_at, revoked_reason) matched by the changed row's own ids and
+  --     tenant_id (creator user id + team or tenant, or the SA id), never a
+  --     caller-supplied value, reading service_accounts / teams for the team
+  --     case. Each grants itself exactly
+  --     service_account_tokens,service_accounts,teams, so a writer whose tenant
+  --     context hides the tokens (or names no tenant) still revokes them.
+  --     Restore before returning, EXECUTE revoked from PUBLIC.
   -- A review tripwire for accidents, not a boundary — any role may set these
   -- settings itself. Known bypasses: dynamic names (EXECUTE, variables), a
   -- double-quoted setting name, E'' / dollar-quoted literals, concatenation.
@@ -475,6 +487,9 @@ BEGIN
       AND pr.oid <> 'public.sa_entry_grant_guard()'::regprocedure
       AND pr.oid <> 'public.sa_grants_invalidate_item_key()'::regprocedure
       AND pr.oid <> 'public.sa_grants_invalidate_sa_key()'::regprocedure
+      AND pr.oid <> 'public.sa_tokens_revoke_on_team_authority_loss()'::regprocedure
+      AND pr.oid <> 'public.sa_tokens_revoke_on_tenant_authority_loss()'::regprocedure
+      AND pr.oid <> 'public.sa_tokens_revoke_on_sa_unbind()'::regprocedure
   ),
     format('[E-RLS-BYPASS-ROUTINE] routines set an app.bypass_* setting: %s — each reads past RLS for every caller. Add an allowlist entry + justification next to this ASSERT before merging.', (
       SELECT string_agg(pr.oid::regprocedure::text, ',')
@@ -491,6 +506,9 @@ BEGIN
         AND pr.oid <> 'public.sa_entry_grant_guard()'::regprocedure
         AND pr.oid <> 'public.sa_grants_invalidate_item_key()'::regprocedure
         AND pr.oid <> 'public.sa_grants_invalidate_sa_key()'::regprocedure
+        AND pr.oid <> 'public.sa_tokens_revoke_on_team_authority_loss()'::regprocedure
+        AND pr.oid <> 'public.sa_tokens_revoke_on_tenant_authority_loss()'::regprocedure
+        AND pr.oid <> 'public.sa_tokens_revoke_on_sa_unbind()'::regprocedure
     ));
   -- The allowlisted routine's bypass stays exactly its seven tables: it writes
   -- app.bypass_tables exactly twice, and those two writes are the grant of this
@@ -544,6 +562,26 @@ BEGIN
             FROM pg_catalog.pg_proc pr
            WHERE pr.oid = 'public.sa_grants_invalidate_sa_key()'::regprocedure),
     '[E-RLS-BYPASS-ROUTINE] sa_grants_invalidate_sa_key no longer sets exactly service_account_entry_grants';
+  -- The C9 token revokers: each grants the same three tables once and restores
+  -- once.
+  ASSERT (SELECT regexp_count(pr.prosrc, $re$set_config\s*\(\s*'app\.bypass_tables'$re$, 1, 'i') = 2
+                 AND strpos(pr.prosrc, $t$set_config('app.bypass_tables', 'service_account_tokens,service_accounts,teams', true)$t$) > 0
+                 AND strpos(pr.prosrc, $t$set_config('app.bypass_tables', COALESCE(v_prev_tables, ''), true)$t$) > 0
+            FROM pg_catalog.pg_proc pr
+           WHERE pr.oid = 'public.sa_tokens_revoke_on_team_authority_loss()'::regprocedure),
+    '[E-RLS-BYPASS-ROUTINE] sa_tokens_revoke_on_team_authority_loss no longer sets exactly service_account_tokens,service_accounts,teams';
+  ASSERT (SELECT regexp_count(pr.prosrc, $re$set_config\s*\(\s*'app\.bypass_tables'$re$, 1, 'i') = 2
+                 AND strpos(pr.prosrc, $t$set_config('app.bypass_tables', 'service_account_tokens,service_accounts,teams', true)$t$) > 0
+                 AND strpos(pr.prosrc, $t$set_config('app.bypass_tables', COALESCE(v_prev_tables, ''), true)$t$) > 0
+            FROM pg_catalog.pg_proc pr
+           WHERE pr.oid = 'public.sa_tokens_revoke_on_tenant_authority_loss()'::regprocedure),
+    '[E-RLS-BYPASS-ROUTINE] sa_tokens_revoke_on_tenant_authority_loss no longer sets exactly service_account_tokens,service_accounts,teams';
+  ASSERT (SELECT regexp_count(pr.prosrc, $re$set_config\s*\(\s*'app\.bypass_tables'$re$, 1, 'i') = 2
+                 AND strpos(pr.prosrc, $t$set_config('app.bypass_tables', 'service_account_tokens,service_accounts,teams', true)$t$) > 0
+                 AND strpos(pr.prosrc, $t$set_config('app.bypass_tables', COALESCE(v_prev_tables, ''), true)$t$) > 0
+            FROM pg_catalog.pg_proc pr
+           WHERE pr.oid = 'public.sa_tokens_revoke_on_sa_unbind()'::regprocedure),
+    '[E-RLS-BYPASS-ROUTINE] sa_tokens_revoke_on_sa_unbind no longer sets exactly service_account_tokens,service_accounts,teams';
   -- A routine that grants itself the bypass (in its body or its SET clause, the
   -- forms counted above) and resolves names through the caller's search_path reads a caller's TEMP table in place of the real one
   -- (pg_temp is searched first): every such routine pins search_path. Readers
