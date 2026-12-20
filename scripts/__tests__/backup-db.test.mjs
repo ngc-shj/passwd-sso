@@ -2148,7 +2148,14 @@ exit 0`);
     expect(r.stderr).toMatch(/refusing to publish over it/);
   });
 
-  it("finishes its cleanup and exits 1 when nothing reads its stderr any more", { timeout: 20000 }, async () => {
+  // Also under macOS's /bin/bash 3.2 when PATH resolves a newer bash: 3.2 keeps
+  // a failed builtin printf's buffer and flushes it into the next command
+  // substitution, which is what once left the lock behind on this path.
+  const STDERR_SHELLS = [BASH];
+  if (BASH !== "/bin/bash" && /version 3\./.test(spawnSync("/bin/bash", ["--version"], { encoding: "utf8" }).stdout ?? "")) {
+    STDERR_SHELLS.push("/bin/bash");
+  }
+  it.each(STDERR_SHELLS)("finishes its cleanup and exits 1 when nothing reads its stderr any more (%s)", { timeout: 20000 }, async (shell) => {
     // A caller that kills the run and stops reading — node's spawnSync timeout,
     // a log pipe whose reader died — turns the cleanup's own warnings into
     // SIGPIPE. Its handler exited from inside the EXIT trap: the run reported a
@@ -2157,7 +2164,7 @@ exit 0`);
     mkdirSync(backupDir, { recursive: true, mode: 0o700 });
     chmodSync(backupDir, 0o700);
     dockerStub({ restoreFails: "1" });
-    const child = spawn(BASH, [SCRIPT], {
+    const child = spawn(shell, [SCRIPT], {
       cwd: REPO_ROOT,
       env: { PATH: `${binDir}:${process.env.PATH}`, HOME: homeDir, LANG: "C", BACKUP_DIR: backupDir },
       stdio: ["ignore", "ignore", "pipe"],

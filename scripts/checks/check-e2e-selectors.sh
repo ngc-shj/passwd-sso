@@ -379,11 +379,25 @@ if [ -n "$i18n_removed_ja" ] && [ -d "$E2E_DIR" ]; then
   # "grep: Invalid collation character". Combined with a `|| true` that swallowed
   # the failure, this whole check silently examined nothing and still printed
   # "No E2E selector issues detected" with exit 0.
-  # (*UTF) makes PCRE decode the input as UTF-8 regardless of LC_ALL; without it
-  # a `C` locale treats the bytes as latin-1 and rejects the >255 code points.
-  ja_class='(*UTF)[\x{3040}-\x{309F}\x{30A0}-\x{30FF}\x{4E00}-\x{9FFF}\x{FF21}-\x{FF3A}]'
+  # perl, not `grep -P`: BSD grep (macOS) has no -P, so the gate errored out on
+  # every macOS run whose diff touched messages/ja. -CSD decodes stdin as UTF-8
+  # regardless of LC_ALL; without it a `C` locale treats the bytes as latin-1
+  # and never matches the >255 code points.
+  ja_filter() {
+    local out rc
+    set +e
+    out=$(perl -CSD -ne 'print if /[\x{3040}-\x{309F}\x{30A0}-\x{30FF}\x{4E00}-\x{9FFF}\x{FF21}-\x{FF3A}]/')
+    rc=$?
+    set -e
+    if [ "$rc" -ne 0 ]; then
+      printf '  ERROR: E2E Japanese-literal filter — perl exited %s; this check did not run.\n' "$rc" >&2
+      printf '         Refusing to report success.\n' >&2
+      exit 1
+    fi
+    printf '%s' "$out"
+  }
 
-  # Two separate greps, each checked: the recursive scan of e2e/ and the
+  # Two separate stages, each checked: the recursive scan of e2e/ and the
   # Japanese-literal filter. Piping them together would let pipefail hide a
   # failed scan behind the filter's "matched nothing".
   e2e_regex_literals=$(grep_or_die "E2E regex-literal scan" -roE '/[^/]+/' "$E2E_DIR/")
@@ -391,7 +405,7 @@ if [ -n "$i18n_removed_ja" ] && [ -d "$E2E_DIR" ]; then
     | sed 's|^[^:]*:||' \
     | tr '|' '\n' \
     | sed 's|^/||; s|/$||; s|/[gi]*$||')
-  e2e_ja_raw=$(printf '%s\n' "$e2e_candidates" | grep_or_die "E2E Japanese-literal filter" -P "$ja_class")
+  e2e_ja_raw=$(printf '%s\n' "$e2e_candidates" | ja_filter)
 
   # Keep the anchors: /^使用$/ must be compared as an exact label, not as a
   # substring that any removed help text containing 使用 would "match".

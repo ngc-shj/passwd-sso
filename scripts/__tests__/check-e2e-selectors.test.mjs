@@ -115,6 +115,25 @@ describe("check-e2e-selectors — i18n value changes vs E2E regex literals", () 
     expect(r.stdout).not.toContain("still used in E2E regex");
     expect(r.status).toBe(0);
   });
+
+  it("T5: a Japanese-literal filter that cannot run fails the gate instead of reporting success", () => {
+    writeSpec(`page.getByRole("button", { name: /^Use$|^使用$/i });\n`);
+    commitBaseThenBranch({ use: "使用" }, { use: "適用" });
+    const bin = mkdtempSync(resolve(tmpdir(), "e2e-selectors-bin-"));
+    try {
+      writeFileSync(join(bin, "perl"), "#!/bin/sh\nexit 2\n", { mode: 0o755 });
+      const r = spawnSync("bash", [GATE, "main"], {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 30_000,
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      });
+      expect(r.stderr).toContain("E2E Japanese-literal filter — perl exited 2; this check did not run.");
+      expect(r.status).toBe(1);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
 });
 
 function writeComponent(body) {

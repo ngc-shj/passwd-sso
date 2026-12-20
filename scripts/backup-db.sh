@@ -158,8 +158,16 @@ cleanup() {
 
   # Only if it is still OURS: a run that lost a race and exits must not remove
   # the winner's lock. rm -rf, not rmdir: the lock directory holds a pid file.
-  if [ -n "$LOCK_DIR" ] && [ -d "$LOCK_DIR" ] \
-     && [ "$(cat -- "$LOCK_DIR/pid" 2>/dev/null || true)" = "$$" ]; then
+  # `read`, not `$(cat …)`: bash 3.2 (macOS /bin/bash) keeps the buffer of a
+  # builtin printf whose write failed — a warn() above to a reader-less stderr —
+  # and the next command substitution's subshell flushes it into its output on
+  # exit, so the pid read back as "<pid>\n[backup-db] WARNING: …" and the lock
+  # outlived the run.
+  local lock_pid=""
+  if [ -n "$LOCK_DIR" ] && [ -d "$LOCK_DIR" ]; then
+    read -r lock_pid 2>/dev/null <"$LOCK_DIR/pid" || :
+  fi
+  if [ -n "$lock_pid" ] && [ "$lock_pid" = "$$" ]; then
     rm -rf -- "$LOCK_DIR" 2>/dev/null \
       || warn "could not remove the lock $LOCK_DIR; the next run refuses until it is removed"
   fi

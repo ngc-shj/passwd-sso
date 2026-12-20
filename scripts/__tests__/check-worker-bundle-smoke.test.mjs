@@ -13,7 +13,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync, chmodSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, readFileSync, chmodSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,7 +38,9 @@ function runGuard(extraEnv = {}) {
 let dir;
 let seq = 0;
 beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), "worker-smoke-selftest-"));
+  // realpath: macOS tmpdir() is /var/..., a symlink to /private/var, and the
+  // esbuild metafile names inputs by their real path.
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "worker-smoke-selftest-")));
 });
 afterAll(() => {
   rmSync(dir, { recursive: true, force: true });

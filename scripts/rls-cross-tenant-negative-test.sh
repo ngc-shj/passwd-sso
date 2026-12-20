@@ -159,7 +159,7 @@ CANONICAL_POLICY_SQL="CREATE POLICY rls_negative_test_tenant_isolation ON rls_ne
 
 # Build the manifest entries (whitespace-trimmed, comments stripped).
 manifest_entries=$(awk 'NF && $1 !~ /^#/ {gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0); print}' \
-  "$MANIFEST_FILE" | paste -sd,)
+  "$MANIFEST_FILE" | paste -sd, -)
 
 # assert_only_expected_code <verify_output> <expected_code> <case_id>
 #   Refuses a case whose output names any [E-RLS-*] code besides the one it

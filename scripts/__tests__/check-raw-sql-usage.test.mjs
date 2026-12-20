@@ -9,7 +9,7 @@
 
 import { describe, it, expect, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +28,25 @@ function mkRoot() {
   const dir = mkdtempSync(join(tmpdir(), "raw-sql-check-"));
   dirs.push(dir);
   return dir;
+}
+
+// A fixture holding two paths that differ only in case (src/lib/prisma vs
+// src/lib/Prisma) collapses into one directory on a case-insensitive
+// filesystem (the macOS default), so it cannot be built there at all. Such
+// rows are skipped on that host and still run in CI (Linux) — and CI refuses
+// to skip them, so a runner that ever lands on a case-insensitive filesystem
+// fails loudly instead of quietly dropping the rows.
+const TMP_IS_CASE_SENSITIVE = (() => {
+  const dir = mkdtempSync(join(tmpdir(), "raw-sql-case-probe-"));
+  try {
+    writeFileSync(join(dir, "case-probe"), "");
+    return !existsSync(join(dir, "CASE-PROBE"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+})();
+if (process.env.CI && !TMP_IS_CASE_SENSITIVE) {
+  throw new Error("CI tmpdir is case-insensitive: the case-variant check-raw-sql-usage rows would be skipped");
 }
 
 // Layer 1 (unchanged, FR5) scans src/**/*.ts(x) and scripts/**/*.ts(x) by
@@ -1103,6 +1122,7 @@ describe("check-raw-sql-usage Layer 2 — on-disk specifier resolver (round 4)",
       },
       reasons: ["UNSCANNED_IMPORT", "RAW_SQL_NAMES"],
       details: ['resolves to "src/lib/Prisma/raw-sql/", a directory carrying package.json'],
+      requiresCaseSensitiveFs: true,
     },
     {
       name: "deny: P3 — @/lib/prisma/raw-sql.TS (forged sibling) is not credited as raw-sql.ts and is unscanned",
@@ -1272,7 +1292,7 @@ describe("check-raw-sql-usage Layer 2 — on-disk specifier resolver (round 4)",
   ];
 
   for (const r of rows) {
-    it(r.name, () => {
+    it.skipIf(r.requiresCaseSensitiveFs && !TMP_IS_CASE_SENSITIVE)(r.name, () => {
       const result = run(r.files, r.opts);
       const reasons = r.reasons ?? [];
       expect(result.code).toBe(reasons.length > 0 ? 1 : 0);
