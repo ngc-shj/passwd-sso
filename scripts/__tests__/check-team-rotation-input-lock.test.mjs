@@ -1193,7 +1193,7 @@ export async function deactivateScimUser(tenantId, userId, actor) {
 
     it("refuses the setting's literal elsewhere in src", () => {
       write("src/lib/team/elsewhere.ts", `export const f = (tx) => tx.$executeRaw\`SELECT set_config('${MARK_SETTING}', '', true)\`;`);
-      expectDenied(run(), new RegExp(`departure-mark  src/lib/team/elsewhere\\.ts  names ${MARK_SETTING.replace(/\./g, "\\.")}`));
+      expectDenied(run(), /departure-mark {2}src\/lib\/team\/elsewhere\.ts {2}names app\.member_departure_users/);
     });
 
     it("refuses the literal in another migration and in a script", () => {
