@@ -374,12 +374,12 @@ describe("check-bsd-portability — round 8: words, delimiters and nesting bash 
     ["a heredoc delimiter in $\"\" (not scanned)", "cat <<E$\"x\"\nEx\ngrep -P a f\nE$x", "SCAN_LOST: scripts/a.sh:2:", "GREP_P"],
     ["a heredoc delimiter with $( ) (not scanned)", "cat <<E$(x)\nE$(x)\ngrep -P a f\nE$", "SCAN_LOST: scripts/a.sh:2:", "GREP_P"],
     ["a heredoc delimiter with backticks (not scanned)", "cat <<E`x`\nE`x`\ngrep -P a f\nE", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
-    ["nested backticks (not scanned)", "x=`echo \\`grep -P a f\\``", "SCAN_LOST: scripts/a.sh:2:", "GREP_P"],
-    ["quoted nested backticks (not scanned)", "x=\"`echo \\`grep -P a f\\``\"", "SCAN_LOST: scripts/a.sh:2:", "GREP_P"],
-    ["nested backticks in a heredoc body (not scanned)", "cat <<EOF\n`echo \\`grep -P a f\\``\nEOF", "SCAN_LOST: scripts/a.sh:3:", "GREP_P"],
+    ["grep -P in nested backticks", "x=`echo \\`grep -P a f\\``", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["grep -P in quoted nested backticks", "x=\"`echo \\`grep -P a f\\``\"", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["grep -P in nested backticks in a heredoc body", "cat <<EOF\n`echo \\`grep -P a f\\``\nEOF", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
     ["a heredoc pending across a $( ) newline (not scanned)", "cat <<EOF $(echo\ngrep -P a f\nEOF\n)", "SCAN_LOST: scripts/a.sh:2:", "GREP_P"],
     ["a heredoc pending across a quoted $( ) newline (not scanned)", "cat <<EOF \"$(echo\ngrep -P a f\nEOF\n)\"", "SCAN_LOST: scripts/a.sh:2:", "GREP_P"],
-    ["a heredoc pending across a backtick newline (not scanned)", "cat <<EOF `echo\ngrep -P a f\nEOF\n`", "SCAN_LOST: scripts/a.sh:2:", "GREP_P"],
+    ["a heredoc pending across a backtick newline (not scanned)", "cat <<EOF `echo\ngrep -P a f\nEOF\n`", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
     ["a ${ cmd; } in a heredoc body (not scanned)", "cat <<EOF\n${ grep -P a f; }\nEOF", "SCAN_LOST: scripts/a.sh:3:", "GREP_P"],
     ["a body $( ) after a delimiter split from <<", "cat <<\\\nEOF\n$(grep -P a f)\nEOF", "GREP_P: scripts/a.sh:4:", "SCAN_LOST"],
     ["a body $( ) after a delimiter split before its blank", "cat <<\\\n EOF\n$(grep -P a f)\nEOF", "GREP_P: scripts/a.sh:4:", "SCAN_LOST"],
@@ -387,7 +387,7 @@ describe("check-bsd-portability — round 8: words, delimiters and nesting bash 
     ["a ${<tab>cmd; } substitution (not scanned)", "echo ${\ttrue; }", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
     ["a ${<newline>cmd; } substitution (not scanned)", "echo ${\ntrue; }", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
     ["the first of two ${ cmd; } substitutions", "echo ${ a; }\necho ${ b; }", "SCAN_LOST: scripts/a.sh:2:", "SCAN_LOST: scripts/a.sh:3:"],
-    ["a quoted nested backtick inside backticks (not scanned)", "x=`echo \"\\`grep -P a f\\`\"`", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
+    ["grep -P in a quoted nested backtick inside backticks", "x=`echo \"\\`grep -P a f\\`\"`", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
     ["a body after a delimiter split before its blank", "cat <<\\\n EOF\nit's\nEOF\ngrep -P x f", "GREP_P: scripts/a.sh:6:", "SCAN_LOST"],
     ["a split delimiter that never ends, at its opening line", "cat <<E\\\nOF\nbody", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
     ["grep -P after a process substitution split from ${ }", "echo ${x:->(grep -P a f)}", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
@@ -443,6 +443,105 @@ describe("check-bsd-portability — round 8: words, delimiters and nesting bash 
       expect(r.code).toBe(0);
     });
   }
+});
+
+describe("check-bsd-portability — round 9: backticks read raw, heredoc depth, delimiter quoting", () => {
+  // [name, body, expected marker, marker that must be absent]
+  const deny = [
+    ["grep -P after a # inside backticks", "x=`echo # ` ; grep -P x ; : `\n`", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["grep -P after a # inside quoted backticks", "echo \"`echo #`\" ; grep -P x ; : \"`\n`\"", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["a body $( ) after a # inside body backticks", "cat <<EOF\n`echo #` $(grep -P x) `\n`\nEOF", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["grep -P after a # inside backticks in ${ }", "echo ${u:-`echo #`} ; grep -P x ; : ${u:-`\n`}", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["a $( ) from \\$ in double quotes inside backticks", "x=`echo \"\\$(grep -P x)\"`", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["grep -P after a single quote that backticks cut off", "x=`echo '`; grep -P x; : '`' # '", "GREP_P: scripts/a.sh:2:", "check-bsd-portability: OK"],
+    ["grep -P in nested backticks inside $( ) inside backticks", "x=`echo $(echo \\`grep -P a f\\`)`", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["a case arm inside a quoted $( ) (not scanned)", "echo \"$(case a in a) grep -P x;; esac)\"", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
+    ["a case arm inside a body $( ) (not scanned)", "cat <<EOF\n$(case a in a) grep -P x;; esac)\nEOF", "SCAN_LOST: scripts/a.sh:3:", "check-bsd-portability: OK"],
+    ["a case arm inside a $( ) in ${ } (not scanned)", "echo ${x:-$(case a in a) grep -P x;; esac)}", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
+    ["a heredoc begun in a $( ) closed on its line (not scanned)", "echo $(cat <<EOF)\ngrep -P a f\nEOF", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
+    ["two heredocs pending at different depths (not scanned)", "cat <<'A' $(cat <<B\n$(grep -P x f)\nA\nB\n)", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
+    ["grep -P after a double-quoted delimiter with \\\\", "cat <<\"E\\\\x\"\nE\\x\ngrep -P x f\nE\\\\x", "GREP_P: scripts/a.sh:4:", "SCAN_LOST"],
+    ["grep -P after a double-quoted delimiter with \\$", "cat <<\"E\\$x\"\nE$x\ngrep -P x f\nE\\$x", "GREP_P: scripts/a.sh:4:", "SCAN_LOST"],
+    ["grep -P after a delimiter after a tab", "cat <<\tEOF\nit's\nEOF\ngrep -P x f # '", "GREP_P: scripts/a.sh:5:", "SCAN_LOST"],
+    ["a body ${ cmd; } split by a backslash-newline (not scanned)", "cat <<EOF\n$\\\n{ grep -P a f; }\nEOF", "SCAN_LOST: scripts/a.sh:3:", "check-bsd-portability: OK"],
+    ["a split-before-word delimiter that never ends, at its opening line", "cat <<\\\nEOF\nbody", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
+    ["the first loss before a heredoc across a substitution", "echo ${ a; }\ncat <<EOF $(echo\nb\n)", "SCAN_LOST: scripts/a.sh:2:", "SCAN_LOST: scripts/a.sh:3:"],
+    ["the first loss before a $ delimiter", "echo ${ a; }\ncat <<E$x\nE", "SCAN_LOST: scripts/a.sh:2:", "SCAN_LOST: scripts/a.sh:3:"],
+    ["the first loss before a backtick that never closes", "echo ${ a; }\nx=`echo", "SCAN_LOST: scripts/a.sh:2:", "SCAN_LOST: scripts/a.sh:3:"],
+    ["the first loss inside backticks before a later one", "x=`echo ${ a; }`\necho ${ b; }", "SCAN_LOST: scripts/a.sh:2:", "SCAN_LOST: scripts/a.sh:3:"],
+    ["grep -P in quoted backticks holding escaped double quotes", "x=\"`echo \\\"'\\\"; grep -P a f; : \\\"'\\\"`\"", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["a heredoc pending across a (( )) newline (not scanned)", "cat <<EOF; (( x = 1 +\n2 ))\nbody\nEOF", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
+    ["grep -P after an escaped backslash inside backticks", "x=`echo \\\\'; grep -P a f # '`", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["an escaped double quote in backticks in a quoted ${ } (not scanned)", "x=\"${y:-`echo \\\"'\\\"; grep -P a f; : \\\"'\\\"`}\"", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
+    ["grep -P after a double-quoted delimiter with \\\"", "cat <<\"E\\\"x\"\nE\"x\ngrep -P x f\nE\\x", "GREP_P: scripts/a.sh:4:", "SCAN_LOST"],
+    ["grep -P after a single-quoted delimiter with \\$", "cat <<'E\\$x'\nE\\$x\ngrep -P x f", "GREP_P: scripts/a.sh:4:", "SCAN_LOST"],
+    ["a backtick that never closes", "x=`echo\ngrep -P a f", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
+    ["the first loss before one inside backticks", "echo ${ a; }\nx=`echo ${ b; }`", "SCAN_LOST: scripts/a.sh:2:", "SCAN_LOST: scripts/a.sh:3:"],
+    ["a heredoc pending across a backtick newline, with a body after it (not scanned)", "cat <<EOF `echo\nx\n`\nit's\nEOF", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
+    ["a heredoc pending across a (( )) newline, ended inside it (not scanned)", "cat <<EOF; (( x = 1 +\nEOF\n2 ))\nEOF\ngrep -P a f", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
+    ["a heredoc pending across a <( ) newline, ended inside it (not scanned)", "cat <<EOF; cat <(echo\nEOF\n)\nEOF\ngrep -P a f", "SCAN_LOST: scripts/a.sh:2:", "check-bsd-portability: OK"],
+    ["the first loss before an escaped double quote in quoted ${ } backticks", "echo ${ a; }\nx=\"${y:-`echo \\\"a\\\"`}\"", "SCAN_LOST: scripts/a.sh:2:", "SCAN_LOST: scripts/a.sh:3:"],
+  ];
+  for (const [name, body, marker, absent] of deny) {
+    it(`flags ${name}`, () => {
+      writeScript("a.sh", body);
+      const r = runGuard();
+      expect(r.code).toBe(1);
+      expect(r.out).toContain(marker);
+      expect(r.out).not.toContain(absent);
+    });
+  }
+
+  const allow = [
+    ["a heredoc pending across a ( ) subshell newline", "cat <<EOF; (echo\nhi\nEOF\n)"],
+    ["a heredoc piped into a subshell spanning lines", "cat <<EOF | (cat\ngrep -P a f\nEOF\n)"],
+    ["a heredoc in a subshell closed on its line", "(cat <<EOF)\nit's\nEOF"],
+    ["a double-quoted delimiter split by a backslash-newline", "cat <<\"E\\\nOF\"\nit's\nEOF"],
+    ["a case arm with a leading ( inside $( )", "echo \"$(case a in (a) echo x;; esac)\""],
+    ["a case inside a ( ) subshell", "(case a in a) echo x;; esac)"],
+    ["a comment inside backticks", "x=`echo a # b`"],
+  ];
+  for (const [name, body] of allow) {
+    it(`passes ${name}`, () => {
+      writeScript("a.sh", body);
+      const r = runGuard();
+      expect(r.out).toContain("check-bsd-portability: OK");
+      expect(r.code).toBe(0);
+    });
+  }
+});
+
+describe("check-bsd-portability — round 9: a process substitution is one word", () => {
+  const deny = [
+    ["paste reading a redirected process substitution", "paste -sd, < <(printf 'a\\nb\\n')", "PASTE_NO_OPERAND: scripts/a.sh:2:"],
+    ["paste with stderr to a process substitution", "paste -s 2> >(cat) </dev/null", "PASTE_NO_OPERAND: scripts/a.sh:2:"],
+    ["paste -d taking a process substitution", "printf 'a\\nb\\n' | paste -d <(printf ,)", "PASTE_NO_OPERAND: scripts/a.sh:2:"],
+    ["paste -sd taking a process substitution", "printf 'a\\nb\\n' | paste -sd <(printf ,)", "PASTE_NO_OPERAND: scripts/a.sh:2:"],
+    ["paste --delimiters taking a process substitution", "printf 'a\\nb\\n' | paste --delimiters <(printf ,)", "PASTE_NO_OPERAND: scripts/a.sh:2:"],
+  ];
+  for (const [name, body, marker] of deny) {
+    it(`flags ${name}`, () => {
+      writeScript("a.sh", body);
+      const r = runGuard();
+      expect(r.code).toBe(1);
+      expect(r.out).toContain(marker);
+      expect(r.out).not.toContain("SCAN_LOST");
+    });
+  }
+
+  it("passes paste given an output process substitution as its operand", () => {
+    writeScript("a.sh", "paste -s >(cat)");
+    const r = runGuard();
+    expect(r.out).toContain("check-bsd-portability: OK");
+    expect(r.code).toBe(0);
+  });
+
+  it("passes paste given a process substitution with text glued to it", () => {
+    writeScript("a.sh", "paste -s <(true)#x");
+    const r = runGuard();
+    expect(r.out).toContain("check-bsd-portability: OK");
+    expect(r.code).toBe(0);
+  });
 });
 
 describe("check-bsd-portability — scope", () => {

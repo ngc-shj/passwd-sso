@@ -1,13 +1,13 @@
 # Code Review: pre-pr-macos-portability
 Date: 2026-12-19
-Review round: 8 (code)
+Review round: 9 (code)
 
 Two branches were reviewed together, because the second exists to make the first pushable:
 
 - **A** — passwd-sso `fix/pre-pr-macos-portability` (commit `eba9d5e36` + review fixes): `scripts/pre-pr.sh` and its self-tests failed on macOS (BSD `paste`, no `grep -P`, bash 3.2, APFS case-insensitivity, `/var` → `/private/var`), so the Claude push hook blocked every push from a Mac.
 - **B** — claude-code-config `fix/pre-pr-push-target` (`hooks/check-pre-pr.sh`, `tests/check-pre-pr.bats`): the push hook gated `$CLAUDE_PROJECT_DIR`'s tree whatever was pushed, so a push from another worktree, or of a branch other than HEAD, was verified against the wrong tree.
 
-Round 1 is recorded first (findings, then its Resolution Status); rounds 2 to 8 follow under "Round 2" to "Round 8".
+Round 1 is recorded first (findings, then its Resolution Status); rounds 2 to 9 follow under "Round 2" to "Round 9".
 
 ## Changes from Previous Round
 Round 1: initial review. Three expert sub-agents (functionality, security, testing) reviewed both branches; seed pre-screening was unavailable.
@@ -808,4 +808,57 @@ N/A — no environment constraints declared in Phase 1. A was verified under `/b
 - **Test:** `--end-of-options origin <branch>` is allowed, and the project gate runs.
 - **Proved red:** it fails on the mutant that counts `--end-of-options` as the repository.
 - **Verification:** 179 tests pass under bash 5 and 3.2.
+
+# Round 9
+
+## Changes from Previous Round
+Round 9 reviewed the round-8 fixes: A `589b57a49..c1deb3c2c`, B `cdd4b28..5b03aad`. All three experts reported. The security expert's run partly overlapped the first fix below, so every repro was re-run against the final scanner. A's repros were run under `/bin/bash` 3.2.57 with the grep shim; no bash 5 is on this host.
+
+## Functionality Findings (round 9)
+- **F-R9-1 [Major]:** in A, round 8's process-substitution word change left an empty word after `<(`. When a redirection or `-d`/`--delimiters` consumed the `<(` marker, paste took the empty word as its operand. `paste -sd, < <(…)`, a common idiom, and four similar forms passed, although BSD paste prints its usage. Round-8 regression.
+- **F-R9-2 [Minor]:** in B, the `opts_done` half of the `--end-of-options` arm is covered by the round-6 test, not the new one. The two tests cover each other (confirmed by the testing expert).
+- No false positives from round 8's fail-closed rules, and no line drift.
+
+## Security Findings (round 9)
+- **S-R9-1 [High]:** in A, bash reads backticks raw to the next unescaped backtick, removes the backslash from `\$`, `` \` `` and `\\`, and only then parses the text. The scan parsed backticks with the normal rules, so three things went wrong:
+  - a `#` inside them hid the closing backtick;
+  - `\$(` in double quotes inside them did not open a substitution;
+  - a quote inside them paired with one after them.
+  In each case bash ran `grep -P` and the scan printed OK.
+- **S-R9-2 [Minor, bash 5 only, unverified]:** a case arm without its leading `(` inside `$( )` closed the scan's frame early. bash 3.2 rejects this form.
+
+## Testing Findings (round 9)
+- **T-R9-1 [High]:** in A, a heredoc opened inside a `$( )` that closed on the same line was missed. The depth rule only checked one direction (fails open).
+- **T-R9-2 [Medium]:** in A, a backslash in a double-quoted delimiter was kept. bash removes it (fails open; predates round 8).
+- **T-R9-3:** in A, these were real gaps with fail-open witnesses: `\`` inside a `$( )` inside backticks, two pending heredocs at different depths, `$` in a double-quoted delimiter, a tab before the delimiter, and a body `$\<newline>{ cmd; }`. Others only failed closed or changed the reported line.
+- **T-R9-4:** in A, a false positive: a heredoc still pending across a newline in a plain `( )` subshell failed closed. bash 3.2 parses that subshell normally.
+- In B, nothing: the new test kills the mutants that count `--end-of-options` as the repository.
+
+## Recurring Issue Check (round 9)
+- **R47 / RT7:** recurs: bash's raw read of backticks, and the quoting of heredoc delimiters.
+- **R43:** recurs: F-R9-1 came from round 8's process-substitution change.
+
+## Environment Verification Report (round 9)
+N/A — no environment constraints declared in Phase 1. A was verified under `/bin/bash` 3.2.57.
+
+## Resolution Status (round 9)
+
+### F-R9-1 / S-R9-1..2 / T-R9-1..4 (A) — fixed
+- **Process substitution:** it is one word, `<(` or `>(`, and text glued to it joins that word. paste counts any word starting with `<(` or `>(` as an operand.
+- **Backticks:** they are read the way bash reads them. The text runs raw to the next unescaped backtick. The backslash is removed from `\$`, `` \` ``, `\\`, and from `\"` in double quotes. The result is scanned recursively, so nested backticks are now scanned, not failed closed (round 8's `nestedBacktick` rule is gone).
+  - A backtick that never closes fails closed, as does a newline inside backticks while a heredoc is pending.
+  - bash 3.2 keeps the backslash of `\"` in backticks inside a quoted `${ }`, and bash 5 may not, so that form fails closed.
+- **Heredoc depth:** depth counts only the frames bash 3.2 reads raw: substitutions, `${ }`, arithmetic and process substitutions, not a plain subshell. Any mismatch, in either direction, fails closed.
+- **Delimiters:** in a double-quoted delimiter, `\` before `$`, `` ` ``, `"` or `\` is removed. The opening line is taken before any leading backslash-newline.
+- **case:** a `)` that closes a `$( )` while a `case` inside it has no `esac` yet fails closed.
+- **Tests:** 250 cases (40 new):
+  - five round-8 nested-backtick tests now expect GREP_P, which is what bash 3.2 runs;
+  - every repro from the three reports, the testing expert's witnesses, and a witness for each mutation survivor;
+  - eight allow cases, among them: a heredoc across a subshell newline, a case arm with its `(` in `$( )`, a comment in backticks, and paste given `>(…)`.
+- **Proved red:** 30 cases fail on the round-8 scanner.
+- **Mutation:** 30 mutants of the new code, run until all non-equivalent ones were killed. The equivalents are the bare `<(` marker (an empty word also reads as paste's operand) and the case counter on a `${ }` frame (no segment ends inside one).
+- **Verification:** the real tree passes (53 scripts).
+
+### F-R9-2 (B) — no change
+The round-6 and round-7 tests together kill every `--end-of-options` mutant run.
 

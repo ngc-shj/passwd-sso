@@ -64,8 +64,10 @@ function* walk(dir) {
  * `(`, `)`, backticks and unquoted newlines end a segment; a backslash-newline
  * joins lines. A command substitution — `$( … )` or backticks, inside double
  * quotes too — is scanned as segments of its own, and the command it sits in
- * continues after it, so `grep "$(cat p)" -P f` stays one grep. A process
- * substitution `<( … )` is kept as a word (an operand) of its command.
+ * continues after it, so `grep "$(cat p)" -P f` stays one grep. Backticks are
+ * read raw to their closing backtick and their unescaped text scanned as a
+ * script, as bash does. A process substitution `<( … )` is kept as one word
+ * (an operand) of its command.
  * Comments are dropped. A heredoc body is input to its command, not commands
  * of this script; but with an unquoted delimiter the shell still runs the
  * substitutions in it, so those are scanned (body mode: quotes are text, only
@@ -74,8 +76,9 @@ function* walk(dir) {
  * a `${ … }`, parentheses, `#` and blanks are text. Lookaheads read past a
  * backslash-newline, as bash does. What bash 3.2 and 5 read differently, or
  * what this scan does not model (a heredoc in `(( ))`, a delimiter with `$`
- * or a backtick, nested backticks, a heredoc pending across a newline inside
- * a substitution, `${ cmd; }`), fails closed. Not a shell parser: enough to
+ * or a backtick, a heredoc pending across a newline inside a substitution or
+ * opened in one that closed on its line, `${ cmd; }`, a case arm inside
+ * `$( )`, `\"` in backticks in a quoted `${ }`), fails closed. Not a shell parser: enough to
  * tell a command's own arguments from the next command's.
  *
  * Returns { segs, lost }: lost is [line, reason] when the scan ended inside a
@@ -107,7 +110,13 @@ function segments(text, firstLine = 1, body = false) {
   };
   const endSeg = () => {
     flush();
-    if (words.length) segs.push([segLine, words]);
+    if (words.length) {
+      segs.push([segLine, words]);
+      // A case arm's `)` would close an enclosing $( ); see close().
+      if (stack.length && (words[0] === "case" || words[0] === "esac")) {
+        top().cases = (top().cases ?? 0) + (words[0] === "case" ? 1 : -1);
+      }
+    }
     words = [];
   };
   const startWord = () => {
@@ -134,6 +143,9 @@ function segments(text, firstLine = 1, body = false) {
     for (let k = i; k < to; k++) if (text[k] === "\n") line++;
     return to;
   };
+  // Open frames bash 3.2 reads raw before parsing: substitutions, ${ } and
+  // arithmetic, not a plain ( ) subshell.
+  const rawDepth = () => stack.filter((f) => f.joins || f.procsub || f.arith).length;
   const afterDollar = () => bareDollar >= 0 && nx(bareDollar + 1) === i;
   const top = () => stack[stack.length - 1];
   const inArith = () => stack.length > 0 && top().arith;
@@ -156,12 +168,35 @@ function segments(text, firstLine = 1, body = false) {
       lost = [line, "a ${ command; } substitution is not scanned"];
     }
   };
-  // An escaped backtick inside backticks opens a nested substitution, which
-  // bash re-reads after removing the backslashes. Not modelled: fail closed.
-  const nestedBacktick = () => {
-    if (stack.some((f) => f.close === "`") && !lost) {
-      lost = [line, "a nested backtick substitution is not scanned"];
+  // `…` at i: bash reads it raw up to the next unescaped backtick, removes
+  // the backslash from \$ \` \\ (and \" in double quotes), and parses what
+  // is left as a script, so `#`, quotes and nested \`…\` inside are its own.
+  // Scanned recursively; returns the index of the closing backtick. In a
+  // double-quoted ${ } bash 3.2 keeps the backslash of \" (bash 5 may not),
+  // so there a \" fails closed.
+  const backticks = (inDq, inDqParam = false) => {
+    let inner = "";
+    let j = i + 1;
+    for (; j < text.length && text[j] !== "`"; j++) {
+      if (text[j] === "\\" && j + 1 < text.length) {
+        const n = text[++j];
+        if (inDqParam && n === '"' && !lost) lost = [line, 'a \\" in backticks in a quoted ${ } is read differently by bash 3.2 and 5'];
+        inner += "$`\\".includes(n) || (inDq && n === '"') ? n : `\\${n}`;
+      } else inner += text[j];
     }
+    if (j >= text.length) {
+      if (!lost) lost = [line, "a backtick substitution never closes"];
+      return j;
+    }
+    const sub = segments(inner, line, false);
+    segs.push(...sub.segs);
+    if (sub.lost && !lost) lost = sub.lost;
+    // bash 3.2 does not collect a pending heredoc's body at a newline it
+    // read raw. Fail closed.
+    if (heredocs.length && inner.includes("\n") && !lost) {
+      lost = [line, "a heredoc's body would start inside a substitution"];
+    }
+    return go(j);
   };
   const openParam = (j) => {
     funsub(j);
@@ -178,15 +213,22 @@ function segments(text, firstLine = 1, body = false) {
       cur = "";
       have = false;
     } else endSeg();
+    // bash 5 lets a case arm's `)` sit in a $( ); this scan would have
+    // closed the substitution there. bash 3.2 rejects it. Fail closed.
+    if (top().joins && !top().param && top().cases > 0 && !lost) {
+      lost = [line, "a case arm inside $( ) is not scanned"];
+    }
     const s = stack.pop();
     ({ q, qLine, words, cur, segLine } = s);
     // The output stands in the word as a non-option placeholder, so a
     // substitution glued to an option (-sd$(…), -e`…`) still reads as that
     // option's value.
     if (s.joins) cur += "$";
-    // Text glued to a process substitution (<(…)#x) is still that word, so
-    // a `#` there starts no comment.
-    have = s.joins || s.have || s.procsub === true;
+    // A process substitution is one word, `<(` or `>(`, of its command; text
+    // glued to it (<(…)#x) is part of that word, so a `#` there starts no
+    // comment.
+    if (s.procsub) cur = `${s.procsub}(`;
+    have = s.joins || s.have || Boolean(s.procsub);
   };
   // Heredoc bodies, scanned only for what the shell would run in them.
   const scanBody = (body, start) => {
@@ -230,6 +272,7 @@ function segments(text, firstLine = 1, body = false) {
   // Reads the delimiter word after `<<`/`<<-` starting at i; returns the
   // index of its last character.
   const readDelimiter = (i, strip) => {
+    const opened = line;
     for (;;) {
       if (text[i] === " " || text[i] === "\t") i++;
       else if (text[i] === "\\" && text[i + 1] === "\n") {
@@ -240,7 +283,6 @@ function segments(text, firstLine = 1, body = false) {
     let word = "";
     let dq = "";
     let quoted = false;
-    const opened = line;
     for (; i < text.length; i++) {
       const c = text[i];
       if (c === "\\" && text[i + 1] === "\n" && dq !== "'") {
@@ -255,6 +297,9 @@ function segments(text, firstLine = 1, body = false) {
       }
       if (dq) {
         if (c === dq) dq = "";
+        // In double quotes a backslash escapes only these, and quote removal
+        // drops it.
+        else if (dq === '"' && c === "\\" && '$`"\\'.includes(text[i + 1])) word += text[++i];
         else word += c;
       } else if (c === "'" || c === '"') {
         dq = c;
@@ -265,7 +310,7 @@ function segments(text, firstLine = 1, body = false) {
       } else if (/[\s;&|<>()]/.test(c)) break;
       else word += c;
     }
-    if (word) heredocs.push({ word, strip, quoted, opened, depth: stack.length });
+    if (word) heredocs.push({ word, strip, quoted, opened, depth: rawDepth() });
     return i - 1;
   };
   for (; i < text.length; i++) {
@@ -296,7 +341,7 @@ function segments(text, firstLine = 1, body = false) {
       else if (c === "$" && at(i + 1, "(") >= 0) {
         i = go(at(i + 1, "("));
         open(")", true, at(i + 1, "(") >= 0);
-      } else if (c === "`") open("`", true);
+      } else if (c === "`") i = backticks(false);
       else if (c === "\n") line++;
       continue;
     }
@@ -317,7 +362,6 @@ function segments(text, firstLine = 1, body = false) {
       if (c === '"') q = "";
       else if (c === "\\") {
         const n = text[++i] ?? "";
-        if (n === "`") nestedBacktick();
         if (n === "\n") line++;
         else cur += n;
       } else if (c === "$" && at(i + 1, "(") >= 0) {
@@ -326,8 +370,10 @@ function segments(text, firstLine = 1, body = false) {
       } else if (c === "$" && at(i + 1, "{") >= 0) {
         i = go(at(i + 1, "{"));
         openParam(i);
-      } else if (c === "`") open("`", true);
-      else {
+      } else if (c === "`") {
+        i = backticks(true);
+        cur += "$";
+      } else {
         if (c === "\n") line++;
         cur += c;
       }
@@ -335,8 +381,10 @@ function segments(text, firstLine = 1, body = false) {
     }
     if (c === "\n") {
       // bash 3.2 reads a substitution raw, so a heredoc begun outside it does
-      // not take its body from a newline inside it. Fail closed.
-      if (heredocs.some((h) => h.depth < stack.length) && !lost) {
+      // not take its body from a newline inside it, and one begun in a
+      // substitution that closed on its line has no body after it. Fail
+      // closed.
+      if (heredocs.some((h) => h.depth !== rawDepth()) && !lost) {
         lost = [line, "a heredoc's body would start inside a substitution"];
       }
       line++;
@@ -352,7 +400,6 @@ function segments(text, firstLine = 1, body = false) {
       have = true;
     } else if (c === "\\") {
       const n = text[++i] ?? "";
-      if (n === "`") nestedBacktick();
       if (n === "\n") line++;
       else {
         startWord();
@@ -379,10 +426,9 @@ function segments(text, firstLine = 1, body = false) {
     } else if ((c === "<" || c === ">") && at(i + 1, "(") >= 0) {
       flush();
       startWord();
-      words.push(`${c}(`);
       i = go(at(i + 1, "("));
       open(")", false);
-      top().procsub = true;
+      top().procsub = c;
     } else if (c === "(") {
       if (afterDollar()) {
         // $( … ): the output becomes (part of) a word of this command. It
@@ -405,8 +451,11 @@ function segments(text, firstLine = 1, body = false) {
       if (closes(")")) close();
       else endSeg();
     } else if (c === "`") {
-      if (closes("`")) close();
-      else open("`", true);
+      // The output joins the word it sits in, as with $( ).
+      startWord();
+      i = backticks(false, inParam() && top().dq);
+      cur += "$";
+      have = true;
     } else if ("|;&".includes(c)) endSeg();
     else if (c === "#" && !have) {
       // A comment runs to the end of the line.
@@ -462,7 +511,7 @@ function pasteNoOperand(words) {
   if (k < 0) return false;
   for (let i = k + 1; i < words.length; i++) {
     const w = words[i];
-    if (w === "<(" || w === ">(") return false;
+    if (/^[<>]\(/.test(w)) return false;
     if (w.startsWith("--delimiters")) {
       if (w === "--delimiters") i++;
     } else if (w.startsWith("--")) {
