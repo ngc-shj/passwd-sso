@@ -37,7 +37,10 @@
  * name; the import of each helper from the scope module is checked to close
  * the second.
  *
- * Exit 0 = OK. Exit 1 = a violation, or a scan target is missing.
+ * Site counts per target are pinned in EXPECTED (exact, both directions).
+ *
+ * Exit 0 = OK. Exit 1 = a violation, a site count that differs from EXPECTED,
+ * or a scan target is missing.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -51,7 +54,16 @@ const ROOT = process.env.SA_SCOPE_WHERE_ROOT ?? join(__dirname, "..", "..");
 const TARGETS = ["src/lib/services", "src/app/api/teams"];
 const HELPER_MODULE_PATH = "src/lib/services/service-account-scope.ts";
 const HELPER_MODULE = "@/lib/services/service-account-scope";
-const MIN_SITES = Number(process.env.SA_SCOPE_WHERE_MIN_SITES ?? 2);
+/**
+ * Sites per scan target in the real tree, pinned exactly. A count that moves in
+ * either direction fails: fewer means the scan stopped matching a site, more
+ * means a new site to review. Update after reviewing the listed sites. The env
+ * override (a JSON object of the same shape) is for the self-test fixtures.
+ */
+const EXPECTED = JSON.parse(process.env.SA_SCOPE_WHERE_EXPECTED ?? "null") ?? {
+  "src/lib/services": 22,
+  "src/app/api/teams": 2,
+};
 
 const HELPERS = {
   serviceAccount: new Set(["saWhere", "saWhereUnique", "saListWhere"]),
@@ -169,12 +181,14 @@ function namesTable(lit) {
 
 const project = createAstProject();
 const violations = [];
-let sites = 0;
+const siteCounts = Object.fromEntries(TARGETS.map((t) => [t, 0]));
 let scanned = 0;
 
 for (const { rel, sf } of sourceFilesFrom(project, TARGETS, ROOT)) {
   if (rel === HELPER_MODULE_PATH) continue;
   scanned++;
+  const target = TARGETS.find((t) => rel === t || rel.startsWith(`${t}/`));
+  let sites = 0;
 
   // A helper name must come from the scope module, unaliased.
   for (const d of sf.getImportDeclarations()) {
@@ -254,16 +268,23 @@ for (const { rel, sf } of sourceFilesFrom(project, TARGETS, ROOT)) {
     const table = namesTable(lit);
     if (table) violations.push(`${lineOf(rel, lit)}  raw SQL over ${table} (use lockServiceAccount or a Prisma call on a helper predicate)`);
   }
+  siteCounts[target] += sites;
 }
 
+const sites = Object.values(siteCounts).reduce((a, b) => a + b, 0);
 console.log(`check-sa-scope-where: ROOT=${ROOT} files=${scanned} sites=${sites} relations=${[...RELATIONS.keys()].sort().join(",")}`);
+for (const t of TARGETS) console.log(`  ${t}: ${siteCounts[t]} site(s) (expected ${EXPECTED[t]})`);
 let failed = false;
 if (violations.length > 0) {
   console.error(`\nFAIL: service-account predicates must come from ${HELPER_MODULE_PATH}:\n${violations.map((v) => `  ${v}`).join("\n")}`);
   failed = true;
 }
-if (sites < MIN_SITES) {
-  console.error(`\nFAIL: found ${sites} site(s), fewer than ${MIN_SITES}: the scan matched less than the tree holds.`);
+const mismatched = TARGETS.filter((t) => siteCounts[t] !== EXPECTED[t]);
+if (mismatched.length > 0) {
+  for (const t of mismatched) {
+    const way = siteCounts[t] < EXPECTED[t] ? "fewer" : "more";
+    console.error(`\nFAIL: ${t}: found ${siteCounts[t]} site(s), ${way} than the pinned ${EXPECTED[t]}: review the sites that appeared or disappeared, then update EXPECTED.`);
+  }
   failed = true;
 }
 if (failed) process.exit(1);

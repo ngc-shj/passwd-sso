@@ -32,6 +32,14 @@ const {
   mockExecuteRaw: vi.fn().mockResolvedValue(1),
 }));
 
+const { mockReadLimiterCheck } = vi.hoisted(() => ({
+  mockReadLimiterCheck: vi.fn().mockResolvedValue({ allowed: true }),
+}));
+vi.mock("@/lib/security/rate-limiters", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/security/rate-limiters")>()),
+  teamSaManageReadLimiter: { check: mockReadLimiterCheck, clear: vi.fn() },
+}));
+
 const { mockAuth, mockRequireTeamPermission } = vi.hoisted(() => ({
   mockAuth: vi.fn(),
   mockRequireTeamPermission: vi.fn(),
@@ -137,6 +145,7 @@ beforeEach(() => {
   mockLockTeamWriter.mockResolvedValue(undefined);
   mockSaCount.mockReset().mockResolvedValue(0);
   mockFetchUserDisplayMap.mockResolvedValue(new Map());
+  mockReadLimiterCheck.mockResolvedValue({ allowed: true });
 });
 
 describe("team SA routes: scope resolution", () => {
@@ -188,6 +197,18 @@ describe("GET /api/teams/[teamId]/service-accounts/[saId]", () => {
     expect(json).not.toHaveProperty("_count");
   });
 
+  it("spends the manage list's read budget, keyed by team and actor", async () => {
+    mockSaFindFirst.mockResolvedValue(saRow());
+    expect((await GET(createRequest("GET", URL), params())).status).toBe(200);
+    expect(mockReadLimiterCheck).toHaveBeenCalledWith(`rl:team_sa_manage_read:${TEAM_ID}:${ACTOR_ID}`);
+  });
+
+  it("answers 429 when rate limited, before any read", async () => {
+    mockReadLimiterCheck.mockResolvedValueOnce({ allowed: false, retryAfterMs: 1000 });
+    expect((await GET(createRequest("GET", URL), params())).status).toBe(429);
+    expect(mockSaFindFirst).not.toHaveBeenCalled();
+  });
+
   it("answers createdBy null when the creator's user row is gone", async () => {
     mockSaFindFirst.mockResolvedValue(saRow());
     const { json } = await parseResponse(await GET(createRequest("GET", URL), params()));
@@ -225,6 +246,14 @@ describe("PUT /api/teams/[teamId]/service-accounts/[saId]", () => {
     arrangeRow();
     expect((await put(body)).status).toBe(400);
     expect(mockSaUpdate).not.toHaveBeenCalled();
+  });
+
+  it("refuses an empty body with 400, writing and auditing nothing", async () => {
+    arrangeRow();
+    expect((await put({})).status).toBe(400);
+    expect(mockLockTeamWriter).not.toHaveBeenCalled();
+    expect(mockSaUpdate).not.toHaveBeenCalled();
+    expect(mockLogAuditInTx).not.toHaveBeenCalled();
   });
 
   it("edits under the policy-gated lock and audits in the transaction with team scope", async () => {

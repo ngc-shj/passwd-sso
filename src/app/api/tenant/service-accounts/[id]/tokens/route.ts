@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { logAuditAsync, tenantAuditBase } from "@/lib/audit/audit";
@@ -46,6 +47,7 @@ async function handleGET(req: NextRequest, { params }: Params) {
   }
 
   const { id } = await params;
+  if (!z.string().uuid().safeParse(id).success) return notFound();
 
   const scope = { kind: "tenant", tenantId: actor.tenantId } as const;
   const sa = await withTenantRls(prisma, actor.tenantId, async (tx) =>
@@ -80,11 +82,12 @@ async function handlePOST(req: NextRequest, { params }: Params) {
     return handleAuthError(err);
   }
 
+  const { id } = await params;
+  if (!z.string().uuid().safeParse(id).success) return notFound();
+
   // @stepup id:sa-token-post method:POST
   const stepUpError = await requireRecentCurrentAuthMethod(req, session.user.id);
   if (stepUpError) return stepUpError;
-
-  const { id } = await params;
 
   const scope = { kind: "tenant", tenantId: actor.tenantId } as const;
   const sa = await withTenantRls(prisma, actor.tenantId, async (tx) =>

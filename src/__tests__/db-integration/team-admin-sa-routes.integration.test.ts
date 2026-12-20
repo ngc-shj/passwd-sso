@@ -40,7 +40,7 @@
  */
 
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { assertRlsApplies, createTestContext, recipientKey, setBypassRlsGucs, type TestContext } from "./helpers";
@@ -418,14 +418,17 @@ describe("team service-account routes — real-DB integration", () => {
         params: Promise.resolve({ teamId: f.teamId, saId: sa }),
       });
 
+    const tokenRows = () =>
+      sql<{ issued_via: string; created_by_id: string; scope: string }>(
+        `SELECT issued_via::text AS issued_via, created_by_id, scope FROM service_account_tokens WHERE service_account_id = $1::uuid`,
+        sa,
+      );
+
     expect((await call(["access-request:create"])).status).toBe(400);
+    expect(await tokenRows()).toEqual([]);
     const ok = await call(["grants:read"]);
     expect(ok.status).toBe(201);
-    const [row] = await sql<{ issued_via: string; created_by_id: string }>(
-      `SELECT issued_via::text AS issued_via, created_by_id FROM service_account_tokens WHERE service_account_id = $1::uuid`,
-      sa,
-    );
-    expect(row).toEqual({ issued_via: "TEAM", created_by_id: f.actor });
+    expect(await tokenRows()).toEqual([{ issued_via: "TEAM", created_by_id: f.actor, scope: "grants:read" }]);
   });
 
   // ── D2 ───────────────────────────────────────────────────────
@@ -443,6 +446,78 @@ describe("team service-account routes — real-DB integration", () => {
     expect((await res.json()).error).toBe("SA_TEAM_KEY_REQUIRED");
     const [row] = await sql<{ fp: string | null }>(`SELECT ecdh_public_key_fingerprint AS fp FROM service_accounts WHERE id = $1::uuid`, sa);
     expect(row.fp).toBeNull();
+  });
+
+  it("D2: with a registered key and a live grant, a key-pending actor's PUT of another key and DELETE are refused SA_TEAM_KEY_REQUIRED and change nothing; a current-key actor's pair goes through", async () => {
+    const f = await fixture({ keyDistributed: false });
+    const sa = await serviceAccount(f);
+    const key = JSON.stringify({ crv: "P-256", kty: "EC", x: randomUUID(), y: "fixture" });
+    const fp = createHash("sha256").update(key, "utf8").digest("hex");
+    await sql(
+      `UPDATE service_accounts SET ecdh_public_key = $2::text, ecdh_public_key_fingerprint = $3::text, ecdh_public_key_registered_at = now()
+        WHERE id = $1::uuid`,
+      sa, key, fp,
+    );
+    const itemKeyId = randomUUID();
+    const entryId = randomUUID();
+    await sql(
+      `INSERT INTO team_password_entries (
+         id, team_id, tenant_id, created_by_id, updated_by_id,
+         encrypted_blob, blob_iv, blob_auth_tag, encrypted_overview, overview_iv, overview_auth_tag,
+         aad_version, team_key_version, item_key_version,
+         encrypted_item_key, item_key_iv, item_key_auth_tag,
+         item_key_id, item_key_team_key_version, item_key_version_high_water,
+         entry_type, created_at, updated_at
+       ) VALUES (
+         $1::uuid, $2::uuid, $3::uuid, $4::uuid, $4::uuid,
+         $5, $6, $7, $5, $8, $7,
+         1, 1, 1, $9, $10, $11, $12::uuid, 1, 1, 'LOGIN', now(), now()
+       )`,
+      entryId, f.teamId, f.tenantId, f.owner, hex(32), hex(12), hex(16), hex(12), hex(48), hex(12), hex(16), itemKeyId,
+    );
+    const grantId = randomUUID();
+    await sql(
+      `INSERT INTO service_account_entry_grants (id, tenant_id, team_id, service_account_id, entry_id, item_key_id,
+         recipient_key_fingerprint, ephemeral_public_key, hkdf_salt, encrypted_item_key, item_key_iv, item_key_auth_tag,
+         wrap_version, created_by_id, updated_at)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7, $8, $9, $10, $11, $12, 1, $13::uuid, now())`,
+      grantId, f.tenantId, f.teamId, sa, entryId, itemKeyId, fp, hex(32), hex(32), hex(48), hex(12), hex(16), f.owner,
+    );
+    const grantLive = async () =>
+      (await sql<{ live: boolean }>(`SELECT invalidated_at IS NULL AS live FROM service_account_entry_grants WHERE id = $1::uuid`, grantId))[0].live;
+
+    for (const call of [() => keyPut(f, sa), () => keyDelete(f, sa)]) {
+      const res = await call();
+      expect(res.status).toBe(403);
+      expect((await res.json()).error).toBe("SA_TEAM_KEY_REQUIRED");
+      expect(await fingerprintOf(sa)).toBe(fp);
+      expect(await grantLive()).toBe(true);
+    }
+
+    // Allow pair: a team ADMIN holding the current team key.
+    const holder = await tenantUser(f.tenantId, "MEMBER");
+    await teamMember(f, holder, "ADMIN", true);
+    const h = { ...f, actor: holder, cookie: await seedSession(ctx, holder, f.tenantId) };
+    expect((await keyPut(h, sa)).status).toBe(200);
+    const replaced = await fingerprintOf(sa);
+    expect(replaced).not.toBeNull();
+    expect(replaced).not.toBe(fp);
+    expect(await grantLive()).toBe(false);
+    expect((await keyDelete(h, sa)).status).toBe(200);
+    expect(await fingerprintOf(sa)).toBeNull();
+  });
+
+  // ── F2: the tenant surface keeps a team deactivation's source ──
+
+  it("a tenant rename of a TEAM-deactivated SA leaves deactivated_via TEAM; an explicit tenant isActive: false moves it to TENANT", async () => {
+    const f = await fixture();
+    const sa = await serviceAccount(f, { isActive: false, via: "TEAM" });
+
+    expect((await tenantPut(f, sa, { name: `renamed-${sa.slice(0, 8)}` })).status).toBe(200);
+    expect(await saState(sa)).toMatchObject({ is_active: false, via: "TEAM" });
+
+    expect((await tenantPut(f, sa, { isActive: false })).status).toBe(200);
+    expect(await saState(sa)).toMatchObject({ is_active: false, via: "TENANT" });
   });
 
   // ── FR3 ──────────────────────────────────────────────────────

@@ -72,6 +72,10 @@ vi.mock("@/lib/auth/session/recent-current-auth-method", () => ({
   requireRecentCurrentAuthMethod: mockRequireRecentSession,
 }));
 vi.mock("@/lib/security/rate-limit", () => ({ createRateLimiter: mockCreateRateLimiter }));
+vi.mock("@/lib/security/rate-limiters", () => ({
+  teamSaManageReadLimiter: { check: mockRateLimiterCheck, clear: vi.fn() },
+  teamSaManageReadKey: (teamId: string, userId: string) => `rl:team_sa_manage_read:${teamId}:${userId}`,
+}));
 vi.mock("@/lib/http/with-request-log", () => ({
   withRequestLog: (handler: (...args: unknown[]) => unknown) => handler,
 }));

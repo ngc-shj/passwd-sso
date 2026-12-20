@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { logAuditAsync, tenantAuditBase } from "@/lib/audit/audit";
@@ -46,6 +47,7 @@ async function handleGET(req: NextRequest, { params }: Params) {
   }
 
   const { id } = await params;
+  if (!z.string().uuid().safeParse(id).success) return notFound();
 
   const result = await withTenantRls(prisma, actor.tenantId, async (tx) => {
     const account = await tx.serviceAccount.findUnique({
@@ -56,6 +58,7 @@ async function handleGET(req: NextRequest, { params }: Params) {
         description: true,
         identityType: true,
         isActive: true,
+        deactivatedVia: true,
         teamId: true,
         tenantId: true,
         ecdhPublicKey: true,
@@ -115,6 +118,7 @@ async function handlePUT(req: NextRequest, { params }: Params) {
   }
 
   const { id } = await params;
+  if (!z.string().uuid().safeParse(id).success) return notFound();
 
   const scope = { kind: "tenant", tenantId: actor.tenantId } as const;
   const existing = await withTenantRls(prisma, actor.tenantId, async (tx) =>
@@ -177,6 +181,7 @@ async function handleDELETE(req: NextRequest, { params }: Params) {
   }
 
   const { id } = await params;
+  if (!z.string().uuid().safeParse(id).success) return notFound();
 
   const scope = { kind: "tenant", tenantId: actor.tenantId } as const;
   const sa = await withTenantRls(prisma, actor.tenantId, async (tx) =>
@@ -192,7 +197,13 @@ async function handleDELETE(req: NextRequest, { params }: Params) {
   if (stepUpError) return stepUpError;
 
   // Hard-delete: cascade removes tokens and access requests automatically
-  await withTenantRls(prisma, actor.tenantId, async (tx) => tenantDeleteServiceAccount(tx, scope, id));
+  try {
+    await withTenantRls(prisma, actor.tenantId, async (tx) => tenantDeleteServiceAccount(tx, scope, id));
+  } catch (err) {
+    const response = serviceAccountWriteErrorResponse(err);
+    if (response) return response;
+    throw err;
+  }
 
   await logAuditAsync({
     ...tenantAuditBase(req, session.user.id, actor.tenantId),

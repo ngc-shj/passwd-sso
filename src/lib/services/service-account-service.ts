@@ -508,8 +508,11 @@ export async function tenantUpdateServiceAccount(
 }
 
 /** C8 delete (unlocked): the cascade removes tokens and access requests. */
-export async function tenantDeleteServiceAccount(tx: Tx, scope: TenantScope, id: string) {
-  await tx.serviceAccount.delete({ where: saWhereUnique(scope, id), select: { id: true } });
+export async function tenantDeleteServiceAccount(tx: Tx, scope: TenantScope, id: string): Promise<void> {
+  // A row deleted since the route's pre-read is a 404, not a P2025 500, and
+  // writes no delete audit row.
+  const { count } = await tx.serviceAccount.deleteMany({ where: saWhere(scope, id) });
+  if (count === 0) throw new ServiceAccountRefusal(API_ERROR.NOT_FOUND);
 }
 
 /** C8 token create: lockFootholdWriter, then the token slot. */

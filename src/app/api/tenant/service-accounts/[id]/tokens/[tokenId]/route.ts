@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { logAuditAsync, tenantAuditBase } from "@/lib/audit/audit";
@@ -39,6 +40,9 @@ async function handleDELETE(req: NextRequest, { params }: Params) {
   }
 
   const { id, tokenId } = await params;
+  if (!z.string().uuid().safeParse(id).success || !z.string().uuid().safeParse(tokenId).success) {
+    return notFound();
+  }
 
   const scope = { kind: "tenant", tenantId: actor.tenantId } as const;
   const token = await withTenantRls(prisma, actor.tenantId, async (tx) =>

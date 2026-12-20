@@ -7,10 +7,11 @@ import { TEAM_PERMISSION } from "@/lib/constants";
 import { withTenantRls } from "@/lib/tenant-rls";
 import { withRequestLog } from "@/lib/http/with-request-log";
 import { parseBody } from "@/lib/http/parse-body";
-import { handleAuthError, notFound, unauthorized } from "@/lib/http/api-response";
+import { handleAuthError, notFound, rateLimited, unauthorized } from "@/lib/http/api-response";
 import { requireRecentCurrentAuthMethod } from "@/lib/auth/session/recent-current-auth-method";
 import { teamServiceAccountUpdateSchema } from "@/lib/validations/service-account";
 import { resolveTeamServiceAccountScope } from "@/lib/team/team-service-account-scope";
+import { teamSaManageReadKey, teamSaManageReadLimiter } from "@/lib/security/rate-limiters";
 import {
   classifySaUpdate,
   findServiceAccountInScope,
@@ -38,9 +39,13 @@ async function handleGET(req: NextRequest, { params }: RouteContext) {
   }
   const resolved = await resolveTeamServiceAccountScope(session.user.id, teamId);
   if (resolved instanceof NextResponse) return resolved;
-  const { scope } = resolved;
+  const { actorUserId, scope } = resolved;
 
   if (!z.string().uuid().safeParse(saId).success) return notFound();
+
+  // The manage list's budget: one key across the team admins' SA reads.
+  const rl = await teamSaManageReadLimiter.check(teamSaManageReadKey(teamId, actorUserId));
+  if (!rl.allowed) return rateLimited(rl.retryAfterMs);
 
   // Another team's SA, an unbound one and a missing one all answer 404 (FR3).
   const account = await withTenantRls(prisma, scope.tenantId, async (tx) =>

@@ -231,9 +231,11 @@ export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccoun
   const [tokenLoading, setTokenLoading] = useState<Set<string>>(new Set());
   // Team scope: the tenant policy allowTeamServiceAccountManagement, from the
   // manage list. While it is off only listing, deactivation and token revoke
-  // remain (FR6), so the card offers only those.
-  const [managementEnabled, setManagementEnabled] = useState(true);
-  const canManage = !isTeam || managementEnabled;
+  // remain (FR6), so the card offers only those. Null until a manage GET has
+  // answered: management controls are offered only once it reports true.
+  const [managementEnabled, setManagementEnabled] = useState<boolean | null>(null);
+  const [accountsLoadFailed, setAccountsLoadFailed] = useState(false);
+  const canManage = !isTeam || managementEnabled === true;
 
   // Create SA dialog
   const [createOpen, setCreateOpen] = useState(false);
@@ -302,10 +304,15 @@ export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccoun
             const data = await res.json();
             setAccounts(Array.isArray(data) ? data : data.serviceAccounts ?? []);
             if (teamId !== null) setManagementEnabled(data?.managementEnabled === true);
+            setAccountsLoadFailed(false);
+          } else if (teamId !== null) {
+            setAccountsLoadFailed(true);
           }
         })
         .catch(() => {
-          // silently fail
+          // The tenant list fails silently, as before; the team card says so,
+          // since it then cannot tell whether management is on.
+          if (teamId !== null) setAccountsLoadFailed(true);
         })
         .finally(() => {
           setLoading(false);
@@ -480,39 +487,46 @@ export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccoun
 
   const handleEdit = async () => {
     if (!editSa) return;
-    if (!editName.trim()) {
+    // Only the fields the user edited, judged on the input against what the
+    // dialog opened with, never on trimmed output: the team route classifies
+    // the PUT by what it changes, so an untouched name with stray whitespace
+    // would turn a policy-off deactivation into a refused edit (plan C5), and
+    // on the tenant surface an unchanged isActive: false would restamp a
+    // team-deactivated account as TENANT. Name and description are locked
+    // while team management is off, so only isActive can be sent then.
+    const nameEdited = canManage && editName !== editSa.name;
+    const descriptionEdited = canManage && editDescription !== (editSa.description ?? "");
+    const activeEdited = editIsActive !== editSa.isActive;
+    if (nameEdited && !editName.trim()) {
       setEditNameError(t("saNameRequired"));
       return;
     }
-    if (editName.trim().length > 100) {
+    if (nameEdited && editName.trim().length > 100) {
       setEditNameError(t("saNameTooLong"));
+      return;
+    }
+    const changed = {
+      ...(nameEdited && { name: editName.trim() }),
+      ...(descriptionEdited && { description: editDescription.trim() || null }),
+      ...(activeEdited && { isActive: editIsActive }),
+    };
+    // The update schemas refuse an empty body; there is nothing to save.
+    if (Object.keys(changed).length === 0) {
+      setEditOpen(false);
       return;
     }
     setEditing(true);
     setEditNameError("");
     try {
-      const fields = {
-        name: editName.trim(),
-        description: editDescription.trim() || null,
-        isActive: editIsActive,
-      };
       let res: Response;
       if (teamId === null) {
         // @stepup id:service-account-id-put
         res = await fetchApi(apiPath.tenantServiceAccountById(editSa.id), {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(fields),
+          body: JSON.stringify(changed),
         });
       } else {
-        // Only the changed fields: the team route classifies the PUT by what
-        // it changes, and a deactivation (isActive alone) is the one edit left
-        // while team management is off (plan C5).
-        const changed = {
-          ...(fields.name !== editSa.name && { name: fields.name }),
-          ...(fields.description !== editSa.description && { description: fields.description }),
-          ...(fields.isActive !== editSa.isActive && { isActive: fields.isActive }),
-        };
         // @stepup id:team-sa-id-put
         res = await fetchApi(apiPath.teamServiceAccountById(teamId, editSa.id), {
           method: "PUT",
@@ -777,7 +791,13 @@ export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccoun
           {...inlineReauth.reauthDialogProps}
           cancelLabel={tCommon("cancel")}
         />
-        {canManage ? (
+        {isTeam && managementEnabled === null ? (
+          accountsLoadFailed && (
+            <div role="alert" className="rounded-md border p-3 text-sm text-destructive">
+              {t("saListLoadFailed")}
+            </div>
+          )
+        ) : canManage ? (
           <section className="space-y-3">
             <Button
               size="sm"
@@ -803,7 +823,9 @@ export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccoun
         {loading ? (
           <Loader2 className="h-4 w-4 animate-spin" />
         ) : accounts.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t("noServiceAccounts")}</p>
+          isTeam && managementEnabled === null ? null : (
+            <p className="text-sm text-muted-foreground">{t("noServiceAccounts")}</p>
+          )
         ) : (
           <div className="space-y-2">
           {activeAccounts.length === 0 && inactiveAccounts.length > 0 && (

@@ -18,13 +18,14 @@ model ServiceAccountToken {
 
 let root;
 
-function run(minSites = "1") {
+/** Each fixture holds one write site unless it says otherwise. */
+function run(expected = { src: 1 }) {
   try {
     return {
       code: 0,
       out: execFileSync("node", [GATE], {
         encoding: "utf8",
-        env: { ...process.env, SA_TOKEN_REVOKE_REASON_ROOT: root, SA_TOKEN_REVOKE_REASON_MIN_SITES: minSites },
+        env: { ...process.env, SA_TOKEN_REVOKE_REASON_ROOT: root, SA_TOKEN_REVOKE_REASON_EXPECTED: JSON.stringify(expected) },
         stdio: ["ignore", "pipe", "pipe"],
       }),
     };
@@ -142,12 +143,30 @@ describe("check-sa-token-revoke-reason: refuses", () => {
     expect(r.out).toContain("serviceAccountToken reached by element access");
   });
 
-  it("a scan that finds fewer sites than the floor", () => {
+  const ONE_SITE = `export const f = (tx) => tx.serviceAccountToken.update({ where: { id: "x" }, data: { revokedAt: new Date(), revokedReason: "MANUAL" } });`;
+
+  it("prints the site count per target against the pinned one", () => {
     write("prisma/schema.prisma", SCHEMA);
-    write("src/lib/fixture.ts", "export const x = 1;");
-    const r = run("4");
+    write("src/lib/fixture.ts", ONE_SITE);
+    const r = run({ src: 1 });
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain("src: 1 serviceAccountToken write site(s) (expected 1)");
+  });
+
+  it("a scan that finds one site fewer than pinned", () => {
+    write("prisma/schema.prisma", SCHEMA);
+    write("src/lib/fixture.ts", ONE_SITE);
+    const r = run({ src: 2 });
     expect(r.code).toBe(1);
-    expect(r.out).toContain("fewer than 4");
+    expect(r.out).toContain("src: found 1 serviceAccountToken write site(s), fewer than the pinned 2");
+  });
+
+  it("a scan that finds one site more than pinned", () => {
+    write("prisma/schema.prisma", SCHEMA);
+    write("src/lib/fixture.ts", ONE_SITE);
+    const r = run({ src: 0 });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("src: found 1 serviceAccountToken write site(s), more than the pinned 0");
   });
 
   it("a schema with no relation to ServiceAccountToken (derivation broke)", () => {

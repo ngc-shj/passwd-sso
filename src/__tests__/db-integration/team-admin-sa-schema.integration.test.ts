@@ -56,6 +56,7 @@ const MIGRATION_DIR = "20261220000000_team_admin_service_accounts";
 const CREATOR_MIGRATION_DIR = "20261109162613_service_account_token_creator";
 const CREATOR_MIGRATION_NAME = CREATOR_MIGRATION_DIR;
 const BACKFILL = "sa-token-creator-unrecorded";
+const AUTHORITY_BACKFILL = "sa-token-creator-authority-lost";
 const CREATOR_BACKFILL = "service-account-token-creator";
 const TOKEN_GUARD = "SA_TOKEN_CREATOR_GUARD";
 const SOURCE_GUARD = "SA_DEACTIVATION_SOURCE_GUARD";
@@ -289,6 +290,17 @@ describe("team-admin-service-accounts schema — real-DB integration", () => {
       const sa = await serviceAccount(t, creator);
       const nullBefore = await token(t, sa, null, { createdAt: before });
       const nullAfter = await token(t, sa, null, { createdAt: after });
+      // Exactly at the boundary: not before it. created_at holds milliseconds and
+      // finished_at microseconds, so the transaction below truncates the
+      // boundary to the millisecond this token carries.
+      const nullAtBoundary = await token(t, sa, null, { createdAt: after });
+      await sql(
+        `UPDATE service_account_tokens SET created_at = (
+           SELECT date_trunc('milliseconds', finished_at) FROM _prisma_migrations
+            WHERE migration_name = $2 AND finished_at IS NOT NULL ORDER BY finished_at LIMIT 1
+         ) WHERE id = $1::uuid`,
+        nullAtBoundary, CREATOR_MIGRATION_NAME,
+      );
       const jit = await token(t, sa, null, { createdAt: before });
       const recorded = await token(t, sa, creator, { createdAt: before });
       await sql(
@@ -296,7 +308,7 @@ describe("team-admin-service-accounts schema — real-DB integration", () => {
          VALUES ($1::uuid, $2::uuid, $3::uuid, 'vault:status', 'APPROVED', $4::uuid, $5::uuid, now(), $6::uuid, now() + interval '1 hour', now())`,
         randomUUID(), t, sa, creator, approver, jit,
       );
-      const ids = [nullBefore, nullAfter, jit, recorded];
+      const ids = [nullBefore, nullAfter, nullAtBoundary, jit, recorded];
 
       const creatorBlock = blockOf(readMigration(CREATOR_MIGRATION_DIR), CREATOR_BACKFILL);
       const block = blockOf(readMigration(MIGRATION_DIR, "TEAM_ADMIN_SA_MIGRATION_SQL"), BACKFILL);
@@ -309,6 +321,10 @@ describe("team-admin-service-accounts schema — real-DB integration", () => {
         await client.query("BEGIN");
         try {
           await client.query(`ALTER TABLE service_account_tokens DISABLE TRIGGER ${GUARD_TRIGGER}`);
+          await client.query(
+            `UPDATE _prisma_migrations SET finished_at = date_trunc('milliseconds', finished_at) WHERE migration_name = $1`,
+            [CREATOR_MIGRATION_NAME],
+          );
           await client.query("SET LOCAL ROLE passwd_app");
           const [principal] = (await client.query<{ bypass: boolean; superuser: boolean }>(
             `SELECT rolbypassrls AS bypass, rolsuper AS superuser FROM pg_roles WHERE rolname = current_user`,
@@ -342,6 +358,7 @@ describe("team-admin-service-accounts schema — real-DB integration", () => {
       expect(result).toEqual({
         [nullBefore]: { unrecorded: true, createdBy: null },
         [nullAfter]: { unrecorded: false, createdBy: null },
+        [nullAtBoundary]: { unrecorded: false, createdBy: null },
         [jit]: { unrecorded: false, createdBy: approver },
         [recorded]: { unrecorded: false, createdBy: creator },
       });
@@ -390,6 +407,87 @@ describe("team-admin-service-accounts schema — real-DB integration", () => {
 
     it("runs when the row is present (allow pair of the RAISE cells)", async () => {
       expect(await runBlockWithBoundary(`SELECT $1::text`)).toBeNull();
+    });
+  });
+
+  // ── D6: creator-authority-lost backfill ────────────────────────
+
+  describe("D6: tenant tokens whose creator already lost authority (backfill)", () => {
+    it("the migration runs the block after the role predicate it calls and before the C9 triggers", () => {
+      const migration = readMigration(MIGRATION_DIR);
+      const begin = migration.indexOf(`-- BEGIN BACKFILL ${AUTHORITY_BACKFILL}`);
+      expect(begin).toBeGreaterThan(migration.indexOf("FUNCTION public.tenant_role_grants_sa_manage"));
+      expect(begin).toBeLessThan(migration.indexOf("CREATE TRIGGER trg_tenant_members_sa_tokens_revoke"));
+    });
+
+    it("run as passwd_app: revokes the demoted and the departed creator's TENANT tokens only", async () => {
+      const t = await tenant();
+      const admin = await ctx.createUser(t);
+      await setTenantRole(t, admin, "ADMIN");
+      const demoted = await ctx.createUser(t);
+      // Demoted before any token exists: the C9 trigger has nothing to revoke,
+      // which is the state a demotion before this migration left behind.
+      await setTenantRole(t, demoted, "MEMBER");
+      const departed = await ctx.createUser(t);
+      await setTenantRole(t, departed, "ADMIN");
+      const sa = await serviceAccount(t, admin);
+
+      const ofAdmin = await token(t, sa, admin);
+      const ofDemoted = await token(t, sa, demoted);
+      const teamOfDemoted = await token(t, sa, demoted, { issuedVia: "TEAM" });
+      const ofDeparted = await token(t, sa, departed);
+      const nullCreator = await token(t, sa, null);
+      // A departure ends the row without a role change, so no C9 trigger fires.
+      await sql(`UPDATE tenant_members SET deactivated_at = now() WHERE tenant_id = $1::uuid AND user_id = $2::uuid`, t, departed);
+      const ids = [ofAdmin, ofDemoted, teamOfDemoted, ofDeparted, nullCreator];
+      for (const id of ids) expect(await revocation(id)).toBeNull();
+
+      const block = blockOf(readMigration(MIGRATION_DIR, "TEAM_ADMIN_SA_MIGRATION_SQL"), AUTHORITY_BACKFILL);
+      const client = await ctx.su.pool.connect();
+      let broken: Error | undefined;
+      let result: Record<string, string | null> = {};
+      let notices: string[] = [];
+      try {
+        await client.query("BEGIN");
+        try {
+          await client.query("SET LOCAL ROLE passwd_app");
+          const [principal] = (await client.query<{ bypass: boolean; superuser: boolean }>(
+            `SELECT rolbypassrls AS bypass, rolsuper AS superuser FROM pg_roles WHERE rolname = current_user`,
+          )).rows;
+          expect(principal).toEqual({ bypass: false, superuser: false });
+          await client.query(`SELECT set_config('app.tenant_id', '00000000-0000-0000-0000-000000000000', true)`);
+          expect((await client.query(`SELECT 1 FROM service_account_tokens WHERE id = ANY($1::uuid[])`, [ids])).rowCount).toBe(0);
+
+          const collector = collectNotices(client);
+          await client.query(block);
+          collector.stop();
+          notices = collector.messages;
+
+          await setTestBypass(client, ["service_account_tokens"]);
+          const { rows } = await client.query<{ id: string; revoked: boolean; reason: string | null }>(
+            `SELECT id, revoked_at IS NOT NULL AS revoked, revoked_reason::text AS reason FROM service_account_tokens WHERE id = ANY($1::uuid[])`,
+            [ids],
+          );
+          result = Object.fromEntries(rows.map((r) => [r.id, r.revoked ? r.reason ?? "<null>" : null]));
+        } finally {
+          await client.query("ROLLBACK").catch((e: unknown) => {
+            broken = e instanceof Error ? e : new Error(String(e));
+          });
+        }
+      } finally {
+        client.release(broken);
+      }
+
+      expect(result).toEqual({
+        [ofAdmin]: null,
+        [ofDemoted]: "CREATOR_AUTHORITY_LOST",
+        [teamOfDemoted]: null,
+        [ofDeparted]: "CREATOR_AUTHORITY_LOST",
+        [nullCreator]: null,
+      });
+      expect(notices.some((m) => /^sa-token-creator-authority-lost backfill: \d+ token\(s\) revoked as CREATOR_AUTHORITY_LOST/.test(m))).toBe(true);
+      // Rolled back.
+      expect(await revocation(ofDemoted)).toBeNull();
     });
   });
 

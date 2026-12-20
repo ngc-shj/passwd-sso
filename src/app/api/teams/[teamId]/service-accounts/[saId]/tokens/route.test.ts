@@ -76,6 +76,13 @@ vi.mock("@/lib/auth/session/recent-current-auth-method", () => ({
 vi.mock("@/lib/security/rate-limit", () => ({
   createRateLimiter: () => ({ check: mockRateLimiterCheck, clear: vi.fn() }),
 }));
+const { mockReadLimiterCheck } = vi.hoisted(() => ({
+  mockReadLimiterCheck: vi.fn().mockResolvedValue({ allowed: true }),
+}));
+vi.mock("@/lib/security/rate-limiters", () => ({
+  teamSaManageReadLimiter: { check: mockReadLimiterCheck, clear: vi.fn() },
+  teamSaManageReadKey: (teamId: string, userId: string) => `rl:team_sa_manage_read:${teamId}:${userId}`,
+}));
 vi.mock("@/lib/http/with-request-log", () => ({
   withRequestLog: (handler: (...args: unknown[]) => unknown) => handler,
 }));
@@ -122,6 +129,7 @@ beforeEach(() => {
   mockResolveScope.mockResolvedValue({ actorUserId: ACTOR_ID, scope: SCOPE });
   mockRequireRecentSession.mockResolvedValue(null);
   mockRateLimiterCheck.mockResolvedValue({ allowed: true });
+  mockReadLimiterCheck.mockResolvedValue({ allowed: true });
   mockLockTeamWriter.mockResolvedValue(undefined);
   mockTokenCount.mockReset().mockResolvedValue(0);
   mockSaFindFirst.mockResolvedValue(saRow());
@@ -137,6 +145,20 @@ beforeEach(() => {
 });
 
 describe("GET /api/teams/[teamId]/service-accounts/[saId]/tokens", () => {
+  it("spends the manage list's read budget, keyed by team and actor", async () => {
+    mockTokenFindMany.mockResolvedValue([]);
+    expect((await GET(createRequest("GET", URL), params())).status).toBe(200);
+    expect(mockReadLimiterCheck).toHaveBeenCalledWith(`rl:team_sa_manage_read:${TEAM_ID}:${ACTOR_ID}`);
+    expect(mockRateLimiterCheck).not.toHaveBeenCalled();
+  });
+
+  it("answers 429 when rate limited, before any read", async () => {
+    mockReadLimiterCheck.mockResolvedValueOnce({ allowed: false, retryAfterMs: 1000 });
+    expect((await GET(createRequest("GET", URL), params())).status).toBe(429);
+    expect(mockSaFindFirst).not.toHaveBeenCalled();
+    expect(mockTokenFindMany).not.toHaveBeenCalled();
+  });
+
   it("lists the SA's tokens with issuedVia, revokedReason and creatorAuthorized, and no creator", async () => {
     mockTokenFindMany.mockResolvedValue([
       {

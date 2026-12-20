@@ -98,7 +98,7 @@ vi.mock("@/lib/prisma", () => ({
       // The service layer's scoped pre-read and locked re-read (findFirst + saWhere).
       findFirst: mockServiceAccountFindUnique,
       update: mockServiceAccountUpdate,
-      delete: mockServiceAccountDelete,
+      deleteMany: mockServiceAccountDelete,
     },
     serviceAccountToken: {
       findUnique: mockServiceAccountTokenFindUnique,
@@ -187,8 +187,8 @@ import { authOrToken } from "@/lib/auth/session/auth-or-token";
 // ─── Shared fixtures ─────────────────────────────────────────────────────────
 
 const ACTOR = { tenantId: "a0000000-0000-4000-8000-000000000001", role: "ADMIN" };
-const SA_ID = "sa-00000001";
-const TOKEN_ID = "tok-00000001";
+const SA_ID = "5a000000-0000-4000-8000-000000000001";
+const TOKEN_ID = "70000000-0000-4000-8000-000000000001";
 
 const BASE_SA = {
   id: SA_ID,
@@ -306,7 +306,7 @@ describe("Scenario 1: SA CRUD lifecycle", () => {
 
   it("step 4: deletes SA via DELETE — hard-deletes (cascade removes tokens)", async () => {
     mockServiceAccountFindUnique.mockResolvedValue({ id: SA_ID, tenantId: "a0000000-0000-4000-8000-000000000001" });
-    mockServiceAccountDelete.mockResolvedValue({});
+    mockServiceAccountDelete.mockResolvedValue({ count: 1 });
 
     const req = createRequest("DELETE", `http://localhost/api/tenant/service-accounts/${SA_ID}`);
     const res = await deleteSA(req, createParams({ id: SA_ID }));

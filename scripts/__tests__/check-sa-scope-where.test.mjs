@@ -24,13 +24,16 @@ const ROUTE = "src/app/api/teams/[teamId]/service-accounts/route.ts";
 
 let root;
 
-function run(minSites = "1") {
+/** Each fixture holds one site, in the teams route, unless it says otherwise. */
+const ONE_TEAM_SITE = { "src/lib/services": 0, "src/app/api/teams": 1 };
+
+function run(expected = ONE_TEAM_SITE) {
   try {
     return {
       code: 0,
       out: execFileSync("node", [GATE], {
         encoding: "utf8",
-        env: { ...process.env, SA_SCOPE_WHERE_ROOT: root, SA_SCOPE_WHERE_MIN_SITES: minSites },
+        env: { ...process.env, SA_SCOPE_WHERE_ROOT: root, SA_SCOPE_WHERE_EXPECTED: JSON.stringify(expected) },
         stdio: ["ignore", "pipe", "pipe"],
       }),
     };
@@ -45,12 +48,12 @@ function write(rel, body) {
 }
 
 /** The schema, both scan roots, and one fixture file. */
-function fixture(body, rel = ROUTE, minSites = "1") {
+function fixture(body, rel = ROUTE, expected = ONE_TEAM_SITE) {
   write("prisma/schema.prisma", SCHEMA);
   write("src/lib/services/keep.ts", "export {};\n");
   write("src/app/api/teams/keep.ts", "export {};\n");
   write(rel, body);
-  return run(minSites);
+  return run(expected);
 }
 
 beforeEach(() => {
@@ -76,7 +79,7 @@ describe("check-sa-scope-where: passes", () => {
     const r = fixture(`${IMPORT}export const f = (tx, s) => [
       tx.serviceAccountToken.findFirst({ where: saTokenWhere(s, "sa", "tok") }),
       tx.serviceAccountToken.count({ where: { AND: [saTokenListWhere(s, "sa"), { revokedAt: null }] } }),
-    ];`);
+    ];`, ROUTE, { "src/lib/services": 0, "src/app/api/teams": 2 });
     expect(r.code, r.out).toBe(0);
   });
 
@@ -215,10 +218,30 @@ describe("check-sa-scope-where: refuses", () => {
     expect(r.out).toContain("serviceAccount.delete: where is not a direct");
   });
 
-  it("a scan below the site floor", () => {
-    const r = fixture(`export const x = 1;`, ROUTE, "2");
+  it("prints the site count per target against the pinned one", () => {
+    const r = fixture(`${IMPORT}export const f = (tx, s) => tx.serviceAccount.findMany({ where: saListWhere(s) });`);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain("src/app/api/teams: 1 site(s) (expected 1)");
+    expect(r.out).toContain("src/lib/services: 0 site(s) (expected 0)");
+  });
+
+  it("a scan that finds one site fewer than pinned", () => {
+    const r = fixture(`${IMPORT}export const f = (tx, s) => tx.serviceAccount.findMany({ where: saListWhere(s) });`, ROUTE, {
+      "src/lib/services": 0,
+      "src/app/api/teams": 2,
+    });
     expect(r.code).toBe(1);
-    expect(r.out).toContain("fewer than 2");
+    expect(r.out).toContain("src/app/api/teams: found 1 site(s), fewer than the pinned 2");
+  });
+
+  it("a scan that finds one site more than pinned, per target", () => {
+    const r = fixture(
+      `${IMPORT}export const f = (tx, s) => tx.serviceAccount.findMany({ where: saListWhere(s) });`,
+      "src/lib/services/service-account-service.ts",
+    );
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("src/lib/services: found 1 site(s), more than the pinned 0");
+    expect(r.out).toContain("src/app/api/teams: found 0 site(s), fewer than the pinned 1");
   });
 
   it("a missing scan target", () => {

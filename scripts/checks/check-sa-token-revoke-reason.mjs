@@ -30,10 +30,11 @@
  * NOT seen: the C9 triggers, which are SQL in a migration (their reasons are
  * pinned by integration cells), and `*Unsafe` raw calls built from a variable.
  *
- * Scanned: src/ (.ts/.tsx; tests excluded by the walker). A run that finds
- * fewer than MIN_SITES sites fails: a scan that matched nothing would pass.
+ * Scanned: src/ (.ts/.tsx; tests excluded by the walker). The site count per
+ * target is pinned in EXPECTED, exactly: a scan that matched less than the
+ * tree holds, or a new writer nobody reviewed, both fail.
  *
- * Exit 0 = OK. Exit 1 = a violation, or the scan found too little.
+ * Exit 0 = OK. Exit 1 = a violation, or a site count that differs from EXPECTED.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -45,7 +46,14 @@ import { TOKEN, analyzeSql, nameOf, sqlInputFromNode } from "./lib/sql-scan.mjs"
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = process.env.SA_TOKEN_REVOKE_REASON_ROOT ?? join(__dirname, "..", "..");
 const TARGETS = ["src"];
-const MIN_SITES = Number(process.env.SA_TOKEN_REVOKE_REASON_MIN_SITES ?? 4);
+/**
+ * Write sites per scan target in the real tree, pinned exactly. A count that
+ * moves in either direction fails: fewer means the scan stopped matching a
+ * writer, more means a new writer to review. Update after reviewing the listed
+ * sites. The env override (a JSON object of the same shape) is for the
+ * self-test fixtures.
+ */
+const EXPECTED = JSON.parse(process.env.SA_TOKEN_REVOKE_REASON_EXPECTED ?? "null") ?? { src: 6 };
 
 const MODEL = "ServiceAccountToken";
 const DELEGATE = "serviceAccountToken";
@@ -162,11 +170,13 @@ function rawProblems(lit) {
 
 const project = createAstProject();
 const violations = [];
-let sites = 0;
+const siteCounts = Object.fromEntries(TARGETS.map((t) => [t, 0]));
 let scanned = 0;
 
 for (const { rel, sf } of sourceFilesFrom(project, TARGETS, ROOT)) {
   scanned++;
+  const target = TARGETS.find((t) => rel === t || rel.startsWith(`${t}/`));
+  let sites = 0;
   for (const access of sf.getDescendantsOfKind(SyntaxKind.PropertyAccessExpression)) {
     if (access.getName() !== DELEGATE) continue;
     const parent = access.getParent();
@@ -217,16 +227,23 @@ for (const { rel, sf } of sourceFilesFrom(project, TARGETS, ROOT)) {
   for (const lit of literals) {
     for (const p of rawProblems(lit)) violations.push(`${lineOf(rel, lit)}  ${p}`);
   }
+  siteCounts[target] += sites;
 }
 
+const sites = Object.values(siteCounts).reduce((a, b) => a + b, 0);
 console.log(`check-sa-token-revoke-reason: ROOT=${ROOT} files=${scanned} sites=${sites} relations=${[...RELATIONS].sort().join(",")}`);
+for (const t of TARGETS) console.log(`  ${t}: ${siteCounts[t]} ${DELEGATE} write site(s) (expected ${EXPECTED[t]})`);
 let failed = false;
 if (violations.length > 0) {
   console.error(`\nFAIL: service-account-token writes that revoke must name revokedReason:\n${violations.map((v) => `  ${v}`).join("\n")}`);
   failed = true;
 }
-if (sites < MIN_SITES) {
-  console.error(`\nFAIL: found ${sites} ${DELEGATE} write site(s), fewer than ${MIN_SITES}: the scan matched less than the tree holds.`);
+const mismatched = TARGETS.filter((t) => siteCounts[t] !== EXPECTED[t]);
+if (mismatched.length > 0) {
+  for (const t of mismatched) {
+    const way = siteCounts[t] < EXPECTED[t] ? "fewer" : "more";
+    console.error(`\nFAIL: ${t}: found ${siteCounts[t]} ${DELEGATE} write site(s), ${way} than the pinned ${EXPECTED[t]}: review the sites that appeared or disappeared, then update EXPECTED.`);
+  }
   failed = true;
 }
 if (failed) process.exit(1);

@@ -99,8 +99,16 @@ describe("serviceAccountCreateSchema", () => {
 // ─── serviceAccountUpdateSchema ─────────────────────────────
 
 describe("serviceAccountUpdateSchema", () => {
-  it("accepts an empty object (all fields optional)", () => {
-    expect(serviceAccountUpdateSchema.safeParse({}).success).toBe(true);
+  it("rejects an empty object (an update names at least one field)", () => {
+    expect(serviceAccountUpdateSchema.safeParse({}).success).toBe(false);
+  });
+
+  it("rejects an object whose only fields are undefined", () => {
+    expect(serviceAccountUpdateSchema.safeParse({ name: undefined, isActive: undefined }).success).toBe(false);
+  });
+
+  it("accepts a single-field rename", () => {
+    expect(serviceAccountUpdateSchema.safeParse({ name: "renamed" }).success).toBe(true);
   });
 
   it("accepts partial update with isActive=false", () => {
@@ -310,6 +318,11 @@ describe("team surface schemas (team-admin-service-accounts I2/I3, FR4)", () => 
   it("teamServiceAccountUpdateSchema refuses teamId and unknown fields", () => {
     expect(teamServiceAccountUpdateSchema.safeParse({ isActive: false }).success).toBe(true);
     expect(teamServiceAccountUpdateSchema.safeParse({ teamId: "11111111-1111-4111-8111-111111111111" }).success).toBe(false);
+  });
+
+  it("teamServiceAccountUpdateSchema rejects an empty object and accepts one field", () => {
+    expect(teamServiceAccountUpdateSchema.safeParse({}).success).toBe(false);
+    expect(teamServiceAccountUpdateSchema.safeParse({ description: null }).success).toBe(true);
   });
 
   it("saTeamTokenCreateSchema allows only vault:status and grants:read", () => {

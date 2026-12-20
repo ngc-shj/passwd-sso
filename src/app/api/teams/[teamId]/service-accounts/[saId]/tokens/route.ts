@@ -15,6 +15,7 @@ import { createRateLimiter } from "@/lib/security/rate-limit";
 import { MS_PER_HOUR } from "@/lib/constants/time";
 import { saTeamTokenCreateSchema } from "@/lib/validations/service-account";
 import { resolveTeamServiceAccountScope } from "@/lib/team/team-service-account-scope";
+import { teamSaManageReadKey, teamSaManageReadLimiter } from "@/lib/security/rate-limiters";
 import {
   clampTokenExpiry,
   findServiceAccountInScope,
@@ -46,9 +47,13 @@ async function handleGET(req: NextRequest, { params }: RouteContext) {
   }
   const resolved = await resolveTeamServiceAccountScope(session.user.id, teamId);
   if (resolved instanceof NextResponse) return resolved;
-  const { scope } = resolved;
+  const { actorUserId, scope } = resolved;
 
   if (!z.string().uuid().safeParse(saId).success) return notFound();
+
+  // The manage list's budget: one key across the team admins' SA reads.
+  const rl = await teamSaManageReadLimiter.check(teamSaManageReadKey(teamId, actorUserId));
+  if (!rl.allowed) return rateLimited(rl.retryAfterMs);
 
   const tokens = await withTenantRls(prisma, scope.tenantId, async (tx) =>
     (await findServiceAccountInScope(tx, scope, saId)) ? listServiceAccountTokens(tx, scope, saId) : null,

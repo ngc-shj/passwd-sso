@@ -8,6 +8,7 @@ import {
   hasTenantFootprint,
   mintSaToken,
   teamCapLockKey,
+  tenantDeleteServiceAccount,
   tenantRevokeServiceAccountToken,
 } from "@/lib/services/service-account-service";
 import { MS_PER_DAY } from "@/lib/constants/time";
@@ -147,5 +148,26 @@ describe("tenantRevokeServiceAccountToken", () => {
     const err = await tenantRevokeServiceAccountToken(tx, SCOPE, "sa1", "tok1").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ServiceAccountRefusal);
     expect((err as ServiceAccountRefusal).code).toBe("SA_TOKEN_ALREADY_REVOKED");
+  });
+});
+
+describe("tenantDeleteServiceAccount", () => {
+  const SCOPE = { kind: "tenant", tenantId: "t1" } as const;
+  const txWith = (count: number) => {
+    const deleteMany = vi.fn().mockResolvedValue({ count });
+    return { tx: { serviceAccount: { deleteMany } } as never, deleteMany };
+  };
+
+  it("deletes only the addressed SA of the actor's tenant", async () => {
+    const { tx, deleteMany } = txWith(1);
+    await tenantDeleteServiceAccount(tx, SCOPE, "sa1");
+    expect(deleteMany).toHaveBeenCalledWith({ where: { id: "sa1", tenantId: "t1" } });
+  });
+
+  it("refuses NOT_FOUND when the scoped delete removed no row", async () => {
+    const { tx } = txWith(0);
+    const err = await tenantDeleteServiceAccount(tx, SCOPE, "sa1").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ServiceAccountRefusal);
+    expect((err as ServiceAccountRefusal).code).toBe("NOT_FOUND");
   });
 });

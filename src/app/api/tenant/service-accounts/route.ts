@@ -55,6 +55,7 @@ async function handleGET(req: NextRequest) {
         description: true,
         identityType: true,
         isActive: true,
+        deactivatedVia: true,
         teamId: true,
         team: { select: { name: true, slug: true } },
         createdAt: true,

@@ -75,7 +75,7 @@ vi.mock("@/lib/prisma", () => ({
       findFirst: mockServiceAccountFindFirst,
       count: mockServiceAccountCount,
       update: mockServiceAccountUpdate,
-      delete: mockServiceAccountDelete,
+      deleteMany: mockServiceAccountDelete,
     },
     serviceAccountToken: {
       updateMany: mockServiceAccountTokenUpdateMany,
@@ -113,7 +113,7 @@ import { footholdGateCells } from "@/__tests__/helpers/foothold-gate-cells";
 import { TENANT_PERMISSION } from "@/lib/constants/auth/tenant-permission";
 
 const ACTOR = { tenantId: "tenant-1", role: "ADMIN" };
-const SA_ID = "sa-00000001";
+const SA_ID = "5a000000-0000-4000-8000-000000000001";
 
 const makeSA = (overrides: Record<string, unknown> = {}) => ({
   id: SA_ID,
@@ -161,6 +161,22 @@ describe("GET /api/tenant/service-accounts/[id]", () => {
       ecdhPublicKeyFingerprint: true,
       ecdhPublicKeyRegisteredAt: true,
     });
+  });
+
+  it("returns who deactivated the account (deactivatedVia)", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+    mockServiceAccountFindUnique.mockResolvedValue(makeSA({ isActive: false, deactivatedVia: "TEAM" }));
+
+    const res = await GET(
+      createRequest("GET", `http://localhost/api/tenant/service-accounts/${SA_ID}`),
+      createParams({ id: SA_ID }),
+    );
+    const { status, json } = await parseResponse(res);
+
+    expect(status).toBe(200);
+    expect(json.deactivatedVia).toBe("TEAM");
+    expect(mockServiceAccountFindUnique.mock.calls[0][0].select).toMatchObject({ deactivatedVia: true });
   });
 
   it("returns single service account", async () => {
@@ -553,7 +569,7 @@ describe("DELETE /api/tenant/service-accounts/[id]", () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockRequireTenantPermission.mockResolvedValue(ACTOR);
     arrangeRow();
-    mockServiceAccountDelete.mockResolvedValue({});
+    mockServiceAccountDelete.mockResolvedValue({ count: 1 });
 
     const req = createRequest(
       "DELETE",
@@ -620,5 +636,74 @@ describe("DELETE /api/tenant/service-accounts/[id]", () => {
     expect(status).toBe(403);
     expect(json.error).toBe("SESSION_STEP_UP_REQUIRED");
     expect(mockServiceAccountDelete).not.toHaveBeenCalled();
+  });
+});
+
+describe("tenant service account [id]: a non-uuid id", () => {
+  const BAD_ID = "not-a-uuid";
+  const url = `http://localhost/api/tenant/service-accounts/${BAD_ID}`;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+  });
+
+  it.each([
+    ["GET", () => GET(createRequest("GET", url), createParams({ id: BAD_ID }))],
+    ["PUT", () => PUT(createRequest("PUT", url, { body: { name: "x" } }), createParams({ id: BAD_ID }))],
+    ["DELETE", () => DELETE(createRequest("DELETE", url), createParams({ id: BAD_ID }))],
+  ])("%s answers 404 with no read, step-up or write", async (_method, call) => {
+    expect((await call()).status).toBe(404);
+    expect(mockServiceAccountFindUnique).not.toHaveBeenCalled();
+    expect(mockServiceAccountFindFirst).not.toHaveBeenCalled();
+    expect(mockRequireRecentSession).not.toHaveBeenCalled();
+    expect(mockServiceAccountUpdate).not.toHaveBeenCalled();
+    expect(mockServiceAccountDelete).not.toHaveBeenCalled();
+    expect(mockLogAudit).not.toHaveBeenCalled();
+  });
+});
+
+describe("PUT /api/tenant/service-accounts/[id]: an empty body", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+    arrangeRow();
+    mockServiceAccountUpdate.mockResolvedValue(makeSA());
+  });
+
+  const put = (body: Record<string, unknown>) =>
+    PUT(createRequest("PUT", `http://localhost/api/tenant/service-accounts/${SA_ID}`, { body }), createParams({ id: SA_ID }));
+
+  it("answers 400 with no write and no audit", async () => {
+    expect((await put({})).status).toBe(400);
+    expect(mockServiceAccountUpdate).not.toHaveBeenCalled();
+    expect(mockLogAudit).not.toHaveBeenCalled();
+  });
+
+  it("accepts a single-field body", async () => {
+    expect((await put({ description: null })).status).toBe(200);
+    expect(mockServiceAccountUpdate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("DELETE /api/tenant/service-accounts/[id]: deleted after the pre-read", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("answers 404 and writes no delete audit row when the scoped delete removes nothing", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+    arrangeRow();
+    mockServiceAccountDelete.mockResolvedValue({ count: 0 });
+
+    const res = await DELETE(
+      createRequest("DELETE", `http://localhost/api/tenant/service-accounts/${SA_ID}`),
+      createParams({ id: SA_ID }),
+    );
+
+    expect(res.status).toBe(404);
+    expect(mockServiceAccountDelete).toHaveBeenCalledTimes(1);
+    expect(mockLogAudit).not.toHaveBeenCalled();
   });
 });

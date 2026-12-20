@@ -18,7 +18,7 @@ Tier-2 (authorization / machine identity): team-managed service accounts, the te
 
 ### S1 — Policy on, create and use (scenario 1)
 
-1. Owner: Admin → Machine identity → Token policy → turn on "Let team admins manage their team's service accounts".
+1. Owner: Admin → Machine identity → Token policy → turn on "Allow Team Admins to Manage Team Service Accounts".
 2. OpsAdmin: Admin → Teams → Ops → Service accounts. Create `ops-backup`.
 3. Register a host key (`passwd-sso sa keygen`), issue a token with `grants:read`.
 4. In the Ops vault, grant the entry to `ops-backup` (paste the host fingerprint).

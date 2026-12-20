@@ -104,8 +104,8 @@ import { TENANT_PERMISSION } from "@/lib/constants/auth/tenant-permission";
 import { footholdGateCells } from "@/__tests__/helpers/foothold-gate-cells";
 
 const ACTOR = { tenantId: "tenant-1", role: "ADMIN" };
-const SA_ID = "sa-00000001";
-const TOKEN_ID = "tok-00000001";
+const SA_ID = "5a000000-0000-4000-8000-000000000001";
+const TOKEN_ID = "70000000-0000-4000-8000-000000000001";
 
 const makeToken = (overrides: Record<string, unknown> = {}) => ({
   id: TOKEN_ID,
@@ -709,5 +709,35 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
     const { status } = await parseResponse(res);
 
     expect(status).toBe(401);
+  });
+});
+
+describe("tenant service account tokens: a non-uuid id", () => {
+  const BAD_ID = "not-a-uuid";
+  const url = `http://localhost/api/tenant/service-accounts/${BAD_ID}/tokens`;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+  });
+
+  it.each([
+    ["GET", () => GET(createRequest("GET", url), createParams({ id: BAD_ID }))],
+    [
+      "POST",
+      () => POST(
+        createRequest("POST", url, { body: { name: "t", scope: ["vault:status"], expiresAt: new Date(Date.now() + 86_400_000).toISOString() } }),
+        createParams({ id: BAD_ID }),
+      ),
+    ],
+  ])("%s answers 404 with no read, step-up or write", async (_method, call) => {
+    expect((await call()).status).toBe(404);
+    expect(mockServiceAccountFindUnique).not.toHaveBeenCalled();
+    expect(mockServiceAccountTokenFindMany).not.toHaveBeenCalled();
+    expect(mockRequireRecentSession).not.toHaveBeenCalled();
+    expect(mockLockFootholdWriter).not.toHaveBeenCalled();
+    expect(mockServiceAccountTokenCreate).not.toHaveBeenCalled();
+    expect(mockLogAudit).not.toHaveBeenCalled();
   });
 });

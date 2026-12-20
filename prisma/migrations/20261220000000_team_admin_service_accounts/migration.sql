@@ -10,7 +10,9 @@ BEGIN;
 --    before 20261109162613 began recording creators; the guard trigger that
 --    keeps it from being set afterwards is created after the backfill. A
 --    BEFORE UPDATE trigger fills revoked_reason = MANUAL on a revocation that
---    names no reason (old pods during the rollout window).
+--    names no reason (old pods during the rollout window). A second one-time
+--    backfill revokes the TENANT tokens whose creator had already lost
+--    SERVICE_ACCOUNT_MANAGE in the token's tenant (D6: no revival on re-promotion).
 --  * service_accounts.deactivated_via (C5, D5) and the trigger that keeps it
 --    NULL while active and allows only a stricter source while inactive.
 --  * C9: a creator's tokens are revoked in the same transaction as the change
@@ -273,6 +275,62 @@ BEGIN
     GRANT EXECUTE ON FUNCTION public.tenant_role_grants_sa_manage("TenantRole") TO passwd_app;
   END IF;
 END $$;
+
+-- ---------------------------------------------------------------------------
+-- Backfill: revoke tenant-issued tokens whose creator already lost authority
+-- ---------------------------------------------------------------------------
+
+-- The C9 triggers below revoke on future role changes only. A TENANT token
+-- whose recorded creator holds no active tenant_members row in the token's
+-- tenant with a role that grants SERVICE_ACCOUNT_MANAGE (demoted, or departed)
+-- before this migration is refused at validation (C4), and would start working
+-- again if that user were re-promoted. D6 says re-promotion does not revive a
+-- token, so those tokens are revoked here, once, as CREATOR_AUTHORITY_LOST.
+-- NULL creators are left to C4 (creator_unrecorded, above).
+--
+-- service_account_tokens and tenant_members are under FORCE RLS and the RDS
+-- migrate role is NOSUPERUSER NOBYPASSRLS, so the block grants itself exactly
+-- those two tables, transaction-locally, and restores the previous settings, as
+-- the creator_unrecorded backfill does. The token guard allows a revocation,
+-- and the reason is named, so the reason fill does not apply.
+-- BEGIN BACKFILL sa-token-creator-authority-lost
+DO $$
+DECLARE
+  v_prev_rls text := current_setting('app.bypass_rls', true);
+  v_prev_tables text := current_setting('app.bypass_tables', true);
+  v_prev_purpose text := current_setting('app.bypass_purpose', true);
+  v_prev_tenant text := current_setting('app.tenant_id', true);
+  v_revoked integer;
+BEGIN
+  PERFORM set_config('app.bypass_rls', 'on', true);
+  PERFORM set_config('app.bypass_tables', 'service_account_tokens,tenant_members', true);
+  PERFORM set_config('app.bypass_purpose', 'system_maintenance', true);
+  PERFORM set_config('app.tenant_id', '00000000-0000-0000-0000-000000000000', true);
+
+  UPDATE service_account_tokens tok
+     SET revoked_at = now(), revoked_reason = 'CREATOR_AUTHORITY_LOST'
+   WHERE tok.issued_via = 'TENANT'
+     AND tok.revoked_at IS NULL
+     AND tok.created_by_id IS NOT NULL
+     AND tok.creator_unrecorded = false
+     AND NOT EXISTS (
+       SELECT 1
+         FROM tenant_members tm
+        WHERE tm.tenant_id = tok.tenant_id
+          AND tm.user_id = tok.created_by_id
+          AND tm.deactivated_at IS NULL
+          AND public.tenant_role_grants_sa_manage(tm.role)
+     );
+  GET DIAGNOSTICS v_revoked = ROW_COUNT;
+  RAISE NOTICE 'sa-token-creator-authority-lost backfill: % token(s) revoked as CREATOR_AUTHORITY_LOST', v_revoked;
+
+  PERFORM set_config('app.bypass_rls', COALESCE(v_prev_rls, ''), true);
+  PERFORM set_config('app.bypass_tables', COALESCE(v_prev_tables, ''), true);
+  PERFORM set_config('app.bypass_purpose', COALESCE(v_prev_purpose, ''), true);
+  PERFORM set_config('app.tenant_id', COALESCE(v_prev_tenant, ''), true);
+END
+$$;
+-- END BACKFILL sa-token-creator-authority-lost
 
 -- ---------------------------------------------------------------------------
 -- C9: revocation on authority loss

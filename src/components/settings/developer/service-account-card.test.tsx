@@ -1362,6 +1362,82 @@ describe("ServiceAccountCard", () => {
     expect(mockToast.error).not.toHaveBeenCalled();
   });
 
+  describe("edit body (tenant surface)", () => {
+    const TEAM_DEACTIVATED = {
+      id: "sa-team-off",
+      name: "paused-bot",
+      description: null,
+      isActive: false,
+      deactivatedVia: "TEAM",
+      createdAt: "2025-01-01T00:00:00Z",
+    };
+    const putBodies = () =>
+      mockFetch.mock.calls
+        .filter((c) => (c[1] as RequestInit | undefined)?.method === "PUT")
+        .map((c) => JSON.parse(String((c[1] as RequestInit).body)));
+
+    async function openEdit(name: string) {
+      const row = screen.getByText(name, { normalizer: (t) => t }).closest(".border") as HTMLElement;
+      await act(async () => {
+        fireEvent.click(within(row).getByRole("button", { name: "editServiceAccount" }));
+      });
+    }
+
+    it("shows a team deactivation's badge on the tenant list", async () => {
+      setupFetchAccounts([TEAM_DEACTIVATED]);
+      await act(async () => {
+        render(<ServiceAccountCard />);
+      });
+      await expandInactiveSection();
+      const row = screen.getByText("paused-bot").closest(".border") as HTMLElement;
+      expect(within(row).getByText("saDeactivatedViaTeam")).toBeInTheDocument();
+    });
+
+    it("renames a team-deactivated account without sending isActive", async () => {
+      setupFetchAccounts([TEAM_DEACTIVATED]);
+      await act(async () => {
+        render(<ServiceAccountCard />);
+      });
+      await expandInactiveSection();
+      await openEdit("paused-bot");
+      fireEvent.change(screen.getByDisplayValue("paused-bot"), { target: { value: "paused-bot-2" } });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "save" }));
+      });
+
+      expect(putBodies()).toEqual([{ name: "paused-bot-2" }]);
+    });
+
+    it("sends isActive alone for a toggle-only edit", async () => {
+      setupFetchAccounts([{ ...sampleAccounts[0], name: " padded ", description: "" }]);
+      await act(async () => {
+        render(<ServiceAccountCard />);
+      });
+      await waitFor(() => expect(screen.getByText(" padded ", { normalizer: (t) => t })).toBeInTheDocument());
+      await openEdit(" padded ");
+      fireEvent.click(screen.getByRole("switch"));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "save" }));
+      });
+
+      expect(putBodies()).toEqual([{ isActive: false }]);
+    });
+
+    it("offers no save, and sends nothing, when an edit is undone", async () => {
+      setupFetchAccounts([sampleAccounts[0]]);
+      await act(async () => {
+        render(<ServiceAccountCard />);
+      });
+      await waitFor(() => expect(screen.getByText("deploy-bot")).toBeInTheDocument());
+      await openEdit("deploy-bot");
+      fireEvent.click(screen.getByRole("switch"));
+      fireEvent.click(screen.getByRole("switch"));
+
+      expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
+      expect(putBodies()).toEqual([]);
+    });
+  });
+
   it("deletes SA — click delete, confirm in AlertDialog, verifies DELETE call", async () => {
     setupFetchAccounts();
 
@@ -1557,6 +1633,23 @@ describe("ServiceAccountCard team scope", () => {
       expect(JSON.parse(String((writes("PUT")[0][1] as RequestInit).body))).toEqual({ isActive: false });
     });
 
+    it("deactivates an account whose stored name is padded with exactly { isActive: false }", async () => {
+      setupTeam([account({ name: " padded ", description: "" })], { managementEnabled: false, write: () => reply({}) });
+      await renderTeam();
+      await waitFor(() => expect(screen.getByText(" padded ", { normalizer: (t) => t })).toBeInTheDocument());
+      await act(async () => {
+        fireEvent.click(within(screen.getByText(" padded ", { normalizer: (t) => t }).closest(".border") as HTMLElement)
+          .getByRole("button", { name: "editServiceAccount" }));
+      });
+      fireEvent.click(screen.getByRole("switch"));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "save" }));
+      });
+
+      expect(writes("PUT")).toHaveLength(1);
+      expect(JSON.parse(String((writes("PUT")[0][1] as RequestInit).body))).toEqual({ isActive: false });
+    });
+
     it("revokes a token on the team token path", async () => {
       setupTeam([ACTIVE], { managementEnabled: false, tokens: sampleTokens, write: () => reply({}) });
       await renderTeam();
@@ -1567,6 +1660,70 @@ describe("ServiceAccountCard team scope", () => {
       });
 
       expect(writes("DELETE")[0][0]).toBe(apiPath.teamServiceAccountTokenById(TEAM_ID, "sa-1", "tok-1"));
+    });
+  });
+
+  it("sends only the edited description of an account whose stored name is padded", async () => {
+    setupTeam([account({ name: " padded ", description: "" })], { write: () => reply({}) });
+    await renderTeam();
+    const nameNode = await screen.findByText(" padded ", { normalizer: (t) => t });
+    await act(async () => {
+      fireEvent.click(within(nameNode.closest(".border") as HTMLElement).getByRole("button", { name: "editServiceAccount" }));
+    });
+    fireEvent.change(screen.getByPlaceholderText("saDescriptionPlaceholder"), { target: { value: " nightly backup " } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "save" }));
+    });
+
+    expect(JSON.parse(String((writes("PUT")[0][1] as RequestInit).body))).toEqual({ description: "nightly backup" });
+  });
+
+  it("sends a real rename while management is on", async () => {
+    setupTeam([ACTIVE], { write: () => reply({}) });
+    await renderTeam();
+    await waitFor(() => expect(screen.getByText("ops-backup")).toBeInTheDocument());
+    await openEditOf("ops-backup");
+    fireEvent.change(screen.getByDisplayValue("ops-backup"), { target: { value: "ops-restore" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "save" }));
+    });
+
+    expect(JSON.parse(String((writes("PUT")[0][1] as RequestInit).body))).toEqual({ name: "ops-restore" });
+  });
+
+  describe("before the manage list has answered", () => {
+    it("offers no management control and no disabled notice while it loads", async () => {
+      mockFetch.mockImplementation(() => new Promise(() => {}));
+      await renderTeam();
+
+      expect(screen.queryByText("createServiceAccount")).not.toBeInTheDocument();
+      expect(screen.queryByText("saTeamManagementDisabledNotice")).not.toBeInTheDocument();
+      expect(screen.queryByText("saListLoadFailed")).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["answers an error", () => reply({ error: "INTERNAL_ERROR" }, 500)],
+      ["cannot be reached", () => Promise.reject(new Error("network"))],
+    ])("says the list could not be loaded, with no management control, when it %s", async (_case, failure) => {
+      mockFetch.mockImplementation(failure);
+      await renderTeam();
+
+      expect(await screen.findByText("saListLoadFailed")).toBeInTheDocument();
+      expect(screen.queryByText("createServiceAccount")).not.toBeInTheDocument();
+      expect(screen.queryByText("saTeamManagementDisabledNotice")).not.toBeInTheDocument();
+      expect(screen.queryByText("noServiceAccounts")).not.toBeInTheDocument();
+    });
+
+    it("leaves the tenant card as it was when its list fails", async () => {
+      mockFetch.mockImplementation((url: string) =>
+        url === API_PATH.TENANT_TEAMS ? reply(sampleTeams) : reply({ error: "INTERNAL_ERROR" }, 500),
+      );
+      await act(async () => {
+        render(<ServiceAccountCard />);
+      });
+
+      expect(await screen.findByText("createServiceAccount")).toBeInTheDocument();
+      expect(screen.queryByText("saListLoadFailed")).not.toBeInTheDocument();
     });
   });
 

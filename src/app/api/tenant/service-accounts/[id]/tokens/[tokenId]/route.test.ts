@@ -70,8 +70,8 @@ vi.mock("@/lib/auth/session/recent-current-auth-method", () => ({
 import { DELETE } from "@/app/api/tenant/service-accounts/[id]/tokens/[tokenId]/route";
 
 const ACTOR = { tenantId: "tenant-1", role: "ADMIN" };
-const SA_ID = "sa-00000001";
-const TOKEN_ID = "tok-00000001";
+const SA_ID = "5a000000-0000-4000-8000-000000000001";
+const TOKEN_ID = "70000000-0000-4000-8000-000000000001";
 
 const makeToken = (overrides: Record<string, unknown> = {}) => ({
   id: TOKEN_ID,
@@ -226,5 +226,29 @@ describe("DELETE /api/tenant/service-accounts/[id]/tokens/[tokenId]", () => {
     expect(status).toBe(403);
     expect(json.error).toBe("SESSION_STEP_UP_REQUIRED");
     expect(mockServiceAccountTokenUpdateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("DELETE /api/tenant/service-accounts/[id]/tokens/[tokenId]: a non-uuid id", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+  });
+
+  it.each([
+    ["id", { id: "not-a-uuid", tokenId: TOKEN_ID }],
+    ["tokenId", { id: SA_ID, tokenId: "not-a-uuid" }],
+  ])("a non-uuid %s answers 404 with no read, step-up or write", async (_param, ids) => {
+    const res = await DELETE(
+      createRequest("DELETE", `http://localhost/api/tenant/service-accounts/${ids.id}/tokens/${ids.tokenId}`),
+      createParams(ids),
+    );
+    expect(res.status).toBe(404);
+    expect(mockServiceAccountFindUnique).not.toHaveBeenCalled();
+    expect(mockServiceAccountTokenFindUnique).not.toHaveBeenCalled();
+    expect(mockRequireRecentSession).not.toHaveBeenCalled();
+    expect(mockServiceAccountTokenUpdateMany).not.toHaveBeenCalled();
+    expect(mockLogAudit).not.toHaveBeenCalled();
   });
 });

@@ -9,8 +9,9 @@ import { parseBody } from "@/lib/http/parse-body";
 import { handleAuthError, rateLimited, unauthorized } from "@/lib/http/api-response";
 import { requireRecentCurrentAuthMethod } from "@/lib/auth/session/recent-current-auth-method";
 import { createRateLimiter } from "@/lib/security/rate-limit";
+import { teamSaManageReadKey, teamSaManageReadLimiter } from "@/lib/security/rate-limiters";
 import { checkRateLimitOrFail } from "@/lib/security/rate-limit-audit";
-import { MS_PER_HOUR, MS_PER_MINUTE } from "@/lib/constants/time";
+import { MS_PER_HOUR } from "@/lib/constants/time";
 import { teamServiceAccountCreateSchema } from "@/lib/validations/service-account";
 import { resolveTeamServiceAccountScope } from "@/lib/team/team-service-account-scope";
 import { listTeamServiceAccounts, teamCreateServiceAccount } from "@/lib/services/service-account-service";
@@ -26,11 +27,6 @@ const teamSaCreateLimiter = createRateLimiter({
   windowMs: MS_PER_HOUR,
   max: 10,
   failClosedOnRedisError: true,
-});
-
-const teamSaManageReadLimiter = createRateLimiter({
-  windowMs: MS_PER_MINUTE,
-  max: 60,
 });
 
 // GET /api/teams/[teamId]/service-accounts/manage
@@ -50,7 +46,7 @@ async function handleGET(req: NextRequest, { params }: RouteContext) {
   if (resolved instanceof NextResponse) return resolved;
   const { actorUserId, scope } = resolved;
 
-  const rl = await teamSaManageReadLimiter.check(`rl:team_sa_manage_read:${teamId}:${actorUserId}`);
+  const rl = await teamSaManageReadLimiter.check(teamSaManageReadKey(teamId, actorUserId));
   if (!rl.allowed) return rateLimited(rl.retryAfterMs);
 
   const { managementEnabled, rows } = await withTenantRls(prisma, scope.tenantId, async (tx) => {

@@ -266,6 +266,7 @@
   "saKeyRegisterFailed": "Failed to register the public key",
   "saKeyClearFailed": "Failed to clear the public key",
   "saKeyLoadFailed": "Failed to load the public key",
+  "saListLoadFailed": "Failed to load service accounts.",
   "saReactivateNote": "Grants that were paused while this account was inactive resume being served as soon as it is reactivated.",
   "saReactivateNoteCount": "{count, plural, =0 {No paused grants resume when this account is reactivated.} one {# paused grant resumes being served as soon as this account is reactivated.} other {# paused grants resume being served as soon as this account is reactivated.}}"
 }

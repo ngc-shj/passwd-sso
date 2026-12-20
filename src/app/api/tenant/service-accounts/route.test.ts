@@ -202,6 +202,19 @@ describe("GET /api/tenant/service-accounts", () => {
     expect(json[0]).toMatchObject({ teamId: TEAM_ID, team: { name: "Ops", slug: "ops" } });
   });
 
+  it("returns who deactivated each account, so a team deactivation is labelled", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+    mockServiceAccountFindMany.mockResolvedValue([{ ...makeListRow(), isActive: false, deactivatedVia: "TEAM" }]);
+    mockUserFindMany.mockResolvedValue([]);
+
+    const res = await GET(createRequest("GET", "http://localhost/api/tenant/service-accounts"));
+    const { json } = await parseResponse(res);
+
+    expect(mockServiceAccountFindMany.mock.calls[0][0].select).toMatchObject({ deactivatedVia: true });
+    expect(json[0].deactivatedVia).toBe("TEAM");
+  });
+
   it("returns 401 for unauthenticated users", async () => {
     mockAuth.mockResolvedValue(null);
 

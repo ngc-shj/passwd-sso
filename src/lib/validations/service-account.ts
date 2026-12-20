@@ -15,17 +15,26 @@ export const serviceAccountCreateSchema = z.object({
   teamId: z.string().uuid().optional(),
 });
 
-export const serviceAccountUpdateSchema = z.object({
+const serviceAccountUpdateFields = z.object({
   name: z.string().min(1).max(NAME_MAX_LENGTH).optional(),
   description: z.string().max(1000).nullable().optional(),
   isActive: z.boolean().optional(),
 });
 
+// An update names at least one field: an empty body would write nothing yet
+// be audited as an update.
+const namesAField = (input: Record<string, unknown>) => Object.values(input).some((v) => v !== undefined);
+const NO_FIELD_MESSAGE = "At least one of name, description or isActive is required";
+
+export const serviceAccountUpdateSchema = serviceAccountUpdateFields.refine(namesAField, { message: NO_FIELD_MESSAGE });
+
 // Team surface (team-admin-service-accounts plan C2 I2/I3): strict, and no
 // `teamId` — the service binds the SA to the addressed team.
 export const teamServiceAccountCreateSchema = serviceAccountCreateSchema.omit({ teamId: true }).strict();
 
-export const teamServiceAccountUpdateSchema = serviceAccountUpdateSchema.strict();
+export const teamServiceAccountUpdateSchema = serviceAccountUpdateFields
+  .strict()
+  .refine(namesAField, { message: NO_FIELD_MESSAGE });
 
 // ─── Service Account Token ────────────────────────────────
 
