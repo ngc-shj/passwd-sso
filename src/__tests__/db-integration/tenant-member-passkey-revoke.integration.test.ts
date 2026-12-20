@@ -438,15 +438,19 @@ describe("tenant admin revokes a member's passkey — real-DB integration", () =
     return id;
   }
 
-  /** A token on `sa` (in `tenant`); returns its id and plaintext. */
+  /**
+   * A token on `sa` (in `tenant`); returns its id and plaintext. A NULL
+   * `creator` is a token minted after creators began to be recorded
+   * (creator_unrecorded false), not a legacy one.
+   */
   async function saToken(sa: string, creator: string | null, tenant = tenantId, state: Liveness | "expired" = "live"): Promise<{ id: string; plaintext: string }> {
     const id = randomUUID();
     const plaintext = `sa_${hex()}`;
     await sql(
-      `INSERT INTO service_account_tokens (id, service_account_id, tenant_id, token_hash, prefix, name, scope, expires_at, revoked_at, created_by_id, created_at)
+      `INSERT INTO service_account_tokens (id, service_account_id, tenant_id, token_hash, prefix, name, scope, expires_at, revoked_at, created_by_id, creator_unrecorded, created_at)
        VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, 'passwords:read',
                CASE WHEN $7 = 'expired' THEN now() - interval '1 day' ELSE now() + interval '1 day' END,
-               CASE WHEN $7 = 'dead' THEN now() - interval '1 hour' ELSE NULL END, $8::uuid, now())`,
+               CASE WHEN $7 = 'dead' THEN now() - interval '1 hour' ELSE NULL END, $8::uuid, false, now())`,
       id, sa, tenant, hashToken(plaintext), plaintext.slice(0, 7), `tok-${id.slice(0, 8)}`, state, creator,
     );
     return { id, plaintext };
@@ -1193,8 +1197,8 @@ describe("tenant admin revokes a member's passkey — real-DB integration", () =
     );
     // One live token on each service account (revoked with it), and the
     // member's tokens on a bystander's service account (named themselves).
-    const saTokenSql = `INSERT INTO service_account_tokens (id, service_account_id, tenant_id, token_hash, prefix, name, scope, expires_at, created_by_id, created_at)
-       SELECT gen_random_uuid(), sa, $1::uuid, ${hash}, 'sa_xxxx', 'tok', 'passwords:read', now() + interval '1 day', $2::uuid, now()`;
+    const saTokenSql = `INSERT INTO service_account_tokens (id, service_account_id, tenant_id, token_hash, prefix, name, scope, expires_at, created_by_id, creator_unrecorded, created_at)
+       SELECT gen_random_uuid(), sa, $1::uuid, ${hash}, 'sa_xxxx', 'tok', 'passwords:read', now() + interval '1 day', $2::uuid, false, now()`;
     await sql(`${saTokenSql} FROM unnest($3::uuid[]) sa`, tenantId, bystander, saIds);
     const bystanderSa = await serviceAccount(bystander);
     const saTokenIds = await ids(`${saTokenSql} FROM (SELECT $3::uuid AS sa, generate_series(1, $4::int)) s RETURNING id`, tenantId, target, bystanderSa, n);

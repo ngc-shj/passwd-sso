@@ -57,13 +57,14 @@ describe("composite FK: service-account tenant boundary", () => {
     await ctx.cleanup();
   });
 
+  /** A NULL-creator token minted after creators began to be recorded (creator_unrecorded false); only its tenant FK matters here. */
   async function insertSaToken(tenantId: string): Promise<void> {
     await ctx.su.prisma.$transaction(async (tx) => {
       await setBypassRlsGucs(tx);
       await tx.$executeRawUnsafe(
         `INSERT INTO service_account_tokens
-           (id, service_account_id, tenant_id, token_hash, prefix, name, scope, expires_at, created_at)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, now() + interval '1 hour', now())`,
+           (id, service_account_id, tenant_id, token_hash, prefix, name, scope, expires_at, creator_unrecorded, created_at)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, now() + interval '1 hour', false, now())`,
         randomUUID(),
         saId,
         tenantId,

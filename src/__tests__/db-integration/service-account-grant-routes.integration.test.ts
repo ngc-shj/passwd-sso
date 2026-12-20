@@ -11,6 +11,9 @@
  * - C5: the entry-lock race (grant POST parked behind a rekey holding the entry,
  *   then 409 SA_GRANT_STALE_INPUT, no row) with its uncontended control.
  * - C3: the public-key PUT's invalidatedGrantCount against the real trigger (T15).
+ * - I1 (team-admin-service-accounts-plan.md): an SA bound to another team of
+ *   the tenant cannot be granted an entry, and a grant is neither listed nor
+ *   revoked under another team's URL; each with its own-team allow pair.
  * - C6: a failing audit insert makes the SA fetch answer 5xx with no ciphertext,
  *   for the live (SA_ENTRY_GRANT_ACCESS) and refused (SA_ENTRY_GRANT_ACCESS_REFUSED)
  *   arms, each with a successful-fetch control that leaves exactly one row.
@@ -350,6 +353,62 @@ describe("service-account grant routes — real-DB integration", () => {
         params: Promise.resolve({ teamId: f.teamId }),
       });
       expect(((await list.json()) as { grants: unknown[] }).grants).toEqual([]);
+    });
+  });
+
+  describe("I1: the grant routes stay within the addressed team", () => {
+    /** A second team of the same tenant, the admin its OWNER holding key 2, with an SA bound to it. */
+    async function otherTeam(f: Fx): Promise<{ teamId: string; saId: string }> {
+      const teamId = randomUUID();
+      await sql(
+        `INSERT INTO teams (id, tenant_id, name, slug, team_key_version, created_at, updated_at)
+         VALUES ($1::uuid, $2::uuid, $3, $3, 2, now(), now())`,
+        teamId, f.t, `team-${teamId.slice(0, 8)}`,
+      );
+      await sql(
+        `INSERT INTO team_members (id, team_id, user_id, tenant_id, role, scim_managed, scim_approval_pending, key_distributed, created_at, updated_at)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'OWNER'::"TeamRole", false, false, true, now() - interval '2 hours', now())`,
+        randomUUID(), teamId, f.admin, f.t,
+      );
+      await seedKey({ t: f.t, teamId }, f.admin, 2);
+      return { teamId, saId: await serviceAccount(f.t, f.admin, teamId, f.publicJwk, f.fp) };
+    }
+
+    it("a grant POST naming another team's SA is refused with no row; the own team's SA is granted", async () => {
+      const f = await fixture();
+      const other = await otherTeam(f);
+      const e = await entry(f);
+      const row = await entryRow(e);
+
+      const res = await grant(f, e, row.item_key_id!, { saId: other.saId });
+      expect(res.status).toBe(404);
+      expect(await grantRows(e)).toEqual([]);
+
+      expect((await grant(f, e, row.item_key_id!)).status).toBe(201);
+    });
+
+    it("another team's URL neither lists nor revokes a grant; the own team's URL does both", async () => {
+      const f = await fixture();
+      const other = await otherTeam(f);
+      const e = await entry(f);
+      const id = await liveGrant(f, e);
+      as(f.admin);
+
+      const listOf = async (teamId: string) =>
+        ((await (await teamGrantsGet(jsonRequest(`http://localhost/api/teams/${teamId}/sa-grants`, "GET"), {
+          params: Promise.resolve({ teamId }),
+        })).json()) as { grants: { id: string }[] }).grants.map((g) => g.id);
+      expect(await listOf(other.teamId)).toEqual([]);
+      expect(await listOf(f.teamId)).toEqual([id]);
+
+      const revoke = (teamId: string) =>
+        grantDelete(jsonRequest(`http://localhost/api/teams/${teamId}/passwords/${e}/sa-grants/${id}`, "DELETE"), {
+          params: Promise.resolve({ teamId, id: e, grantId: id }),
+        });
+      expect((await revoke(other.teamId)).status).toBe(404);
+      expect(await grantRows(e)).toHaveLength(1);
+      expect((await revoke(f.teamId)).status).toBe(204);
+      expect(await grantRows(e)).toEqual([]);
     });
   });
 

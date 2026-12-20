@@ -18,6 +18,19 @@
  * - D2: a key PUT by an actor whose team key is pending is refused
  *   SA_TEAM_KEY_REQUIRED and the key is unchanged.
  * - FR3: another team's SA answers 404.
+ * - B5 cells:
+ *   - I1: the SA, token and key routes answer 404 for another team's SA, and a
+ *     token addressed under another SA (same team or across teams) is not
+ *     revoked; each with an own-team allow pair;
+ *   - D2: a key held at an old version, produced by the real departure,
+ *     rotate-key and return, is refused SA_TEAM_KEY_REQUIRED; after confirm-key
+ *     distributes the current version the PUT and DELETE go through;
+ *   - D3: a team member with no tenant row in the team's tenant is refused, and
+ *     only the team's tenant policy decides when the session's tenant differs;
+ *   - D1: an expired TENANT token and an access request in each status are a
+ *     footprint; a tenant reactivation of a TEAM-deactivated SA is allowed;
+ *   - C7: every team mutation writes a TEAM-scoped outbox row naming the team;
+ *     the tenant surface stays tenant-scoped.
  *
  * Production routes run on the app role under FORCE RLS; only auth, step-up,
  * rate limits and the team network policy are mocked. Audit rows are read from
@@ -30,7 +43,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } 
 import { randomBytes, randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import type { Prisma } from "@prisma/client";
-import { assertRlsApplies, createTestContext, setBypassRlsGucs, type TestContext } from "./helpers";
+import { assertRlsApplies, createTestContext, recipientKey, setBypassRlsGucs, type TestContext } from "./helpers";
 import { requestWithSession, seedSession } from "./session-request";
 
 const mockAuth = vi.fn();
@@ -51,13 +64,19 @@ import { GET as manageGet, POST as managePost } from "@/app/api/teams/[teamId]/s
 import { GET as teamSaGet, PUT as teamSaPut, DELETE as teamSaDelete } from "@/app/api/teams/[teamId]/service-accounts/[saId]/route";
 import { POST as teamTokenPost } from "@/app/api/teams/[teamId]/service-accounts/[saId]/tokens/route";
 import { DELETE as teamTokenDelete } from "@/app/api/teams/[teamId]/service-accounts/[saId]/tokens/[tokenId]/route";
-import { PUT as teamKeyPut } from "@/app/api/teams/[teamId]/service-accounts/[saId]/public-key/route";
+import { PUT as teamKeyPut, DELETE as teamKeyDelete } from "@/app/api/teams/[teamId]/service-accounts/[saId]/public-key/route";
+import { GET as teamTokensGet } from "@/app/api/teams/[teamId]/service-accounts/[saId]/tokens/route";
+import { POST as rotateKey } from "@/app/api/teams/[teamId]/rotate-key/route";
+import { POST as confirmKey } from "@/app/api/teams/[teamId]/members/[memberId]/confirm-key/route";
 import { PUT as tenantSaPut } from "@/app/api/tenant/service-accounts/[id]/route";
+import { departFromTenant, returnToTenant } from "@/lib/team/team-departure";
+import { SYSTEM_ACTOR_ID } from "@/lib/constants/app";
+
 import { prisma } from "@/lib/prisma";
 import { withTenantRls } from "@/lib/tenant-rls";
 import { containMemberInTx, toContainmentRequest } from "@/lib/tenant/member-containment";
 import { hashToken } from "@/lib/crypto/crypto-server";
-import { AUDIT_ACTION } from "@/lib/constants/audit/audit";
+import { ACTOR_TYPE, AUDIT_ACTION } from "@/lib/constants/audit/audit";
 
 const hex = (n: number) => randomBytes(n).toString("hex");
 const BASE = "http://localhost";
@@ -108,12 +127,14 @@ describe("team service-account routes — real-DB integration", () => {
     return id;
   }
 
-  async function teamMember(f: { tenantId: string; teamId: string }, userId: string, role: string, keyDistributed = true) {
+  async function teamMember(f: { tenantId: string; teamId: string }, userId: string, role: string, keyDistributed = true): Promise<string> {
+    const rowId = randomUUID();
     await sql(
       `INSERT INTO team_members (id, team_id, user_id, tenant_id, role, key_distributed, created_at, updated_at)
        VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::"TeamRole", $6, now() - interval '2 hours', now())`,
-      randomUUID(), f.teamId, userId, f.tenantId, role, keyDistributed,
+      rowId, f.teamId, userId, f.tenantId, role, keyDistributed,
     );
+    return rowId;
   }
 
   async function newTeam(tenantId: string): Promise<string> {
@@ -152,16 +173,24 @@ describe("team service-account routes — real-DB integration", () => {
     return id;
   }
 
-  async function token(f: Fx, saId: string, o: { issuedVia: "TENANT" | "TEAM"; revoked?: boolean; creator?: string }): Promise<string> {
+  async function token(
+    f: Fx, saId: string, o: { issuedVia: "TENANT" | "TEAM"; revoked?: boolean; expired?: boolean; creator?: string },
+  ): Promise<string> {
     const id = randomUUID();
     await sql(
       `INSERT INTO service_account_tokens (id, service_account_id, tenant_id, token_hash, prefix, name, scope, expires_at,
          revoked_at, created_by_id, issued_via, created_at)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'sa_abcd', 'tok', 'grants:read', now() + interval '30 days',
-         CASE WHEN $5 THEN now() ELSE NULL END, $6::uuid, $7::"SaTokenIssuer", now())`,
-      id, saId, f.tenantId, hashToken(`sa_${hex(24)}`), o.revoked ?? false, o.creator ?? f.actor, o.issuedVia,
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'sa_abcd', 'tok', 'grants:read',
+         CASE WHEN $8 THEN now() - interval '1 day' ELSE now() + interval '30 days' END,
+         CASE WHEN $5 THEN now() ELSE NULL END, $6::uuid, $7::"SaTokenIssuer", now() - interval '2 days')`,
+      id, saId, f.tenantId, hashToken(`sa_${hex(24)}`), o.revoked ?? false, o.creator ?? f.actor, o.issuedVia, o.expired ?? false,
     );
     return id;
+  }
+
+  async function tokenRevoked(id: string): Promise<boolean> {
+    const [row] = await sql<{ revoked: boolean }>(`SELECT revoked_at IS NOT NULL AS revoked FROM service_account_tokens WHERE id = $1::uuid`, id);
+    return row.revoked;
   }
 
   async function saState(id: string): Promise<{ is_active: boolean; via: string | null; team_id: string | null } | undefined> {
@@ -194,6 +223,36 @@ describe("team service-account routes — real-DB integration", () => {
 
   const del = (f: Fx, saId: string) =>
     teamSaDelete(teamReq(f, `/${saId}`, "DELETE"), { params: Promise.resolve({ teamId: f.teamId, saId }) });
+
+  const create = (f: Fx, name = `sa-${randomUUID().slice(0, 8)}`) =>
+    managePost(teamReq(f, "/manage", "POST", { name }), { params: Promise.resolve({ teamId: f.teamId }) });
+
+  const revokeToken = (f: Fx, saId: string, tokenId: string) =>
+    teamTokenDelete(teamReq(f, `/${saId}/tokens/${tokenId}`, "DELETE"), {
+      params: Promise.resolve({ teamId: f.teamId, saId, tokenId }),
+    });
+
+  const mintToken = (f: Fx, saId: string) =>
+    teamTokenPost(teamReq(f, `/${saId}/tokens`, "POST", {
+      name: "ci", scope: ["grants:read"], expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+    }), { params: Promise.resolve({ teamId: f.teamId, saId }) });
+
+  async function keyPut(f: Fx, saId: string) {
+    const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+    const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+    return teamKeyPut(
+      teamReq(f, `/${saId}/public-key`, "PUT", { publicKeyJwk: JSON.stringify({ kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y }) }),
+      { params: Promise.resolve({ teamId: f.teamId, saId }) },
+    );
+  }
+
+  const keyDelete = (f: Fx, saId: string) =>
+    teamKeyDelete(teamReq(f, `/${saId}/public-key`, "DELETE"), { params: Promise.resolve({ teamId: f.teamId, saId }) });
+
+  async function fingerprintOf(saId: string): Promise<string | null> {
+    const [row] = await sql<{ fp: string | null }>(`SELECT ecdh_public_key_fingerprint AS fp FROM service_accounts WHERE id = $1::uuid`, saId);
+    return row.fp;
+  }
 
   async function tenantPut(f: Fx, saId: string, body: unknown) {
     const cookie = await seedSession(ctx, f.owner, f.tenantId);
@@ -401,5 +460,213 @@ describe("team service-account routes — real-DB integration", () => {
     expect((await put(f, foreign, { isActive: false })).status).toBe(404);
     expect(await saState(foreign)).toMatchObject({ is_active: true });
     expect((await get(own)).status).toBe(200);
+  });
+  // ── I1 (B5) ──────────────────────────────────────────────────
+
+  it("I1: the token and key routes and the SA DELETE answer 404 for another team's SA and change nothing; the own team's SA allows", async () => {
+    const f = await fixture();
+    const foreign = await serviceAccount(f, { teamId: await newTeam(f.tenantId) });
+    const own = await serviceAccount(f);
+
+    const list = (saId: string) => teamTokensGet(teamReq(f, `/${saId}/tokens`, "GET"), { params: Promise.resolve({ teamId: f.teamId, saId }) });
+    expect((await list(foreign)).status).toBe(404);
+    expect((await mintToken(f, foreign)).status).toBe(404);
+    expect(await sql(`SELECT 1 FROM service_account_tokens WHERE service_account_id = $1::uuid`, foreign)).toEqual([]);
+    expect((await keyPut(f, foreign)).status).toBe(404);
+    expect((await keyDelete(f, foreign)).status).toBe(404);
+    expect(await fingerprintOf(foreign)).toBeNull();
+    expect((await del(f, foreign)).status).toBe(404);
+    expect(await saState(foreign)).toMatchObject({ is_active: true });
+
+    expect((await list(own)).status).toBe(200);
+    expect((await mintToken(f, own)).status).toBe(201);
+    expect((await keyPut(f, own)).status).toBe(200);
+    expect(await fingerprintOf(own)).not.toBeNull();
+    expect((await keyDelete(f, own)).status).toBe(200);
+    expect((await del(f, own)).status).toBe(200);
+  });
+
+  it("I1: a token of SA B addressed under SA A, in the same team and across teams, is not revoked; under SA B it is", async () => {
+    const f = await fixture();
+    const a = await serviceAccount(f);
+    const b = await serviceAccount(f);
+    const foreign = await serviceAccount(f, { teamId: await newTeam(f.tenantId) });
+    const tokB = await token(f, b, { issuedVia: "TEAM" });
+    const tokForeign = await token(f, foreign, { issuedVia: "TEAM" });
+
+    expect((await revokeToken(f, a, tokB)).status).toBe(404);
+    expect((await revokeToken(f, a, tokForeign)).status).toBe(404);
+    expect((await revokeToken(f, foreign, tokForeign)).status).toBe(404);
+    expect(await tokenRevoked(tokB)).toBe(false);
+    expect(await tokenRevoked(tokForeign)).toBe(false);
+
+    expect((await revokeToken(f, b, tokB)).status).toBe(200);
+    expect(await tokenRevoked(tokB)).toBe(true);
+  });
+
+  // ── D2 (B5) ──────────────────────────────────────────────────
+
+  it("D2: a key left at an old version by the real rotate-key is refused; after confirm-key the PUT and DELETE go through", async () => {
+    const f = await fixture();
+    const sa = await serviceAccount(f);
+    const actorRow = (await sql<{ id: string }>(`SELECT id FROM team_members WHERE team_id = $1::uuid AND user_id = $2::uuid`, f.teamId, f.actor))[0].id;
+    await teamMember(f, f.owner, "OWNER");
+    const keyBody = async (userId: string) => ({
+      encryptedTeamKey: hex(32), teamKeyIv: hex(12), teamKeyAuthTag: hex(16), ephemeralPublicKey: hex(32), hkdfSalt: hex(32),
+      keyVersion: 2, wrapVersion: 1, recipientKeyFingerprint: (await recipientKey(ctx.su, userId)).fingerprint,
+    });
+    const actorSystem = { actor: { userId: SYSTEM_ACTOR_ID, actorType: ACTOR_TYPE.SYSTEM } };
+    const ownerCookie = await seedSession(ctx, f.owner, f.tenantId);
+    const asOwner = (path: string, body: unknown) => {
+      mockAuth.mockResolvedValue({ user: { id: f.owner } });
+      return requestWithSession(ownerCookie, `${BASE}/api/teams/${f.teamId}${path}`, { method: "POST", body });
+    };
+
+    // The actor leaves, the team rotates without them, and they return holding version 1 only.
+    await withTenantRls(prisma, f.tenantId, (tx) => departFromTenant(tx, f.tenantId, [f.actor], actorSystem));
+    const rotated = await rotateKey(asOwner("/rotate-key", { newTeamKeyVersion: 2, entries: [], memberKeys: [{ userId: f.owner, ...(await keyBody(f.owner)) }] }), {
+      params: Promise.resolve({ teamId: f.teamId }),
+    });
+    expect(rotated.status, await rotated.clone().text()).toBe(200);
+    await withTenantRls(prisma, f.tenantId, (tx) => returnToTenant(tx, f.tenantId, [f.actor], actorSystem));
+    f.cookie = await seedSession(ctx, f.actor, f.tenantId);
+
+    const refused = await keyPut(f, sa);
+    expect(refused.status).toBe(403);
+    expect((await refused.json()).error).toBe("SA_TEAM_KEY_REQUIRED");
+    expect(await fingerprintOf(sa)).toBeNull();
+
+    const confirmed = await confirmKey(asOwner(`/members/${actorRow}/confirm-key`, await keyBody(f.actor)), {
+      params: Promise.resolve({ teamId: f.teamId, memberId: actorRow }),
+    });
+    expect(confirmed.status, await confirmed.clone().text()).toBe(200);
+    expect((await keyPut(f, sa)).status).toBe(200);
+    expect(await fingerprintOf(sa)).not.toBeNull();
+    expect((await keyDelete(f, sa)).status).toBe(200);
+    expect(await fingerprintOf(sa)).toBeNull();
+  });
+
+  // ── D3 (B5) ──────────────────────────────────────────────────
+
+  it("D3: a team ADMIN with no tenant row in the team's tenant is refused 403 with no row; with an active row there the create goes through", async () => {
+    const f = await fixture();
+    const elsewhere = await ctx.createTenant();
+    cellTenants.push(elsewhere);
+    const guest = await tenantUser(elsewhere, "MEMBER");
+    await teamMember(f, guest, "ADMIN");
+    const guestFx = { ...f, actor: guest, cookie: await seedSession(ctx, guest, elsewhere) };
+
+    const refused = await create(guestFx, "guest-sa");
+    expect(refused.status).toBe(403);
+    expect(await sql(`SELECT 1 FROM service_accounts WHERE tenant_id = $1::uuid AND name = 'guest-sa'`, f.tenantId)).toEqual([]);
+
+    // Allow pair: moved to the team's tenant (one active tenant row per user, the
+    // user's active tenant and a session there, which the session row's RLS needs).
+    await sql(`UPDATE tenant_members SET deactivated_at = now() WHERE tenant_id = $1::uuid AND user_id = $2::uuid`, elsewhere, guest);
+    await sql(
+      `INSERT INTO tenant_members (id, tenant_id, user_id, role, created_at, updated_at) VALUES ($1::uuid, $2::uuid, $3::uuid, 'MEMBER', now(), now())`,
+      randomUUID(), f.tenantId, guest,
+    );
+    await sql(`UPDATE users SET tenant_id = $2::uuid WHERE id = $1::uuid`, guest, f.tenantId);
+    guestFx.cookie = await seedSession(ctx, guest, f.tenantId);
+    expect((await create(guestFx, "guest-sa")).status).toBe(201);
+  });
+
+  it.each([
+    { team: false, other: true, status: 403 },
+    { team: true, other: false, status: 201 },
+  ])("D3: the team's tenant policy ($team) decides, not that of the actor's other tenant ($other)", async ({ team, other, status }) => {
+    const f = await fixture({ policy: team });
+    const otherTenant = await ctx.createTenant();
+    cellTenants.push(otherTenant);
+    await sql(`UPDATE tenants SET allow_team_service_account_management = $2 WHERE id = $1::uuid`, otherTenant, other);
+    // The actor's row in another tenant, which they left: one active tenant row per
+    // user, and the session's RLS (a write needs a session in the team's tenant)
+    // make the team's tenant their active one (D-B5-3).
+    await sql(
+      `INSERT INTO tenant_members (id, tenant_id, user_id, role, deactivated_at, created_at, updated_at)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, 'ADMIN', now() - interval '3 hours', now() - interval '1 day', now())`,
+      randomUUID(), otherTenant, f.actor,
+    );
+
+    const res = await create(f);
+    expect(res.status).toBe(status);
+    if (status === 403) expect((await res.json()).error).toBe("SA_TEAM_MANAGEMENT_DISABLED");
+  });
+
+  // ── D1 / D5 (B5) ─────────────────────────────────────────────
+
+  it("D1: an expired TENANT token is a footprint for reactivate and delete", async () => {
+    const f = await fixture();
+    const sa = await serviceAccount(f, { isActive: false, via: "TEAM" });
+    await token(f, sa, { issuedVia: "TENANT", expired: true, creator: f.owner });
+    for (const res of [await put(f, sa, { isActive: true }), await del(f, sa)]) {
+      expect(res.status).toBe(403);
+      expect((await res.json()).error).toBe("SA_TENANT_FOOTPRINT");
+    }
+    expect(await saState(sa)).toMatchObject({ is_active: false, via: "TEAM" });
+  });
+
+  it.each(["PENDING", "APPROVED", "DENIED", "EXPIRED"])("D1: an access request in status %s is a footprint for reactivate and delete", async (status) => {
+    const f = await fixture();
+    const sa = await serviceAccount(f, { isActive: false, via: "TEAM" });
+    await sql(
+      `INSERT INTO access_requests (id, tenant_id, service_account_id, requested_scope, status, requester_user_id, expires_at, created_at)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, 'passwords:read', $4::"AccessRequestStatus", $5::uuid, now() + interval '1 hour', now())`,
+      randomUUID(), f.tenantId, sa, status, f.owner,
+    );
+    for (const res of [await put(f, sa, { isActive: true }), await del(f, sa)]) {
+      expect(res.status).toBe(403);
+      expect((await res.json()).error).toBe("SA_TENANT_FOOTPRINT");
+    }
+    expect(await saState(sa)).toMatchObject({ is_active: false, via: "TEAM" });
+  });
+
+  it("D5: a tenant reactivation of a TEAM-deactivated SA is allowed and clears the source", async () => {
+    const f = await fixture();
+    const sa = await serviceAccount(f, { isActive: false, via: "TEAM" });
+    expect((await tenantPut(f, sa, { isActive: true })).status).toBe(200);
+    expect(await saState(sa)).toMatchObject({ is_active: true, via: null });
+  });
+
+  // ── C7 (B5) ──────────────────────────────────────────────────
+
+  it("C7: every team mutation writes one TEAM-scoped outbox row naming the team; the tenant PUT stays tenant-scoped", async () => {
+    const f = await fixture();
+    const created = await create(f);
+    expect(created.status).toBe(201);
+    const sa = ((await created.json()) as { id: string }).id;
+    expect((await put(f, sa, { name: `renamed-${randomUUID().slice(0, 6)}` })).status).toBe(200);
+    expect((await put(f, sa, { isActive: false })).status).toBe(200);
+    expect((await put(f, sa, { isActive: true })).status).toBe(200);
+    const minted = await mintToken(f, sa);
+    expect(minted.status).toBe(201);
+    const tokenId = ((await minted.json()) as { id: string }).id;
+    expect((await revokeToken(f, sa, tokenId)).status).toBe(200);
+    expect((await keyPut(f, sa)).status).toBe(200);
+    expect((await keyDelete(f, sa)).status).toBe(200);
+    expect((await del(f, sa)).status).toBe(200);
+
+    const team = (await auditRows(f.tenantId)).filter((r) => r.action.startsWith("SERVICE_ACCOUNT"));
+    expect(team.map((r) => r.action)).toEqual([
+      AUDIT_ACTION.SERVICE_ACCOUNT_CREATE,
+      AUDIT_ACTION.SERVICE_ACCOUNT_UPDATE,
+      AUDIT_ACTION.SERVICE_ACCOUNT_UPDATE,
+      AUDIT_ACTION.SERVICE_ACCOUNT_UPDATE,
+      AUDIT_ACTION.SERVICE_ACCOUNT_TOKEN_CREATE,
+      AUDIT_ACTION.SERVICE_ACCOUNT_TOKEN_REVOKE,
+      AUDIT_ACTION.SERVICE_ACCOUNT_KEY_REGISTER,
+      AUDIT_ACTION.SERVICE_ACCOUNT_KEY_CLEAR,
+      AUDIT_ACTION.SERVICE_ACCOUNT_DELETE,
+    ]);
+    for (const r of team) expect(r).toMatchObject({ scope: "TEAM", teamId: f.teamId });
+
+    const tenantSa = await serviceAccount(f, { teamId: null, creator: f.owner });
+    expect((await tenantPut(f, tenantSa, { name: `tenant-${randomUUID().slice(0, 6)}` })).status).toBe(200);
+    await vi.waitFor(async () => {
+      const row = (await auditRows(f.tenantId)).find((r) => r.targetId === tenantSa);
+      expect(row).toMatchObject({ action: AUDIT_ACTION.SERVICE_ACCOUNT_UPDATE, scope: "TENANT" });
+      expect(row?.teamId ?? null).toBeNull();
+    }, { timeout: 5_000 });
   });
 });

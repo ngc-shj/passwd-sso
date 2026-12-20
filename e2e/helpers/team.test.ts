@@ -16,7 +16,7 @@ vi.mock("pg", () => ({
   },
 }));
 
-import { seedTeam, seedTeamMember } from "./team";
+import { isTeamKeyDistributed, seedTeam, seedTeamMember, setTeamServiceAccountManagement, teamIdBySlug } from "./team";
 import { E2E_TENANT } from "./db";
 
 // ─── Helpers ────────────────────────────────────────────────────
@@ -156,5 +156,59 @@ describe("seedTeamMember", () => {
     const [, params] = getCall();
     expect(params).toContain(BASE_OPTIONS.teamId);
     expect(params).toContain(BASE_OPTIONS.userId);
+  });
+});
+
+describe("teamIdBySlug", () => {
+  beforeEach(() => {
+    mockQuery.mockReset();
+  });
+
+  it("returns the one team's id, scoped to the E2E tenant by default", async () => {
+    mockQuery.mockResolvedValue({ rows: [{ id: "team-1" }] });
+    expect(await teamIdBySlug("e2e-slug")).toBe("team-1");
+    expect(getCall()[1]).toEqual([E2E_TENANT.id, "e2e-slug"]);
+  });
+
+  it("throws when no team has the slug", async () => {
+    mockQuery.mockResolvedValue({ rows: [] });
+    await expect(teamIdBySlug("missing")).rejects.toThrow(/found 0/);
+  });
+});
+
+describe("isTeamKeyDistributed", () => {
+  beforeEach(() => {
+    mockQuery.mockReset();
+  });
+
+  it("is true only for an active membership whose key is distributed", async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [{ key_distributed: true }] });
+    expect(await isTeamKeyDistributed("team-1", "user-1")).toBe(true);
+    expect(getCall()[0]).toMatch(/deactivated_at IS NULL/);
+
+    mockQuery.mockResolvedValueOnce({ rows: [{ key_distributed: false }] });
+    expect(await isTeamKeyDistributed("team-1", "user-1")).toBe(false);
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    expect(await isTeamKeyDistributed("team-1", "user-1")).toBe(false);
+  });
+});
+
+describe("setTeamServiceAccountManagement", () => {
+  beforeEach(() => {
+    mockQuery.mockReset();
+  });
+
+  it("writes the flag on the E2E tenant and returns the value it replaced", async () => {
+    mockQuery.mockResolvedValue({ rows: [{ previous: false }] });
+    expect(await setTeamServiceAccountManagement(true)).toBe(false);
+    const [sql, params] = getCall();
+    expect(sql).toMatch(/UPDATE tenants/i);
+    expect(sql).toMatch(/allow_team_service_account_management = \$2/);
+    expect(params).toEqual([E2E_TENANT.id, true]);
+  });
+
+  it("throws when the tenant does not exist", async () => {
+    mockQuery.mockResolvedValue({ rows: [] });
+    await expect(setTeamServiceAccountManagement(true, "missing")).rejects.toThrow(/not found/);
   });
 });

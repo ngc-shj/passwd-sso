@@ -71,3 +71,41 @@ export async function seedTeamMember(
     ]
   );
 }
+
+/** The id of the team with this slug in the E2E tenant (a team the spec created through the UI). */
+export async function teamIdBySlug(slug: string, tenantId: string = E2E_TENANT.id): Promise<string> {
+  const { rows } = await getPool().query<{ id: string }>(
+    `SELECT id FROM teams WHERE tenant_id = $1 AND slug = $2`,
+    [tenantId, slug]
+  );
+  if (rows.length !== 1) throw new Error(`teamIdBySlug: expected one team with slug ${slug}, found ${rows.length}`);
+  return rows[0].id;
+}
+
+/** Whether the member's team key has been distributed (key_distributed). */
+export async function isTeamKeyDistributed(teamId: string, userId: string): Promise<boolean> {
+  const { rows } = await getPool().query<{ key_distributed: boolean }>(
+    `SELECT key_distributed FROM team_members WHERE team_id = $1 AND user_id = $2 AND deactivated_at IS NULL`,
+    [teamId, userId]
+  );
+  return rows[0]?.key_distributed === true;
+}
+
+/**
+ * Set the tenant policy allowTeamServiceAccountManagement; returns the value it
+ * replaced so the caller can restore it.
+ */
+export async function setTeamServiceAccountManagement(
+  enabled: boolean,
+  tenantId: string = E2E_TENANT.id
+): Promise<boolean> {
+  const { rows } = await getPool().query<{ previous: boolean }>(
+    `UPDATE tenants t SET allow_team_service_account_management = $2
+       FROM (SELECT allow_team_service_account_management AS previous FROM tenants WHERE id = $1) old
+      WHERE t.id = $1
+     RETURNING old.previous`,
+    [tenantId, enabled]
+  );
+  if (rows.length !== 1) throw new Error(`setTeamServiceAccountManagement: tenant ${tenantId} not found`);
+  return rows[0].previous;
+}

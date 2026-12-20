@@ -55,3 +55,36 @@
 - **D-B4-6 (reasons shown in the row and the dialog):** a footprint is stated in the row and disables the delete trigger (with a `title`); a reactivation refusal (footprint, `TENANT`/NULL, `CONTAINMENT`) is stated in the row and disables the edit dialog's active switch. While the policy is off, the notice replaces the create button, delete and token create are hidden, the edit dialog locks name and description and is offered only for active SAs, and the key panel shows the registered key without paste/register/clear.
 - **D-B4-7 (team audit page, pre-existing gap not changed):** the team audit-log page's `ACTION_GROUPS` now include `SERVICE_ACCOUNT`, but it still omits `FOLDER`, `HISTORY`, `SCIM` and `WEBHOOK`, which `AUDIT_ACTION_GROUPS_TEAM` has. That predates this plan and is outside B4's scope; recorded for the caller.
 - **D-B4-8 (step-up exemptions):** the seven TEMPORARY lines from D-B3-6 are removed; each team id now has a client marker on its own call site (card: create, PUT, DELETE, token POST, token DELETE; key panel: PUT, DELETE), and `check-step-up-client-coverage.sh` passes.
+
+## B5
+- **D-B5-1 (C5 race: the tenant key is the serialiser):**
+  - `assertActivationCaps` takes the tenant cap key before the team key. Two activations in one team therefore queue on the tenant key, so the second never waits on the team key.
+  - The cell holds the tenant key on a blocker, sees both requests waiting on an advisory lock, and asserts exactly one commits (10 active).
+  - Red-proof: with both advisory locks removed the cell fails. With only the team lock removed it stays green (10, not the plan's 11), because the tenant key already serialises the count. The team key is defence in depth, as in D-B1-1.
+  - The two requests come from two team ADMINs. One actor's two requests serialise earlier, on their own credential lock (C3 step 5).
+- **D-B5-2 (concurrent auth):** cells that run two users' requests at once answer `auth()` from an `AsyncLocalStorage` the cell enters per request (`await vi.hoisted(async …)`). A shared `mockResolvedValue` would hand both requests the last user.
+- **D-B5-3 (D3, a session tenant other than the team's):**
+  - A user has one active tenant row (`tenant_members_one_active_per_user`). `sessions.tenant_id` follows `users.tenant_id`, and the team writer reads the session row under the team's tenant RLS (`isSessionRowLive`).
+  - So a write whose session names another tenant answers 401. A write that passes D3 always has its session in the team's tenant.
+  - The "opposite policies" cell is therefore built from the actor's departed row in a second tenant whose policy is the opposite: 403 `SA_TEAM_MANAGEMENT_DISABLED` / 201 follow the team's tenant only.
+  - The guest cell (no row in the team's tenant) refuses 403. Its allow pair moves the user to the team's tenant: the row, `users.tenant_id` and a new session.
+- **D-B5-4 (red-proofs that stay green, by design):**
+  - D3: the resolver's `holdsTenantRow` check alone. C3 step 1 refuses the same actor, and with both removed the cell fails.
+  - C4 unbound: the adjudicator's `teamId === null` check alone. The team-role lookup then finds no membership and still refuses (`TEAM_ROLE`).
+  - Returned-member cell: a trigger skip on a persisted `tenant_member_departures` row. `departFromTenant` writes no such row (C9: no departure record on paths that write none). The cell is red under the team trigger being off.
+  - No-deadlock cells are a property check (several concurrent pairs, none rejected or 5xx), not red-provable deterministically.
+  - "Policy off keeps a TEAM token working" is an allow cell: nothing in the validator reads the policy to mutate.
+- **D-B5-5 (C9 writer cells):**
+  - The directory-sync engine changes no `role` or `deactivated_at` itself (only `lastScimSyncedAt`); its departures go through `departFromTenant`, covered by the library's directory-sync cell.
+  - members POST, the invitation accept upsert and `rejectScimPending` only touch rows that were inactive. They are no-revoke cells, seeded with an unrevoked token on that inactive row. Each has a positive control in the same cell, as do the ownership transfer, the tenant owner assignment, rotate-key, confirm-key and `executeVaultReset`.
+- **D-B5-6 (side-fixes):**
+  - The raw NULL-creator seeders (`service-account-tenant-fk`, `tenant-member-passkey-revoke`, `member-foothold-departure`, `scripts/rls-cross-tenant-seed.sql`) name `creator_unrecorded = false` explicitly: their tokens are post-boundary NULL creators.
+  - The I1 `sa-grants` cells live in `service-account-grant-routes.integration.test.ts`, beside that file's grant fixtures.
+- **D-B4-7 resolved:** the team audit-log page derives its action groups from `AUDIT_ACTION_GROUPS_TEAM`, labelled by `AUDIT_ACTION_GROUP_LABEL`, so FOLDER, HISTORY, SCIM and WEBHOOK are offered. The unit test pins parity with `AUDIT_ACTION_GROUPS_TEAM` and a label in en and ja for each group. The group order now follows `AUDIT_ACTION_GROUPS_TEAM`.
+- **D-B5-7 (E2E):**
+  - The actor (`teamMember`, a tenant MEMBER) is seeded as team ADMIN with `key_distributed = false` on a team the spec creates through the UI. The team OWNER's unlock then distributes the key through the production pending-key distribution.
+  - New DB helpers in `e2e/helpers/team.ts` (`teamIdBySlug`, `isTeamKeyDistributed`, `setTeamServiceAccountManagement`), with unit tests.
+  - The spec was type-checked, linted and listed (6 tests) but not run locally: `:3000` and `:3001` are taken by running servers, and the E2E database was not migrated in this session. Its first run is CI's E2E job.
+- **D-B5-8 (pre-pr static):**
+  - "rls-cross-tenant SQL parse" is D-B1-5.
+  - "Manual-test artifact gate (R35 Tier-1)" diffs `main...HEAD`, so it sees the manual-test document only once it is committed with the batch.

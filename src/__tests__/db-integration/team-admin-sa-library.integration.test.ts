@@ -8,6 +8,10 @@
  *   departure older than the token — and a refused token is answered as
  *   revoked with no lastUsedAt write and no audit row; one cell each through
  *   authOrToken and validateV1Auth.
+ * - C4 (B5): a TEAM token whose creator is demoted or whose SA is unbound, and
+ *   a JIT token whose approver is demoted, are revoked by C9 and refused, and
+ *   with the revocation bypassed (triggers off) refused by C4 alone; the policy
+ *   off keeps a TEAM token working.
  * - C9: the departure helpers (departFromTenant, departCreatedMembership, the
  *   SCIM user DELETE, a directory-sync run) revoke every token the departing
  *   creators minted with CREATOR_DEPARTED and one audit row per token; the
@@ -249,6 +253,80 @@ describe("team-admin-service-accounts library — real-DB integration", () => {
       await teamMember(teamId, creator, "ADMIN", new Date());
       const t = await token(await serviceAccount(creator, teamId), creator, { issuedVia: "TEAM", createdAt: new Date(Date.now() - HOUR) });
       await expectRefused(t, await controlToken());
+    });
+
+    /** A statement with every trigger off (session_replication_role): the state C4 alone must refuse. */
+    async function withoutTriggers(text: string, ...params: unknown[]): Promise<void> {
+      await ctx.su.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+        await setBypassRlsGucs(tx);
+        await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
+        await tx.$executeRawUnsafe(text, ...params);
+      });
+    }
+
+    async function teamToken(): Promise<{ teamId: string; creator: string; saId: string; t: { id: string; plaintext: string } }> {
+      const teamId = await team();
+      const creator = await user("MEMBER");
+      await teamMember(teamId, creator, "ADMIN");
+      const saId = await serviceAccount(creator, teamId);
+      return { teamId, creator, saId, t: await token(saId, creator, { issuedVia: "TEAM" }) };
+    }
+
+    const demoteInTeam = (teamId: string, userId: string) =>
+      `UPDATE team_members SET role = 'MEMBER' WHERE team_id = '${teamId}'::uuid AND user_id = '${userId}'::uuid`;
+
+    it("a TEAM token whose creator is demoted: revoked by C9 and refused; with the revocation bypassed, refused by C4 alone", async () => {
+      const byTrigger = await teamToken();
+      await sql(demoteInTeam(byTrigger.teamId, byTrigger.creator));
+      expect(await tokenRow(byTrigger.t.id)).toMatchObject({ revoked: true, reason: "CREATOR_AUTHORITY_LOST" });
+      expect(await validate(byTrigger.t.plaintext)).toEqual({ ok: false, error: "SA_TOKEN_REVOKED" });
+
+      const alone = await teamToken();
+      await withoutTriggers(demoteInTeam(alone.teamId, alone.creator));
+      await expectRefused(alone.t, await controlToken());
+    });
+
+    it("a TEAM token whose SA is unbound: the team delete revokes it (SA_UNBOUND); an unbind with the revocation bypassed is refused by C4 alone", async () => {
+      const deleted = await teamToken();
+      await withTenantRls(prisma, tenantId, (tx) => tx.team.delete({ where: { id: deleted.teamId }, select: { id: true } }));
+      expect(await tokenRow(deleted.t.id)).toMatchObject({ revoked: true, reason: "SA_UNBOUND" });
+      expect(await validate(deleted.t.plaintext)).toEqual({ ok: false, error: "SA_TOKEN_REVOKED" });
+
+      const alone = await teamToken();
+      await withoutTriggers(`UPDATE service_accounts SET team_id = NULL WHERE id = $1::uuid`, alone.saId);
+      await expectRefused(alone.t, await controlToken());
+    });
+
+    it("the tenant policy off keeps a TEAM token working", async () => {
+      const { t } = await teamToken();
+      await sql(`UPDATE tenants SET allow_team_service_account_management = false WHERE id = $1::uuid`, tenantId);
+      expect(await validate(t.plaintext)).toMatchObject({ ok: true, data: { tokenId: t.id } });
+    });
+
+    it("a JIT token whose approver is demoted: revoked by C9 and refused; with the revocation bypassed, refused by C4 alone", async () => {
+      async function jit(): Promise<{ approver: string; t: { id: string; plaintext: string } }> {
+        const approver = await user("ADMIN");
+        const requester = await user("ADMIN");
+        const saId = await serviceAccount(requester);
+        const t = await token(saId, approver);
+        await sql(
+          `INSERT INTO access_requests (id, tenant_id, service_account_id, requested_scope, status, requester_user_id, approved_by_id, approved_at, granted_token_id, expires_at, created_at)
+           VALUES ($1::uuid, $2::uuid, $3::uuid, 'vault:status', 'APPROVED', $4::uuid, $5::uuid, now(), $6::uuid, now() + interval '1 hour', now())`,
+          randomUUID(), tenantId, saId, requester, approver, t.id,
+        );
+        return { approver, t };
+      }
+      const demote = (userId: string) =>
+        `UPDATE tenant_members SET role = 'MEMBER' WHERE tenant_id = '${tenantId}'::uuid AND user_id = '${userId}'::uuid`;
+
+      const byTrigger = await jit();
+      await sql(demote(byTrigger.approver));
+      expect(await tokenRow(byTrigger.t.id)).toMatchObject({ revoked: true, reason: "CREATOR_AUTHORITY_LOST" });
+      expect(await validate(byTrigger.t.plaintext)).toEqual({ ok: false, error: "SA_TOKEN_REVOKED" });
+
+      const alone = await jit();
+      await withoutTriggers(demote(alone.approver));
+      await expectRefused(alone.t, await controlToken());
     });
 
     it("accepts a legacy NULL-creator token minted before creators were recorded", async () => {
