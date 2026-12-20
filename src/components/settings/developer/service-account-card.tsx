@@ -327,7 +327,14 @@ export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccoun
     fetchAccounts();
   }, [fetchAccounts]);
 
+  // Per-SA token request sequence: only the latest fetch for an SA may apply
+  // its answer, so a slower earlier response cannot overwrite a newer one.
+  const tokenRequestSeqRef = useRef<Record<string, number>>({});
+
   const fetchTokens = useCallback(async (saId: string) => {
+    const seq = (tokenRequestSeqRef.current[saId] ?? 0) + 1;
+    tokenRequestSeqRef.current[saId] = seq;
+    const isLatest = () => tokenRequestSeqRef.current[saId] === seq;
     const markTokenLoadFailed = () => {
       setSaTokens((prev) => {
         const next = { ...prev };
@@ -343,6 +350,7 @@ export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccoun
       );
       if (res.ok) {
         const data = await res.json();
+        if (!isLatest()) return;
         const rawTokens = Array.isArray(data) ? data : data.tokens ?? [];
         // Backend returns scope as CSV string; normalize to array for UI
         const normalized = rawTokens.map((tok: Record<string, unknown>) => ({
@@ -357,15 +365,17 @@ export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccoun
         });
         return;
       }
-      markTokenLoadFailed();
+      if (isLatest()) markTokenLoadFailed();
     } catch {
-      markTokenLoadFailed();
+      if (isLatest()) markTokenLoadFailed();
     } finally {
-      setTokenLoading((prev) => {
-        const next = new Set(prev);
-        next.delete(saId);
-        return next;
-      });
+      if (isLatest()) {
+        setTokenLoading((prev) => {
+          const next = new Set(prev);
+          next.delete(saId);
+          return next;
+        });
+      }
     }
   }, [teamId]);
 
@@ -378,19 +388,22 @@ export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccoun
     return true;
   };
 
+  // The fetch runs from the handler, not inside the updater: React may call
+  // an updater twice (StrictMode), which would send the token GET twice.
   const toggleExpand = (saId: string) => {
+    const expanding = !expandedSa.has(saId);
     setExpandedSa((prev) => {
       const next = new Set(prev);
-      if (next.has(saId)) {
-        next.delete(saId);
-      } else {
+      if (expanding) {
         next.add(saId);
-        if (!saTokens[saId]) {
-          fetchTokens(saId);
-        }
+      } else {
+        next.delete(saId);
       }
       return next;
     });
+    if (expanding && !saTokens[saId]) {
+      fetchTokens(saId);
+    }
   };
 
   // Cancel calls this too: a controlled open change does not fire

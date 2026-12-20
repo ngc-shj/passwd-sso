@@ -11,7 +11,7 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 }
 
 import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { StrictMode, type ReactNode } from "react";
 
 const { mockFetch, mockToast, mockCanUsePasskeyRecovery, mockReauthenticateWithPasskey } = vi.hoisted(() => ({
   mockCanUsePasskeyRecovery: vi.fn(),
@@ -1371,8 +1371,8 @@ describe("ServiceAccountCard", () => {
     ];
 
     /** The token GETs answer from `replies` in order (the last one repeats). */
-    function setupTokenReplies(replies: TokenReply[]) {
-      setupFetchAccounts([sampleAccounts[0]]);
+    function setupTokenReplies(replies: TokenReply[], accounts: Record<string, unknown>[] = [sampleAccounts[0]]) {
+      setupFetchAccounts(accounts);
       const base = mockFetch.getMockImplementation();
       let n = 0;
       mockFetch.mockImplementation((url: string, init?: RequestInit) => {
@@ -1400,6 +1400,58 @@ describe("ServiceAccountCard", () => {
 
       expect(await screen.findByText("tokenListLoadFailed")).toBeInTheDocument();
       expect(screen.queryByText("noTokens")).not.toBeInTheDocument();
+    });
+
+    it.each(failures)("says the tokens of an inactive account could not be loaded when the token GET %s", async (_case, failure) => {
+      setupTokenReplies([failure], sampleAccounts);
+      await act(async () => {
+        render(<ServiceAccountCard />);
+      });
+      await waitFor(() => expect(screen.getByText("deploy-bot")).toBeInTheDocument());
+      await expandInactiveSection();
+      await expandSa("read-only-agent");
+
+      expect(await screen.findByText("tokenListLoadFailed")).toBeInTheDocument();
+      expect(screen.queryByText("noTokens")).not.toBeInTheDocument();
+    });
+
+    it("sends exactly one token GET for an expand, even under StrictMode", async () => {
+      setupTokenReplies([ok({ tokens: sampleTokens })]);
+      await act(async () => {
+        render(<StrictMode><ServiceAccountCard /></StrictMode>);
+      });
+      await waitFor(() => expect(screen.getByText("deploy-bot")).toBeInTheDocument());
+      await expandSa("deploy-bot");
+
+      expect(await screen.findByText("prod-token")).toBeInTheDocument();
+      expect(tokenGets()).toBe(1);
+    });
+
+    it("shows the newer token list when an older fetch for the same account answers last", async () => {
+      const older = Promise.withResolvers<unknown>();
+      const newer = Promise.withResolvers<unknown>();
+      setupTokenReplies([() => older.promise, () => newer.promise]);
+      await renderAndExpand();
+      // Collapse and expand again while the first GET is outstanding: the
+      // account has no tokens yet, so the second expand fetches again.
+      await expandSa("deploy-bot");
+      await expandSa("deploy-bot");
+      expect(tokenGets()).toBe(2);
+
+      const tokensReply = (name: string) => ({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ tokens: [{ ...sampleTokens[0], id: `tok-${name}`, name }] }),
+      });
+      await act(async () => {
+        newer.resolve(tokensReply("newer-token"));
+      });
+      await act(async () => {
+        older.resolve(tokensReply("older-token"));
+      });
+
+      expect(screen.getByText("newer-token")).toBeInTheDocument();
+      expect(screen.queryByText("older-token")).not.toBeInTheDocument();
     });
 
     it("fetches the tokens again on the next expand after a failure", async () => {
@@ -1652,6 +1704,23 @@ describe("ServiceAccountCard team scope", () => {
     const panel = screen.getByTestId("sa-public-key-panel-stub");
     expect(panel).toHaveAttribute("data-scope", `team:${TEAM_ID}`);
     expect(panel).toHaveAttribute("data-can-change", "true");
+  });
+
+  it("says the tokens of an inactive team account could not be loaded when the team token GET fails", async () => {
+    setupTeam([ACTIVE, account({ id: "sa-2", name: "old-sync", isActive: false, deactivatedVia: "TEAM" })]);
+    const base = mockFetch.getMockImplementation();
+    mockFetch.mockImplementation((url: string, init?: RequestInit) =>
+      (!init?.method || init.method === "GET") && url.endsWith("/tokens")
+        ? reply({ error: "INTERNAL_ERROR" }, 500)
+        : base?.(url, init));
+    await renderTeam();
+    await waitFor(() => expect(screen.getByText("ops-backup")).toBeInTheDocument());
+    await expandInactiveSection();
+    await expandSa("old-sync");
+
+    expect(await screen.findByText("tokenListLoadFailed")).toBeInTheDocument();
+    expect(screen.queryByText("noTokens")).not.toBeInTheDocument();
+    expect(mockFetch).toHaveBeenCalledWith(apiPath.teamServiceAccountTokens(TEAM_ID, "sa-2"));
   });
 
   describe("with team management turned off", () => {

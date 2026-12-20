@@ -143,3 +143,24 @@ Round 2 is resolved in the commit after this review. Each item is detailed in th
 - Resolved: N1, N3, N4, S2-1, T5, T6, T7, T8, T9.
 - Recorded only: N2.
 - The N1 sweep found routes this branch does not touch that use dynamic id params without a uuid check: tenant operator, SCIM and MCP tokens, webhooks, breakglass, members and their sub-routes, and team webhooks, folders, tags, members, invitations and passwords. They are outside this branch's scope and were left unchanged.
+
+---
+
+# Round 3
+
+Date: 2026-12-20. Incremental review of the round-2 fix commit.
+
+## Findings
+- Functionality: No findings. Two pre-existing card issues were noted in a changed file:
+  - `fetchTokens` runs inside the `setExpandedSa` updater;
+  - concurrent token fetches for one SA can apply out of order.
+- Security: No findings.
+  - The S2-1 lock closes the deploy window, and no other C9 trigger has one.
+  - The N1 checks keep the authz order.
+  - N4 exposes only an enum the GETs already return.
+- Testing:
+  - T10 Minor: the inactive-branch and team-scope token-load-failure arms are untested.
+  - T11 Minor: the jit-workflow `REQUEST_ID` equals `ACTOR.tenantId`.
+
+## Resolution Status
+Resolved in the commit after this review (deviation log `## Phase 3 round 3`): T10, T11, and both pre-existing card issues. The fetch now runs from the event handler, and each SA has a request sequence so only the latest response applies. Each new cell went red against its mutant, with green controls before and after.
