@@ -4,11 +4,20 @@ import { getLogger } from "@/lib/logger";
 import { createRateLimiter } from "@/lib/security/rate-limit";
 import { extractClientIpFromHeaders } from "@/lib/auth/policy/ip-access";
 import { checkIpRateLimit } from "@/lib/security/ip-rate-limit";
-import { CSP_REPORT_RATE_MAX, MAX_JSON_BODY_BYTES, RATE_WINDOW_MS } from "@/lib/validations/common.server";
+import {
+  CSP_REPORT_RATE_MAX,
+  CSP_REPORT_UNKNOWN_IP_RATE_MAX,
+  MAX_JSON_BODY_BYTES,
+  RATE_WINDOW_MS,
+} from "@/lib/validations/common.server";
 import { readJsonWithCap } from "@/lib/http/parse-body";
 
 export const runtime = "nodejs";
 const cspLimiter = createRateLimiter({ windowMs: RATE_WINDOW_MS, max: CSP_REPORT_RATE_MAX });
+const cspUnknownIpLimiter = createRateLimiter({
+  windowMs: RATE_WINDOW_MS,
+  max: CSP_REPORT_UNKNOWN_IP_RATE_MAX,
+});
 
 /**
  * Hard length cap for any string field emitted into the log line.
@@ -89,11 +98,11 @@ async function handlePOST(request: NextRequest) {
     pathname: "/api/csp-report",
     scope: "csp_report",
     limiter: cspLimiter,
-    // Intentionally NOT boundUnknownIp (M2): this is a write-only telemetry sink
-    // with no security action and no auth/side effect. Collapsing IP-less reports
-    // into one shared bucket would drop legitimate violation reports (browsers do
-    // not always present a usable client IP through every proxy topology). The
-    // per-IP cap plus the 204-on-limit already bound the storage cost.
+    // Not boundUnknownIp (M2): its shared budget is sized for pre-auth attempts
+    // and would drop legitimate violation reports, which browsers do not always
+    // send with a usable client IP through every proxy topology. IP-less reports
+    // still get a bucket of their own, so they cannot write log lines unbounded.
+    unknownIpLimiter: cspUnknownIpLimiter,
   });
   if (!rl.allowed) return new NextResponse(null, { status: 204 });
 

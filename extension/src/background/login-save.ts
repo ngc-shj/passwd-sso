@@ -37,6 +37,13 @@ export function initLoginSave(d: LoginSaveDeps): void {
   deps = d;
 }
 
+function matchesHost(e: DecryptedEntry, host: string): boolean {
+  return (
+    (!!e.urlHost && deps!.isHostMatch(e.urlHost, host)) ||
+    (e.additionalUrlHosts ?? []).some((h) => deps!.isHostMatch(h, host))
+  );
+}
+
 // ── LOGIN_DETECTED ──────────────────────────────────────────
 
 export interface LoginDetectedResult {
@@ -67,10 +74,7 @@ export async function handleLoginDetected(
     const entries = await deps.getCachedEntries();
     // Find entries matching host + username
     const hostMatches = entries.filter(
-      (e) => e.entryType === EXT_ENTRY_TYPE.LOGIN && (
-        (e.urlHost && deps!.isHostMatch(e.urlHost, host)) ||
-        (e.additionalUrlHosts ?? []).some((h) => deps!.isHostMatch(h, host))
-      ),
+      (e) => e.entryType === EXT_ENTRY_TYPE.LOGIN && matchesHost(e, host),
     );
 
     // Find entry with matching username (first match)
@@ -200,6 +204,7 @@ export async function handleSaveLogin(
 // ── UPDATE_LOGIN ────────────────────────────────────────────
 
 export async function handleUpdateLogin(
+  url: string,
   entryId: string,
   newPassword: string,
 ): Promise<{ ok: boolean; error?: string }> {
@@ -217,7 +222,19 @@ export async function handleUpdateLogin(
   const epoch = currentVaultEpoch();
   const keyVersion = deps.getKeyVersion();
 
+  const host = deps.extractHost(url);
+  if (!host) return { ok: false, error: "INVALID_URL" };
+
   try {
+    // The entry id comes from the content script. Only a login entry that
+    // LOGIN_DETECTED could have offered on this host may be overwritten, so a
+    // frame cannot update another site's credential by naming its id.
+    const entries = await deps.getCachedEntries();
+    const target = entries.find((e) => e.id === entryId);
+    if (!target || target.entryType !== EXT_ENTRY_TYPE.LOGIN || !matchesHost(target, host)) {
+      return { ok: false, error: "ENTRY_HOST_MISMATCH" };
+    }
+
     // Fetch existing entry
     const res = await deps.swFetch(extApiPath.passwordById(entryId));
     if (!res.ok) {
