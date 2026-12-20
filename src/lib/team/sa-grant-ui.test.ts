@@ -92,6 +92,12 @@ describe("saGrantIneligibleReason", () => {
     expect(saGrantIneligibleReason(account({ isActive: false }), none)).toBe(SA_GRANT_INELIGIBLE.INACTIVE);
   });
 
+  it("reports an inactive account without a key as inactive", () => {
+    expect(saGrantIneligibleReason(account({ isActive: false, ecdhPublicKey: null }), none)).toBe(
+      SA_GRANT_INELIGIBLE.INACTIVE,
+    );
+  });
+
   it("reports an account without a registered public key", () => {
     expect(saGrantIneligibleReason(account({ ecdhPublicKey: null }), none)).toBe(
       SA_GRANT_INELIGIBLE.NO_PUBLIC_KEY,
