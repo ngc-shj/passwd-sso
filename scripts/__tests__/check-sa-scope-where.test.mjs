@@ -19,7 +19,7 @@ model ServiceAccountEntryGrant {
   serviceAccount ServiceAccount @relation(fields: [serviceAccountId], references: [id])
 }
 `;
-const IMPORT = `import { saWhere, saWhereUnique, saListWhere, saTokenWhere, saTokenListWhere, lockServiceAccount } from "@/lib/services/service-account-scope";\n`;
+const IMPORT = `import { saWhere, saWhereUnique, saListWhere, saTokenWhere, saTokenListWhere, saTokenUnrevokedWhere, lockServiceAccount } from "@/lib/services/service-account-scope";\n`;
 const ROUTE = "src/app/api/teams/[teamId]/service-accounts/route.ts";
 
 let root;
@@ -80,6 +80,12 @@ describe("check-sa-scope-where: passes", () => {
     expect(r.code, r.out).toBe(0);
   });
 
+  it("the manual revokers' CAS: updateMany on saTokenUnrevokedWhere", () => {
+    const r = fixture(`${IMPORT}export const f = (tx, s) => tx.serviceAccountToken.updateMany({ where: saTokenUnrevokedWhere(s, "sa", "tok"), data: {} });`);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain("sites=1");
+  });
+
   it("a relation filter on saWhere, and a relation select (no predicate)", () => {
     const r = fixture(`${IMPORT}export const f = (tx, s) => tx.serviceAccountEntryGrant.findMany({
       where: { teamId: "t", serviceAccount: saWhere(s, "sa") },
@@ -128,6 +134,18 @@ describe("check-sa-scope-where: refuses", () => {
     const r = fixture(`${IMPORT}export const f = (tx, s) => tx.serviceAccount.findFirst({ where: { ...saWhere(s, "x"), teamId: undefined } });`);
     expect(r.code).toBe(1);
     expect(r.out).toContain("where is not a direct");
+  });
+
+  it("the CAS spelled inline: a token helper spread beside revokedAt", () => {
+    const r = fixture(`${IMPORT}export const f = (tx, s) => tx.serviceAccountToken.updateMany({ where: { ...saTokenWhere(s, "sa", "tok"), revokedAt: null }, data: {} });`);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("serviceAccountToken.updateMany: where is not a direct");
+  });
+
+  it("a token helper on a service-account write", () => {
+    const r = fixture(`${IMPORT}export const f = (tx, s) => tx.serviceAccount.updateMany({ where: saTokenUnrevokedWhere(s, "sa", "tok"), data: {} });`);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("serviceAccount.updateMany: where is not a direct");
   });
 
   it("a where held in a variable", () => {

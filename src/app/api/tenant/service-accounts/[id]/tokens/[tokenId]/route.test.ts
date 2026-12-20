@@ -13,7 +13,7 @@ const {
   mockLogAudit,
   mockServiceAccountFindUnique,
   mockServiceAccountTokenFindUnique,
-  mockServiceAccountTokenUpdate,
+  mockServiceAccountTokenUpdateMany,
   mockRequireRecentSession,
 } = vi.hoisted(() => ({
   mockAuth: vi.fn(),
@@ -22,7 +22,7 @@ const {
   mockLogAudit: vi.fn(),
   mockServiceAccountFindUnique: vi.fn(),
   mockServiceAccountTokenFindUnique: vi.fn(),
-  mockServiceAccountTokenUpdate: vi.fn(),
+  mockServiceAccountTokenUpdateMany: vi.fn(),
   mockRequireRecentSession: vi.fn().mockResolvedValue(null),
 }));
 
@@ -48,7 +48,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     serviceAccountToken: {
       findFirst: mockServiceAccountTokenFindUnique,
-      update: mockServiceAccountTokenUpdate,
+      updateMany: mockServiceAccountTokenUpdateMany,
     },
   },
 }));
@@ -89,7 +89,7 @@ describe("DELETE /api/tenant/service-accounts/[id]/tokens/[tokenId]", () => {
     mockRequireTenantPermission.mockResolvedValue(ACTOR);
     mockServiceAccountFindUnique.mockResolvedValue({ id: SA_ID, tenantId: "tenant-1" });
     mockServiceAccountTokenFindUnique.mockResolvedValue(makeToken());
-    mockServiceAccountTokenUpdate.mockResolvedValue({ id: TOKEN_ID, revokedAt: new Date() });
+    mockServiceAccountTokenUpdateMany.mockResolvedValue({ count: 1 });
 
     const req = createRequest(
       "DELETE",
@@ -100,16 +100,16 @@ describe("DELETE /api/tenant/service-accounts/[id]/tokens/[tokenId]", () => {
 
     expect(status).toBe(200);
     expect(json.success).toBe(true);
-    // The token is addressed on the SA in this tenant only (saTokenWhere), and
-    // the revocation records its reason.
+    // The token is addressed on the SA in this tenant only (saTokenWhere), the
+    // revocation is a CAS on an unrevoked token, and it records its reason.
     expect(mockServiceAccountTokenFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: TOKEN_ID, serviceAccountId: SA_ID, serviceAccount: { id: SA_ID, tenantId: "tenant-1" } },
       }),
     );
-    expect(mockServiceAccountTokenUpdate).toHaveBeenCalledWith(
+    expect(mockServiceAccountTokenUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: TOKEN_ID, serviceAccountId: SA_ID, serviceAccount: { id: SA_ID, tenantId: "tenant-1" } },
+        where: { id: TOKEN_ID, serviceAccountId: SA_ID, serviceAccount: { id: SA_ID, tenantId: "tenant-1" }, revokedAt: null },
         data: expect.objectContaining({ revokedReason: "MANUAL" }),
       }),
     );
@@ -171,6 +171,27 @@ describe("DELETE /api/tenant/service-accounts/[id]/tokens/[tokenId]", () => {
 
     expect(status).toBe(409);
     expect(json.error).toBe("SA_TOKEN_ALREADY_REVOKED");
+    expect(mockServiceAccountTokenUpdateMany).not.toHaveBeenCalled();
+    expect(mockLogAudit).not.toHaveBeenCalled();
+  });
+
+  it("refuses 409 without an audit row when another revoker ended the token after the pre-read", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+    mockServiceAccountFindUnique.mockResolvedValue({ id: SA_ID, tenantId: "tenant-1" });
+    mockServiceAccountTokenFindUnique.mockResolvedValue(makeToken());
+    mockServiceAccountTokenUpdateMany.mockResolvedValue({ count: 0 });
+
+    const req = createRequest(
+      "DELETE",
+      `http://localhost/api/tenant/service-accounts/${SA_ID}/tokens/${TOKEN_ID}`,
+    );
+    const res = await DELETE(req, createParams({ id: SA_ID, tokenId: TOKEN_ID }));
+    const { status, json } = await parseResponse(res);
+
+    expect(status).toBe(409);
+    expect(json.error).toBe("SA_TOKEN_ALREADY_REVOKED");
+    expect(mockLogAudit).not.toHaveBeenCalled();
   });
 
   it("returns 401 for unauthenticated users", async () => {
@@ -204,6 +225,6 @@ describe("DELETE /api/tenant/service-accounts/[id]/tokens/[tokenId]", () => {
 
     expect(status).toBe(403);
     expect(json.error).toBe("SESSION_STEP_UP_REQUIRED");
-    expect(mockServiceAccountTokenUpdate).not.toHaveBeenCalled();
+    expect(mockServiceAccountTokenUpdateMany).not.toHaveBeenCalled();
   });
 });

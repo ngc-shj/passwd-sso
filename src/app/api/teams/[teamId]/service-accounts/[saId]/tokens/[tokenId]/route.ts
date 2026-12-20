@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { requireTeamPermission } from "@/lib/auth/access/team-auth";
@@ -34,6 +35,10 @@ async function handleDELETE(req: NextRequest, { params }: RouteContext) {
   const resolved = await resolveTeamServiceAccountScope(session.user.id, teamId);
   if (resolved instanceof NextResponse) return resolved;
   const { actorUserId, scope } = resolved;
+
+  if (!z.string().uuid().safeParse(saId).success || !z.string().uuid().safeParse(tokenId).success) {
+    return notFound();
+  }
 
   // A token of another SA answers as missing (FR3).
   const token = await withTenantRls(prisma, scope.tenantId, async (tx) =>

@@ -44,12 +44,17 @@ export function saTokenWhere(
   return { id: tokenId, serviceAccountId: saId, serviceAccount: saWhere(scope, saId) };
 }
 
-export function saTokenWhereUnique(
+/**
+ * The addressed token while it is still unrevoked: the manual revokers' CAS, so
+ * a token another revoker already ended (C9 trigger, departure, containment)
+ * keeps its revokedAt and revokedReason and its revocation is not audited twice.
+ */
+export function saTokenUnrevokedWhere(
   scope: ServiceAccountScope,
   saId: string,
   tokenId: string,
-): Prisma.ServiceAccountTokenWhereUniqueInput {
-  return { id: tokenId, serviceAccountId: saId, serviceAccount: saWhere(scope, saId) };
+): Prisma.ServiceAccountTokenWhereInput {
+  return { ...saTokenWhere(scope, saId, tokenId), revokedAt: null };
 }
 
 export function saTokenListWhere(scope: ServiceAccountScope, saId: string): Prisma.ServiceAccountTokenWhereInput {

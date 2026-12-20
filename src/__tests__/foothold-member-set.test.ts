@@ -147,7 +147,7 @@ const WRITER_EXEMPT: WriterExempt = {
     "revocation: only sets revokedAt",
   "src/lib/services/service-account-service.ts::tenantClearServiceAccountPublicKey::serviceAccount.update":
     "key clear: only removes the account's public key, which invalidates its grants",
-  "src/lib/services/service-account-service.ts::tenantRevokeServiceAccountToken::serviceAccountToken.update":
+  "src/lib/services/service-account-service.ts::tenantRevokeServiceAccountToken::serviceAccountToken.updateMany":
     "revocation: only sets revokedAt",
   "src/app/api/vault/admin-reset/route.ts::handlePOST::adminVaultReset.updateMany":
     "target-driven reset execute: the target's own token consumes the reset, no admin session is acting",

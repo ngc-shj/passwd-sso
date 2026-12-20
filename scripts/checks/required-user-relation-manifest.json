@@ -71,7 +71,7 @@
   },
   "src/lib/services/service-account-service.ts": {
     "disposition": "dynamic-where",
-    "reason": "Every where is a service-account-scope.ts helper (saWhere / saWhereUnique / saListWhere / saTokenWhere / saTokenWhereUnique / saTokenListWhere): id, tenantId, teamId and serviceAccountId scalars, plus a serviceAccount relation filter built from the same scalars; none is the required createdBy relation. The selects name scalars and createdById only, never createdBy; the routes hydrate the creator after the context closes.",
+    "reason": "Every where is a service-account-scope.ts helper (saWhere / saWhereUnique / saListWhere / saTokenWhere / saTokenUnrevokedWhere / saTokenListWhere): id, tenantId, teamId and serviceAccountId scalars, plus a serviceAccount relation filter built from the same scalars; none is the required createdBy relation. The selects name scalars and createdById only, never createdBy; the routes hydrate the creator after the context closes.",
     "calls": 14
   },
   "src/lib/tenant/member-containment.ts": {

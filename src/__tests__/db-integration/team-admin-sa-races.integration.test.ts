@@ -16,10 +16,19 @@
  *   footprint and refuses.
  * - C5 cap race: at 9 active SAs in the team, two creates (and two
  *   reactivations) queue on the cap key; exactly one goes through.
- * - No-deadlock cells: C3 runs concurrently with the real members DELETE and
- *   PUT, departFromTenant, the rotate-key route and the policy PATCH, and a
- *   team token revoke with a members PUT demoting its creator. Every request
- *   settles, none with a deadlock (40P01 would surface as a rejection or 500).
+ * - No-deadlock cells: C3 against the real members DELETE and PUT,
+ *   departFromTenant, the rotate-key route and the policy PATCH, and a team
+ *   token revoke against a members PUT demoting its creator. A blocker holds a
+ *   lock the C3 request takes after its C3 locks (the cap key, the SA row, the
+ *   token row), so the request is parked holding them; the writer is then
+ *   started and observed waiting on the request. On release both settle with
+ *   the statuses of "C3 first" — a deadlock (40P01) would surface as a
+ *   rejection, a 5xx or a lock-conflict 409.
+ * - Manual revoke CAS (C4/C9): a creator demotion held uncommitted, its
+ *   trigger having revoked the token (CREATOR_AUTHORITY_LOST), while a team
+ *   and a tenant token DELETE wait on the token row; after the commit each is
+ *   refused SA_TOKEN_ALREADY_REVOKED, the reason is unchanged and no revoke
+ *   audit row is written.
  *
  * Requests from different users run concurrently, so `auth()` answers from an
  * AsyncLocalStorage the cell enters per request rather than a shared mock value.
@@ -66,6 +75,7 @@ vi.mock("@/lib/webhook-dispatcher", () => ({ dispatchTenantWebhook: vi.fn() }));
 import { POST as managePost } from "@/app/api/teams/[teamId]/service-accounts/manage/route";
 import { PUT as teamSaPut, DELETE as teamSaDelete } from "@/app/api/teams/[teamId]/service-accounts/[saId]/route";
 import { DELETE as teamTokenDelete } from "@/app/api/teams/[teamId]/service-accounts/[saId]/tokens/[tokenId]/route";
+import { DELETE as tenantTokenDelete } from "@/app/api/tenant/service-accounts/[id]/tokens/[tokenId]/route";
 import { PUT as teamKeyPut } from "@/app/api/teams/[teamId]/service-accounts/[saId]/public-key/route";
 import { DELETE as removeMember, PUT as changeRole } from "@/app/api/teams/[teamId]/members/[memberId]/route";
 import { POST as rotateKey } from "@/app/api/teams/[teamId]/rotate-key/route";
@@ -82,7 +92,6 @@ import { ACTOR_TYPE } from "@/lib/constants/audit/audit";
 
 const hex = (n: number) => randomBytes(n).toString("hex");
 const BASE = "http://localhost";
-const ROUNDS = 3;
 
 type User = { id: string; cookie: string };
 type Fx = {
@@ -183,16 +192,24 @@ describe("team service-account races — real-DB integration", () => {
     return id;
   }
 
-  async function token(f: Fx, saId: string, createdBy: string): Promise<string> {
+  async function token(f: Fx, saId: string, createdBy: string, issuedVia: "TENANT" | "TEAM" = "TEAM"): Promise<string> {
     const id = randomUUID();
     await sql(
       `INSERT INTO service_account_tokens (id, service_account_id, tenant_id, token_hash, prefix, name, scope, expires_at,
          created_by_id, issued_via, created_at)
        VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'sa_abcd', 'tok', 'grants:read', now() + interval '30 days',
-         $5::uuid, 'TEAM', now() - interval '1 hour')`,
-      id, saId, f.tenantId, hashToken(`sa_${hex(24)}`), createdBy,
+         $5::uuid, $6::"SaTokenIssuer", now() - interval '1 hour')`,
+      id, saId, f.tenantId, hashToken(`sa_${hex(24)}`), createdBy, issuedVia,
     );
     return id;
+  }
+
+  async function revocationOf(tokenId: string): Promise<{ reason: string | null; revoked_at: Date | null }> {
+    const [row] = await sql<{ reason: string | null; revoked_at: Date | null }>(
+      `SELECT revoked_reason::text AS reason, revoked_at FROM service_account_tokens WHERE id = $1::uuid`,
+      tokenId,
+    );
+    return row;
   }
 
   async function saRow(id: string) {
@@ -255,6 +272,11 @@ describe("team service-account races — real-DB integration", () => {
   const revokeToken = (f: Fx, saId: string, tokenId: string) =>
     as(f.actor, () => teamTokenDelete(req(f.actor, `/api/teams/${f.teamId}/service-accounts/${saId}/tokens/${tokenId}`, "DELETE"), {
       params: Promise.resolve({ teamId: f.teamId, saId, tokenId }),
+    }));
+
+  const tenantRevokeToken = (f: Fx, saId: string, tokenId: string) =>
+    as(f.owner, () => tenantTokenDelete(req(f.owner, `/api/tenant/service-accounts/${saId}/tokens/${tokenId}`, "DELETE"), {
+      params: Promise.resolve({ id: saId, tokenId }),
     }));
 
   const demoteActor = (f: Fx) =>
@@ -569,71 +591,190 @@ describe("team service-account races — real-DB integration", () => {
   // ── No-deadlock cells ────────────────────────────────────────
 
   describe("no deadlock: C3 against the writers it shares locks with", () => {
-    /** Run both sides together; neither may reject (a 40P01 would) nor answer 5xx. */
-    async function settleBoth(a: Promise<Response | unknown>, b: Promise<Response | unknown>) {
-      const results = await Promise.allSettled([a, b]);
-      for (const r of results) {
-        expect(r.status, r.status === "rejected" ? String(r.reason) : "").toBe("fulfilled");
-        if (r.status === "fulfilled" && r.value instanceof Response) {
-          expect(r.value.status, await r.value.clone().text()).toBeLessThan(500);
-        }
-      }
-      return results.map((r) => (r.status === "fulfilled" ? r.value : undefined));
-    }
+    type Overlap = {
+      name: string;
+      /** A lock the C3 request takes after its C3 locks, held by the blocker. */
+      park: (f: Fx, sa: string, tok: string) => { sql: string; params: unknown[] };
+      /** A fragment of the statement the parked request waits in. */
+      parkedIn: string;
+      send: (f: Fx, sa: string, tok: string) => Promise<Response>;
+      sendStatus: number;
+      writer: (f: Fx) => Promise<unknown>;
+      /** The writer's answer once the request committed first. */
+      settled: (written: unknown) => void | Promise<void>;
+      after?: (f: Fx, sa: string, tok: string) => Promise<void>;
+    };
 
-    const statusOf = (v: unknown) => (v instanceof Response ? v.status : undefined);
+    const capKey = (f: Fx) => ({ sql: `SELECT pg_advisory_xact_lock(hashtext($1::text))`, params: [f.tenantId] });
+    const answered = (status: number) => (written: unknown) => {
+      expect(written).toBeInstanceOf(Response);
+      expect((written as Response).status).toBe(status);
+    };
 
-    it.each([
-      ["the members DELETE removing the actor", removeActor],
-      ["the members PUT demoting the actor", demoteActor],
-      ["the tenant policy PATCH turning the policy off", policyOff],
-    ] as const)("a team create against %s", async (_name, writer) => {
-      for (let i = 0; i < ROUNDS; i++) {
-        const f = await fixture();
-        const [created, written] = await settleBoth(create(f), writer(f));
-        expect(statusOf(written)).toBe(200);
-        expect([201, 403, 409]).toContain(statusOf(created));
-      }
-    });
+    const OVERLAPS: Overlap[] = [
+      {
+        name: "a team create against the members DELETE removing the actor",
+        park: capKey, parkedIn: "pg_advisory_xact_lock",
+        send: (f) => create(f), sendStatus: 201,
+        writer: removeActor, settled: answered(200),
+      },
+      {
+        name: "a team create against the members PUT demoting the actor",
+        park: capKey, parkedIn: "pg_advisory_xact_lock",
+        send: (f) => create(f), sendStatus: 201,
+        writer: demoteActor, settled: answered(200),
+      },
+      {
+        name: "a team create against the tenant policy PATCH turning the policy off",
+        park: capKey, parkedIn: "pg_advisory_xact_lock",
+        send: (f) => create(f), sendStatus: 201,
+        writer: policyOff, settled: answered(200),
+      },
+      {
+        name: "a team create against departFromTenant of the actor",
+        park: capKey, parkedIn: "pg_advisory_xact_lock",
+        send: (f) => create(f), sendStatus: 201,
+        writer: departActor,
+        settled: (written) => {
+          expect(written).toBeDefined();
+        },
+        after: async (f) => {
+          const [row] = await sql<{ departed: boolean }>(
+            `SELECT deactivated_at IS NOT NULL AS departed FROM tenant_members WHERE tenant_id = $1::uuid AND user_id = $2::uuid`,
+            f.tenantId, f.actor.id,
+          );
+          expect(row.departed).toBe(true);
+        },
+      },
+      {
+        name: "a key PUT (with the team key) against the rotate-key route",
+        park: (_f, sa) => ({ sql: `SELECT id FROM service_accounts WHERE id = $1::uuid FOR UPDATE`, params: [sa] }),
+        parkedIn: "FROM service_accounts",
+        send: (f, sa) => keyPut(f, sa), sendStatus: 200,
+        writer: rotate, settled: answered(200),
+      },
+      {
+        name: "C9: a team token revoke against the members PUT demoting the token's creator",
+        park: (_f, _sa, tok) => ({ sql: `SELECT id FROM service_account_tokens WHERE id = $1::uuid FOR UPDATE`, params: [tok] }),
+        parkedIn: "service_account_tokens",
+        send: (f, sa, tok) => revokeToken(f, sa, tok), sendStatus: 200,
+        writer: demoteActor, settled: answered(200),
+        // The request committed first, so the DELETE is the one revoker.
+        after: async (_f, _sa, tok) => {
+          expect((await revocationOf(tok)).reason).toBe("MANUAL");
+        },
+      },
+    ];
 
-    it("a team create against departFromTenant of the actor", async () => {
-      for (let i = 0; i < ROUNDS; i++) {
-        const f = await fixture();
-        const [created] = await settleBoth(create(f), departActor(f));
-        expect([201, 403, 409]).toContain(statusOf(created));
-        const [row] = await sql<{ departed: boolean }>(
-          `SELECT deactivated_at IS NOT NULL AS departed FROM tenant_members WHERE tenant_id = $1::uuid AND user_id = $2::uuid`,
-          f.tenantId, f.actor.id,
-        );
-        expect(row.departed).toBe(true);
-      }
-    });
-
-    it("a key PUT (with the team key) against the rotate-key route", async () => {
-      for (let i = 0; i < ROUNDS; i++) {
-        const f = await fixture();
-        const sa = await serviceAccount(f);
-        const [registered, rotated] = await settleBoth(keyPut(f, sa), rotate(f));
-        expect(statusOf(rotated)).toBe(200);
-        expect([200, 403, 409]).toContain(statusOf(registered));
-      }
-    });
-
-    it("C9: a team token revoke against the members PUT demoting the token's creator", async () => {
-      for (let i = 0; i < ROUNDS; i++) {
+    for (const o of OVERLAPS) {
+      it(`${o.name}: the writer waits on the parked request, then both settle without a deadlock`, async () => {
         const f = await fixture();
         const sa = await serviceAccount(f);
         const tok = await token(f, sa, f.actor.id);
-        const [revoked, demoted] = await settleBoth(revokeToken(f, sa, tok), demoteActor(f));
-        expect(statusOf(demoted)).toBe(200);
-        expect([200, 403, 409]).toContain(statusOf(revoked));
-        // Exactly one revoker ended it: the DELETE (MANUAL) or the demotion's trigger.
-        const [row] = await sql<{ reason: string }>(
-          `SELECT revoked_reason::text AS reason FROM service_account_tokens WHERE id = $1::uuid`,
-          tok,
-        );
-        expect(["MANUAL", "CREATOR_AUTHORITY_LOST"]).toContain(row.reason);
+        const park = o.park(f, sa, tok);
+        const blocker = await race.holdRowLock(park.sql, park.params);
+        let sent: Promise<Response> | undefined;
+        let written: Promise<unknown> | undefined;
+        try {
+          sent = o.send(f, sa, tok);
+          sent.catch(() => {});
+          const requestPid = await race.waitForBackendBlockedBy(blocker.pid);
+          expect(await waitingIn(requestPid)).toContain(o.parkedIn);
+          written = o.writer(f);
+          written.catch(() => {});
+          // The writer is inside its transaction, queued on a lock the parked request holds.
+          await race.waitForBackendBlockedBy(requestPid);
+        } finally {
+          await blocker.release();
+        }
+        const [res, wrote] = await Promise.allSettled([sent, written]);
+        expect(res.status, res.status === "rejected" ? String(res.reason) : "").toBe("fulfilled");
+        expect(wrote.status, wrote.status === "rejected" ? String(wrote.reason) : "").toBe("fulfilled");
+        if (res.status !== "fulfilled" || wrote.status !== "fulfilled") return;
+        expect(res.value.status, await res.value.clone().text()).toBe(o.sendStatus);
+        await o.settled(wrote.value);
+        await o.after?.(f, sa, tok);
+      });
+    }
+  });
+
+  // ── Manual revoke CAS (C4/C9) ─────────────────────────────────
+
+  describe("a manual token revoke does not overwrite a C9 revocation", () => {
+    /** A second team ADMIN who creates the token; the actor (or the owner) revokes it. */
+    async function teamCreator(f: Fx): Promise<{ user: User; row: string }> {
+      const user = await tenantUser(f.tenantId, "MEMBER");
+      return { user, row: await teamMember(f, user.id, "ADMIN") };
+    }
+
+    async function revokeAudits(f: Fx): Promise<number> {
+      return (await saAudits(f)).filter((a) => a.action === "SERVICE_ACCOUNT_TOKEN_REVOKE").length;
+    }
+
+    it("team route: a creator demotion committed while the DELETE waits on the token row is refused, reason kept, unaudited", async () => {
+      const f = await fixture();
+      const creator = await teamCreator(f);
+      const sa = await serviceAccount(f, { creator: creator.user.id });
+      const tok = await token(f, sa, creator.user.id, "TEAM");
+      let parkedIn = "";
+      const res = await race.parkBehind(
+        `UPDATE team_members SET role = 'MEMBER' WHERE id = $1::uuid`,
+        [creator.row],
+        () => revokeToken(f, sa, tok),
+        async (_b, pid) => {
+          parkedIn = await waitingIn(pid);
+        },
+      );
+      expect(parkedIn).toContain("service_account_tokens");
+      expect(res.status).toBe(409);
+      expect(await errorOf(res)).toBe("SA_TOKEN_ALREADY_REVOKED");
+      expect((await revocationOf(tok)).reason).toBe("CREATOR_AUTHORITY_LOST");
+      expect(await revokeAudits(f)).toBe(0);
+    });
+
+    it("tenant route: a creator demotion committed while the DELETE waits on the token row is refused, reason kept, unaudited", async () => {
+      const f = await fixture();
+      const creator = await tenantUser(f.tenantId, "ADMIN");
+      const sa = await serviceAccount(f, { creator: creator.id });
+      const tok = await token(f, sa, creator.id, "TENANT");
+      let parkedIn = "";
+      const res = await race.parkBehind(
+        `UPDATE tenant_members SET role = 'MEMBER' WHERE tenant_id = $1::uuid AND user_id = $2::uuid`,
+        [f.tenantId, creator.id],
+        () => tenantRevokeToken(f, sa, tok),
+        async (_b, pid) => {
+          parkedIn = await waitingIn(pid);
+        },
+      );
+      expect(parkedIn).toContain("service_account_tokens");
+      expect(res.status).toBe(409);
+      expect(await errorOf(res)).toBe("SA_TOKEN_ALREADY_REVOKED");
+      expect((await revocationOf(tok)).reason).toBe("CREATOR_AUTHORITY_LOST");
+      expect(await revokeAudits(f)).toBe(0);
+    });
+
+    it("both routes: after a committed demotion the DELETE is refused, the trigger's revocation kept, unaudited", async () => {
+      const f = await fixture();
+      const teamSide = await teamCreator(f);
+      const teamSa = await serviceAccount(f, { creator: teamSide.user.id });
+      const teamTok = await token(f, teamSa, teamSide.user.id, "TEAM");
+      const tenantSide = await tenantUser(f.tenantId, "ADMIN");
+      const tenantSa = await serviceAccount(f, { creator: tenantSide.id });
+      const tenantTok = await token(f, tenantSa, tenantSide.id, "TENANT");
+
+      await sql(`UPDATE team_members SET role = 'MEMBER' WHERE id = $1::uuid`, teamSide.row);
+      await sql(`UPDATE tenant_members SET role = 'MEMBER' WHERE tenant_id = $1::uuid AND user_id = $2::uuid`, f.tenantId, tenantSide.id);
+      const before = { team: await revocationOf(teamTok), tenant: await revocationOf(tenantTok) };
+      expect(before.team.reason).toBe("CREATOR_AUTHORITY_LOST");
+      expect(before.tenant.reason).toBe("CREATOR_AUTHORITY_LOST");
+
+      for (const res of [await revokeToken(f, teamSa, teamTok), await tenantRevokeToken(f, tenantSa, tenantTok)]) {
+        expect(res.status).toBe(409);
+        expect(await errorOf(res)).toBe("SA_TOKEN_ALREADY_REVOKED");
       }
+      expect(await revocationOf(teamTok)).toEqual(before.team);
+      expect(await revocationOf(tenantTok)).toEqual(before.tenant);
+      expect(await revokeAudits(f)).toBe(0);
     });
   });
 });

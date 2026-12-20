@@ -19,9 +19,14 @@ import { readMemberDepartureMark, writeMemberDepartureMark } from "@/lib/tenant-
  * to them; lowercase keeps the list free of duplicates). Adds rather than
  * overwrites, so nested and repeated calls in one transaction compose, and
  * restores the previous value once `fn` succeeds. When `fn` throws, the
- * original error is rethrown without touching the database: the transaction
- * is aborted and discards the setting anyway, and a restore would fail with
- * 25P02 and mask the error.
+ * original error is rethrown without touching the database. A failed
+ * statement aborts the transaction, which discards the setting, and a restore
+ * would fail with 25P02 and mask the error. A JS-level throw before any
+ * statement (e.g. TeamRotationInProgressError from withBoundedLockWait)
+ * leaves the transaction healthy with the mark still set: a caller that
+ * catches such an error inside the transaction and goes on writing would run
+ * with the triggers skipping these users. Every current caller catches
+ * outside the transaction.
  *
  * Pass exactly the users the departure transitions and will revoke. Takes a
  * TransactionClient on purpose: in autocommit the setting would last for one

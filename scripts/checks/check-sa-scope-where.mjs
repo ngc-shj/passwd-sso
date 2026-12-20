@@ -55,7 +55,7 @@ const MIN_SITES = Number(process.env.SA_SCOPE_WHERE_MIN_SITES ?? 2);
 
 const HELPERS = {
   serviceAccount: new Set(["saWhere", "saWhereUnique", "saListWhere"]),
-  serviceAccountToken: new Set(["saTokenWhere", "saTokenWhereUnique", "saTokenListWhere"]),
+  serviceAccountToken: new Set(["saTokenWhere", "saTokenUnrevokedWhere", "saTokenListWhere"]),
 };
 const ALL_HELPERS = new Set([...HELPERS.serviceAccount, ...HELPERS.serviceAccountToken]);
 const LOCK_HELPER = "lockServiceAccount";

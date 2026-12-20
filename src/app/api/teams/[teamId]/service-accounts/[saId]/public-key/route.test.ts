@@ -181,16 +181,29 @@ describe("PUT /api/teams/[teamId]/service-accounts/[saId]/public-key", () => {
     expect(mockStepUp).not.toHaveBeenCalled();
   });
 
-  it("refuses without step-up, before the limiter", async () => {
+  // A valid key on an SA whose lock would succeed: a bypassed check would reach the write.
+  it("refuses without step-up, before the limiter, the lock and the write", async () => {
+    const jwk = await makeJwk();
+    lockedRow(null, { live: 2 });
     mockStepUp.mockResolvedValue(NextResponse.json({ error: "SESSION_STEP_UP_REQUIRED" }, { status: 403 }));
-    expect((await put({ publicKeyJwk: "{}" })).status).toBe(403);
+    const { status, json } = await parseResponse(await put({ publicKeyJwk: jwk.publicJwk }));
+    expect(status).toBe(403);
+    expect(json.error).toBe("SESSION_STEP_UP_REQUIRED");
     expect(mockLimiterCheck).not.toHaveBeenCalled();
+    expect(mockLockTeamWriter).not.toHaveBeenCalled();
+    expect(mockSaUpdate).not.toHaveBeenCalled();
+    expect(mockLogAuditInTx).not.toHaveBeenCalled();
   });
 
-  it("answers 429 when the key limiter refuses", async () => {
+  it("answers 429 when the key limiter refuses, before the lock and the write", async () => {
+    const jwk = await makeJwk();
+    lockedRow(null, { live: 2 });
     mockLimiterCheck.mockResolvedValue({ allowed: false, retryAfterMs: 1000 });
-    expect((await put({ publicKeyJwk: "{}" })).status).toBe(429);
+    expect((await put({ publicKeyJwk: jwk.publicJwk })).status).toBe(429);
     expect(mockLimiterCheck).toHaveBeenCalledWith(`rl:sa_public_key:${TENANT_ID}:${ACTOR_ID}`);
+    expect(mockLockTeamWriter).not.toHaveBeenCalled();
+    expect(mockSaUpdate).not.toHaveBeenCalled();
+    expect(mockLogAuditInTx).not.toHaveBeenCalled();
   });
 
   it("refuses an unknown body field with 400", async () => {
@@ -230,6 +243,19 @@ describe("DELETE /api/teams/[teamId]/service-accounts/[saId]/public-key", () => 
     expect((await del()).status).toBe(404);
   });
 
+  // A live key with live grants: a bypassed step-up would clear it and audit.
+  it("refuses without step-up, before the limiter, the lock and the write", async () => {
+    lockedRow("a".repeat(64), { live: 1 });
+    mockStepUp.mockResolvedValue(NextResponse.json({ error: "SESSION_STEP_UP_REQUIRED" }, { status: 403 }));
+    const { status, json } = await parseResponse(await del());
+    expect(status).toBe(403);
+    expect(json.error).toBe("SESSION_STEP_UP_REQUIRED");
+    expect(mockLimiterCheck).not.toHaveBeenCalled();
+    expect(mockLockTeamWriter).not.toHaveBeenCalled();
+    expect(mockSaUpdate).not.toHaveBeenCalled();
+    expect(mockLogAuditInTx).not.toHaveBeenCalled();
+  });
+
   it("writes nothing when no key is registered", async () => {
     lockedRow(null);
     expect((await del()).status).toBe(200);
@@ -257,8 +283,11 @@ describe("authentication and team permission (C2)", () => {
   });
 
   it("answers 403 when the actor has no active row in the team's tenant (D3)", async () => {
+    lockedRow("a".repeat(64), { live: 1 });
     mockResolveScope.mockResolvedValue(NextResponse.json({ error: "FORBIDDEN" }, { status: 403 }));
     expect((await del()).status).toBe(403);
     expect(mockResolveScope).toHaveBeenCalledWith(ACTOR_ID, TEAM_ID);
+    expect(mockLockTeamWriter).not.toHaveBeenCalled();
+    expect(mockSaUpdate).not.toHaveBeenCalled();
   });
 });

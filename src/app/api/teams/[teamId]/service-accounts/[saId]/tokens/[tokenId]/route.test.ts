@@ -10,7 +10,7 @@ const {
   mockLogAuditInTx,
   mockSaFindFirst,
   mockTokenFindFirst,
-  mockTokenUpdate,
+  mockTokenUpdateMany,
 } = vi.hoisted(() => ({
   mockResolveScope: vi.fn(),
   mockWithTenantRls: vi.fn(async (prisma: unknown, _tenantId: unknown, fn: (tx: unknown) => unknown) => fn(prisma)),
@@ -19,7 +19,7 @@ const {
   mockLogAuditInTx: vi.fn(),
   mockSaFindFirst: vi.fn(),
   mockTokenFindFirst: vi.fn(),
-  mockTokenUpdate: vi.fn(),
+  mockTokenUpdateMany: vi.fn(),
 }));
 
 const { mockAuth, mockRequireTeamPermission } = vi.hoisted(() => ({
@@ -36,7 +36,7 @@ vi.mock("@/lib/team/team-service-account-scope", () => ({ resolveTeamServiceAcco
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     serviceAccount: { findFirst: mockSaFindFirst },
-    serviceAccountToken: { findFirst: mockTokenFindFirst, update: mockTokenUpdate },
+    serviceAccountToken: { findFirst: mockTokenFindFirst, updateMany: mockTokenUpdateMany },
   },
 }));
 vi.mock("@/lib/tenant-rls", async (importOriginal) => ({
@@ -86,7 +86,7 @@ beforeEach(() => {
   mockLockTeamWriter.mockResolvedValue(undefined);
   mockSaFindFirst.mockResolvedValue({ id: SA_ID, isActive: true });
   mockTokenFindFirst.mockResolvedValue({ id: TOKEN_ID, revokedAt: null });
-  mockTokenUpdate.mockResolvedValue({ id: TOKEN_ID });
+  mockTokenUpdateMany.mockResolvedValue({ count: 1 });
 });
 
 describe("DELETE /api/teams/[teamId]/service-accounts/[saId]/tokens/[tokenId]", () => {
@@ -98,8 +98,8 @@ describe("DELETE /api/teams/[teamId]/service-accounts/[saId]/tokens/[tokenId]", 
       tenantId: TENANT_ID, teamId: TEAM_ID, actorId: ACTOR_ID, requirePolicy: false, requireTeamKey: false,
     });
     expect(mockTokenFindFirst.mock.calls[0][0].where).toEqual(TOKEN_WHERE);
-    expect(mockTokenUpdate.mock.calls[0][0]).toMatchObject({
-      where: TOKEN_WHERE,
+    expect(mockTokenUpdateMany.mock.calls[0][0]).toMatchObject({
+      where: { ...TOKEN_WHERE, revokedAt: null },
       data: { revokedReason: "MANUAL", revokedAt: expect.any(Date) },
     });
     expect(mockLogAuditInTx).toHaveBeenCalledWith(
@@ -114,7 +114,7 @@ describe("DELETE /api/teams/[teamId]/service-accounts/[saId]/tokens/[tokenId]", 
     mockRequireRecentSession.mockResolvedValue(NextResponse.json({ error: "SESSION_STEP_UP_REQUIRED" }, { status: 403 }));
     expect((await del()).status).toBe(404);
     expect(mockRequireRecentSession).not.toHaveBeenCalled();
-    expect(mockTokenUpdate).not.toHaveBeenCalled();
+    expect(mockTokenUpdateMany).not.toHaveBeenCalled();
   });
 
   it("answers 404 for an SA out of the team scope", async () => {
@@ -126,7 +126,7 @@ describe("DELETE /api/teams/[teamId]/service-accounts/[saId]/tokens/[tokenId]", 
   it("refuses without step-up", async () => {
     mockRequireRecentSession.mockResolvedValue(NextResponse.json({ error: "SESSION_STEP_UP_REQUIRED" }, { status: 403 }));
     expect((await del()).status).toBe(403);
-    expect(mockTokenUpdate).not.toHaveBeenCalled();
+    expect(mockTokenUpdateMany).not.toHaveBeenCalled();
   });
 
   it("answers SA_TOKEN_ALREADY_REVOKED after step-up", async () => {
@@ -143,7 +143,26 @@ describe("DELETE /api/teams/[teamId]/service-accounts/[saId]/tokens/[tokenId]", 
     const { status, json } = await parseResponse(await del());
     expect(status).toBe(409);
     expect(json.error).toBe("SA_TOKEN_ALREADY_REVOKED");
-    expect(mockTokenUpdate).not.toHaveBeenCalled();
+    expect(mockTokenUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses without an audit row when another revoker ended the token under the lock (CAS lost)", async () => {
+    mockTokenUpdateMany.mockResolvedValue({ count: 0 });
+    const { status, json } = await parseResponse(await del());
+    expect(status).toBe(409);
+    expect(json.error).toBe("SA_TOKEN_ALREADY_REVOKED");
+    expect(mockLogAuditInTx).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["saId", { saId: "not-a-uuid", tokenId: TOKEN_ID }],
+    ["tokenId", { saId: SA_ID, tokenId: "not-a-uuid" }],
+  ] as const)("answers 404 for a non-uuid %s, before any read or step-up", async (_l, ids) => {
+    const res = await DELETE(createRequest("DELETE", URL), createParams({ teamId: TEAM_ID, ...ids }));
+    expect(res.status).toBe(404);
+    expect(mockSaFindFirst).not.toHaveBeenCalled();
+    expect(mockTokenFindFirst).not.toHaveBeenCalled();
+    expect(mockRequireRecentSession).not.toHaveBeenCalled();
   });
 
   it("answers 403 when the writer lock refuses the actor's team role", async () => {
@@ -151,7 +170,7 @@ describe("DELETE /api/teams/[teamId]/service-accounts/[saId]/tokens/[tokenId]", 
     const { status, json } = await parseResponse(await del());
     expect(status).toBe(403);
     expect(json.error).toBe("FORBIDDEN");
-    expect(mockTokenUpdate).not.toHaveBeenCalled();
+    expect(mockTokenUpdateMany).not.toHaveBeenCalled();
     expect(mockLogAuditInTx).not.toHaveBeenCalled();
   });
 });
@@ -178,5 +197,7 @@ describe("authentication and team permission (C2)", () => {
     mockResolveScope.mockResolvedValue(NextResponse.json({ error: "FORBIDDEN" }, { status: 403 }));
     expect((await del()).status).toBe(403);
     expect(mockResolveScope).toHaveBeenCalledWith(ACTOR_ID, TEAM_ID);
+    expect(mockLockTeamWriter).not.toHaveBeenCalled();
+    expect(mockTokenUpdateMany).not.toHaveBeenCalled();
   });
 });

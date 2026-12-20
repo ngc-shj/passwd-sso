@@ -1,12 +1,14 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   SA_UPDATE_KIND,
+  ServiceAccountRefusal,
   classifySaUpdate,
   clampTokenExpiry,
   deactivationSourceOf,
   hasTenantFootprint,
   mintSaToken,
   teamCapLockKey,
+  tenantRevokeServiceAccountToken,
 } from "@/lib/services/service-account-service";
 import { MS_PER_DAY } from "@/lib/constants/time";
 
@@ -121,5 +123,29 @@ describe("mintSaToken", () => {
 describe("teamCapLockKey", () => {
   it("keys the team cap apart from the tenant key", () => {
     expect(teamCapLockKey("t-1")).toBe("team-sa-cap:t-1");
+  });
+});
+
+describe("tenantRevokeServiceAccountToken", () => {
+  const SCOPE = { kind: "tenant", tenantId: "t1" } as const;
+  const txWith = (count: number) => {
+    const updateMany = vi.fn().mockResolvedValue({ count });
+    return { tx: { serviceAccountToken: { updateMany } } as never, updateMany };
+  };
+
+  it("revokes only an unrevoked token of the addressed SA, with reason MANUAL", async () => {
+    const { tx, updateMany } = txWith(1);
+    await tenantRevokeServiceAccountToken(tx, SCOPE, "sa1", "tok1");
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: "tok1", serviceAccountId: "sa1", serviceAccount: { id: "sa1", tenantId: "t1" }, revokedAt: null },
+      data: { revokedAt: expect.any(Date), revokedReason: "MANUAL" },
+    });
+  });
+
+  it("refuses SA_TOKEN_ALREADY_REVOKED when the CAS matched no row", async () => {
+    const { tx } = txWith(0);
+    const err = await tenantRevokeServiceAccountToken(tx, SCOPE, "sa1", "tok1").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ServiceAccountRefusal);
+    expect((err as ServiceAccountRefusal).code).toBe("SA_TOKEN_ALREADY_REVOKED");
   });
 });

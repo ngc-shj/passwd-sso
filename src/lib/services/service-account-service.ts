@@ -40,7 +40,7 @@ import {
   saListWhere,
   saTokenListWhere,
   saTokenWhere,
-  saTokenWhereUnique,
+  saTokenUnrevokedWhere,
   saWhere,
   saWhereUnique,
   teamActiveSaCount,
@@ -548,13 +548,18 @@ export async function tenantCreateServiceAccountToken(
   });
 }
 
-/** C8 token revoke (unlocked): only sets revokedAt. */
+/**
+ * C8 token revoke (unlocked): only sets revokedAt; the route audits after it.
+ * A CAS on revokedAt: an earlier revocation (C9 trigger, departure,
+ * containment) keeps its time and reason, and of two concurrent revokes one
+ * wins. The loser, or a token that is gone, is refused as already revoked.
+ */
 export async function tenantRevokeServiceAccountToken(tx: Tx, scope: TenantScope, saId: string, tokenId: string) {
-  await tx.serviceAccountToken.update({
-    where: saTokenWhereUnique(scope, saId, tokenId),
+  const { count } = await tx.serviceAccountToken.updateMany({
+    where: saTokenUnrevokedWhere(scope, saId, tokenId),
     data: { revokedAt: new Date(), revokedReason: "MANUAL" },
-    select: { id: true },
   });
+  if (count === 0) throw new ServiceAccountRefusal(API_ERROR.SA_TOKEN_ALREADY_REVOKED);
 }
 
 /**
@@ -826,11 +831,12 @@ export async function teamRevokeServiceAccountToken(
   const token = await findServiceAccountTokenInScope(tx, ctx.scope, saId, tokenId);
   if (!token) throw new ServiceAccountRefusal(API_ERROR.NOT_FOUND);
   if (token.revokedAt) throw new ServiceAccountRefusal(API_ERROR.SA_TOKEN_ALREADY_REVOKED);
-  await tx.serviceAccountToken.update({
-    where: saTokenWhereUnique(ctx.scope, saId, tokenId),
+  // The same CAS as the tenant revoke: audited only when this call ended the token.
+  const { count } = await tx.serviceAccountToken.updateMany({
+    where: saTokenUnrevokedWhere(ctx.scope, saId, tokenId),
     data: { revokedAt: new Date(), revokedReason: "MANUAL" },
-    select: { id: true },
   });
+  if (count === 0) throw new ServiceAccountRefusal(API_ERROR.SA_TOKEN_ALREADY_REVOKED);
   await logAuditInTx(tx, ctx.scope.tenantId, {
     ...teamAudit(ctx),
     action: AUDIT_ACTION.SERVICE_ACCOUNT_TOKEN_REVOKE,

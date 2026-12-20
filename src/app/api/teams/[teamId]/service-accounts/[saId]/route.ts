@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { requireTeamPermission } from "@/lib/auth/access/team-auth";
@@ -39,6 +40,8 @@ async function handleGET(req: NextRequest, { params }: RouteContext) {
   if (resolved instanceof NextResponse) return resolved;
   const { scope } = resolved;
 
+  if (!z.string().uuid().safeParse(saId).success) return notFound();
+
   // Another team's SA, an unbound one and a missing one all answer 404 (FR3).
   const account = await withTenantRls(prisma, scope.tenantId, async (tx) =>
     getTeamServiceAccount(tx, scope, saId),
@@ -64,6 +67,8 @@ async function handlePUT(req: NextRequest, { params }: RouteContext) {
   const resolved = await resolveTeamServiceAccountScope(session.user.id, teamId);
   if (resolved instanceof NextResponse) return resolved;
   const { actorUserId, scope } = resolved;
+
+  if (!z.string().uuid().safeParse(saId).success) return notFound();
 
   const existing = await withTenantRls(prisma, scope.tenantId, async (tx) =>
     findServiceAccountInScope(tx, scope, saId),
@@ -116,6 +121,8 @@ async function handleDELETE(req: NextRequest, { params }: RouteContext) {
   const resolved = await resolveTeamServiceAccountScope(session.user.id, teamId);
   if (resolved instanceof NextResponse) return resolved;
   const { actorUserId, scope } = resolved;
+
+  if (!z.string().uuid().safeParse(saId).success) return notFound();
 
   const existing = await withTenantRls(prisma, scope.tenantId, async (tx) =>
     findServiceAccountInScope(tx, scope, saId),

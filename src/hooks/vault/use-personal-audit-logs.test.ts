@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
-import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "@/lib/constants";
+import { AUDIT_ACTION, AUDIT_ACTION_GROUP, AUDIT_ACTION_GROUPS_PERSONAL, AUDIT_TARGET_TYPE } from "@/lib/constants";
+import enAuditLog from "../../../messages/en/AuditLog.json";
+import jaAuditLog from "../../../messages/ja/AuditLog.json";
 import { deriveEncryptionKey, encryptData } from "@/lib/crypto/crypto-client";
 import { buildPersonalEntryAAD, VAULT_TYPE } from "@/lib/crypto/crypto-aad";
 import type { AuditLogItem } from "@/hooks/vault/use-audit-logs";
@@ -60,6 +62,32 @@ describe("usePersonalAuditLogs", () => {
 
   it("includes the emergency group in the personal action groups", () => {
     expect(PERSONAL_AUDIT_ACTION_GROUPS.map((g) => g.label)).toContain("groupEmergency");
+  });
+
+  it("offers every group the personal audit API accepts, each with its actions, in order", () => {
+    const offered = PERSONAL_AUDIT_ACTION_GROUPS.map((g) => [g.value, g.actions]);
+
+    expect(offered).toEqual(Object.entries(AUDIT_ACTION_GROUPS_PERSONAL));
+    for (const group of [
+      AUDIT_ACTION_GROUP.FOLDER,
+      AUDIT_ACTION_GROUP.HISTORY,
+      AUDIT_ACTION_GROUP.API_KEYS,
+      AUDIT_ACTION_GROUP.TRAVEL_MODE,
+      AUDIT_ACTION_GROUP.WEBAUTHN,
+      AUDIT_ACTION_GROUP.SSH,
+    ]) {
+      expect(offered.map(([value]) => value)).toContain(group);
+    }
+  });
+
+  it("labels every offered group with a message present in en and ja", () => {
+    const labels = PERSONAL_AUDIT_ACTION_GROUPS.map((g) => g.label);
+
+    expect(labels).toHaveLength(Object.keys(AUDIT_ACTION_GROUPS_PERSONAL).length);
+    for (const label of labels) {
+      expect(enAuditLog).toHaveProperty([label]);
+      expect(jaAuditLog).toHaveProperty([label]);
+    }
   });
 
   it("resolves entry names with the session user's AAD", async () => {

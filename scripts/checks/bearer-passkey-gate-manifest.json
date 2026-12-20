@@ -250,22 +250,22 @@
     "src/lib/services/service-account-service.ts#findServiceAccountTokenInScope": {
       "class": "opaque-where",
       "calls": 1,
-      "reason": "The 404 pre-read of one token on the addressed SA (team-admin-service-accounts C2); where is saTokenWhere / saTokenListWhere / saTokenWhereUnique (service-account-scope.ts): the token id, its SA and the SA's tenant (and team) scope, never a digest. Reads id and revokedAt; authenticates nothing."
+      "reason": "The 404 pre-read of one token on the addressed SA (team-admin-service-accounts C2); where is saTokenWhere / saTokenListWhere / saTokenUnrevokedWhere (service-account-scope.ts): the token id, its SA and the SA's tenant (and team) scope, never a digest. Reads id and revokedAt; authenticates nothing."
     },
     "src/lib/services/service-account-service.ts#listServiceAccountTokens": {
       "class": "opaque-where",
       "calls": 1,
-      "reason": "The admin token list of one SA on either surface; where is saTokenWhere / saTokenListWhere / saTokenWhereUnique (service-account-scope.ts): the token id, its SA and the SA's tenant (and team) scope, never a digest. Returns no digest; authenticates nothing."
+      "reason": "The admin token list of one SA on either surface; where is saTokenWhere / saTokenListWhere / saTokenUnrevokedWhere (service-account-scope.ts): the token id, its SA and the SA's tenant (and team) scope, never a digest. Returns no digest; authenticates nothing."
     },
     "src/lib/services/service-account-service.ts#tenantRevokeServiceAccountToken": {
       "class": "opaque-where",
       "calls": 1,
-      "reason": "Tenant token DELETE; where is saTokenWhere / saTokenListWhere / saTokenWhereUnique (service-account-scope.ts): the token id, its SA and the SA's tenant (and team) scope, never a digest. Revocation only (revokedAt, revokedReason)."
+      "reason": "Tenant token DELETE; where is saTokenWhere / saTokenListWhere / saTokenUnrevokedWhere (service-account-scope.ts): the token id, its SA and the SA's tenant (and team) scope, never a digest. Revocation only (revokedAt, revokedReason)."
     },
     "src/lib/services/service-account-service.ts#teamRevokeServiceAccountToken": {
       "class": "opaque-where",
       "calls": 1,
-      "reason": "Team token DELETE; where is saTokenWhere / saTokenListWhere / saTokenWhereUnique (service-account-scope.ts): the token id, its SA and the SA's tenant (and team) scope, never a digest. Revocation only (revokedAt, revokedReason)."
+      "reason": "Team token DELETE; where is saTokenWhere / saTokenListWhere / saTokenUnrevokedWhere (service-account-scope.ts): the token id, its SA and the SA's tenant (and team) scope, never a digest. Revocation only (revokedAt, revokedReason)."
     },
     "src/lib/services/service-account-service.ts#tenantUpdateServiceAccount": {
       "class": "opaque-where",

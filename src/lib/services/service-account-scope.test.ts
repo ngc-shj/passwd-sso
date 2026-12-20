@@ -5,7 +5,7 @@ import {
   saListWhere,
   saTokenListWhere,
   saTokenWhere,
-  saTokenWhereUnique,
+  saTokenUnrevokedWhere,
   saWhere,
   saWhereUnique,
   teamActiveSaCount,
@@ -35,10 +35,17 @@ describe("SA predicates", () => {
       serviceAccountId: "sa1",
       serviceAccount: { id: "sa1", tenantId: "t1", teamId: "team1" },
     });
-    expect(saTokenWhereUnique(TENANT, "sa1", "tok1")).toEqual({
+    expect(saTokenUnrevokedWhere(TENANT, "sa1", "tok1")).toEqual({
       id: "tok1",
       serviceAccountId: "sa1",
       serviceAccount: { id: "sa1", tenantId: "t1" },
+      revokedAt: null,
+    });
+    expect(saTokenUnrevokedWhere(TEAM, "sa1", "tok1")).toEqual({
+      id: "tok1",
+      serviceAccountId: "sa1",
+      serviceAccount: { id: "sa1", tenantId: "t1", teamId: "team1" },
+      revokedAt: null,
     });
     expect(saTokenListWhere(TEAM, "sa1")).toEqual({
       serviceAccountId: "sa1",

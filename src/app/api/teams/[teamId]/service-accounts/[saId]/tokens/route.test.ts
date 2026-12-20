@@ -162,6 +162,21 @@ describe("GET /api/teams/[teamId]/service-accounts/[saId]/tokens", () => {
   });
 });
 
+describe("a non-uuid saId", () => {
+  const bad = () => createParams({ teamId: TEAM_ID, saId: "not-a-uuid" });
+  it.each([
+    ["GET", () => GET(createRequest("GET", URL), bad())],
+    ["POST", () => POST(createRequest("POST", URL, { body: validBody() }), bad())],
+  ])("%s answers 404 before any read, step-up or write", async (_m, call) => {
+    expect((await call()).status).toBe(404);
+    expect(mockSaFindFirst).not.toHaveBeenCalled();
+    expect(mockTokenFindMany).not.toHaveBeenCalled();
+    expect(mockRequireRecentSession).not.toHaveBeenCalled();
+    expect(mockLockTeamWriter).not.toHaveBeenCalled();
+    expect(mockTokenCreate).not.toHaveBeenCalled();
+  });
+});
+
 describe("POST /api/teams/[teamId]/service-accounts/[saId]/tokens", () => {
   it("issues a TEAM token under the policy-gated lock, the SA share lock and the slot lock; audited in-tx", async () => {
     const res = await post(validBody({ scope: ["grants:read", "vault:status"] }));
