@@ -109,6 +109,28 @@ function segments(text, firstLine = 1, body = false) {
   const startWord = () => {
     if (words.length === 0 && !have) segLine = line;
   };
+  // bash deletes a backslash-newline before it reads a line (outside single
+  // quotes), so `$\<newline>(` is still `$(`. nx(j) is the first index at or
+  // after j that is not such a pair; at(i, s) the index of the last character
+  // of s read that way from i, or -1; go(to) moves i to `to`, counting lines.
+  let i = 0;
+  const nx = (j) => {
+    while (text[j] === "\\" && text[j + 1] === "\n") j += 2;
+    return j;
+  };
+  const at = (from, s) => {
+    let j = from - 1;
+    for (const ch of s) {
+      j = nx(j + 1);
+      if (text[j] !== ch) return -1;
+    }
+    return j;
+  };
+  const go = (to) => {
+    for (let k = i; k < to; k++) if (text[k] === "\n") line++;
+    return to;
+  };
+  const afterDollar = () => bareDollar >= 0 && nx(bareDollar + 1) === i;
   const top = () => stack[stack.length - 1];
   const inArith = () => stack.length > 0 && top().arith;
   const inParam = () => stack.length > 0 && top().param;
@@ -126,7 +148,7 @@ function segments(text, firstLine = 1, body = false) {
   // nests a new quote, as in bash. bash 5.3's ${ cmd; } and ${| cmd; } run
   // commands this scan does not read, so they fail closed.
   const openParam = (j) => {
-    if (text[j + 1] !== undefined && " \t\n|".includes(text[j + 1]) && !lost) {
+    if (text[nx(j + 1)] !== undefined && " \t\n|".includes(text[nx(j + 1)]) && !lost) {
       lost = [line, "a ${ command; } substitution is not scanned"];
     }
     open("}", true, false, true);
@@ -164,14 +186,23 @@ function segments(text, firstLine = 1, body = false) {
           if (!lost) lost = [opened, `heredoc '${word}' never ends`];
           return i;
         }
-        const end = text.indexOf("\n", i + 1);
-        const stop = end < 0 ? text.length : end;
-        let ln = text.slice(i + 1, stop);
-        if (strip) ln = ln.replace(/^\t+/, "");
-        line++;
-        i = stop;
-        if (ln === word) break;
-        body.push(ln);
+        // With an unquoted delimiter a line ending in an odd run of
+        // backslashes joins the next before the delimiter is matched; <<-
+        // strips the leading tabs of the joined line, as bash does.
+        const phys = [];
+        let logical = "";
+        do {
+          const end = text.indexOf("\n", i + 1);
+          const stop = end < 0 ? text.length : end;
+          const ln = text.slice(i + 1, stop);
+          phys.push(ln);
+          logical = logical.replace(/\\$/, "") + ln;
+          line++;
+          i = stop;
+        } while (!quoted && /(?:^|[^\\])(?:\\\\)*\\$/.test(logical) && i < text.length);
+        if (strip) logical = logical.replace(/^\t+/, "");
+        if (logical === word) break;
+        body.push(...phys);
       }
       if (!quoted && body.length) scanBody(body.join("\n"), start);
     }
@@ -201,7 +232,7 @@ function segments(text, firstLine = 1, body = false) {
     if (word) heredocs.push({ word, strip, quoted, opened: line });
     return i - 1;
   };
-  for (let i = 0; i < text.length; i++) {
+  for (; i < text.length; i++) {
     const c = text[i];
     if (q === "'") {
       if (c === "'") q = "";
@@ -225,14 +256,20 @@ function segments(text, firstLine = 1, body = false) {
     if (q === "body") {
       // A heredoc body: quotes are text; only substitutions run.
       if (c === "\\" && "$`\\".includes(text[i + 1])) i++;
-      else if (c === "$" && text[i + 1] === "(") {
-        open(")", true, text[i + 2] === "(");
-        i++;
+      else if (c === "$" && at(i + 1, "(") >= 0) {
+        i = go(at(i + 1, "("));
+        open(")", true, at(i + 1, "(") >= 0);
       } else if (c === "`") open("`", true);
       else if (c === "\n") line++;
       continue;
     }
-    if (inParam() && !"'\"\\`$}".includes(c) && !("({".includes(c) && bareDollar === i - 1)) {
+    if (
+      inParam() &&
+      !"'\"\\`$}".includes(c) &&
+      !("({".includes(c) && afterDollar()) &&
+      // A process substitution still runs there, unless the ${ } is quoted.
+      !("<>".includes(c) && top().q !== '"' && at(i + 1, "(") >= 0)
+    ) {
       // In ${ … }: text, up to its closing brace.
       if (c === "\n") line++;
       cur += c;
@@ -245,12 +282,12 @@ function segments(text, firstLine = 1, body = false) {
         const n = text[++i] ?? "";
         if (n === "\n") line++;
         else cur += n;
-      } else if (c === "$" && text[i + 1] === "(") {
-        open(")", true, text[i + 2] === "(");
-        i++;
-      } else if (c === "$" && text[i + 1] === "{") {
-        openParam(i + 1);
-        i++;
+      } else if (c === "$" && at(i + 1, "(") >= 0) {
+        i = go(at(i + 1, "("));
+        open(")", true, at(i + 1, "(") >= 0);
+      } else if (c === "$" && at(i + 1, "{") >= 0) {
+        i = go(at(i + 1, "{"));
+        openParam(i);
       } else if (c === "`") open("`", true);
       else {
         if (c === "\n") line++;
@@ -267,7 +304,7 @@ function segments(text, firstLine = 1, body = false) {
     }
     if (c === "'" || c === '"') {
       startWord();
-      q = c === "'" && bareDollar === i - 1 ? "$'" : c;
+      q = c === "'" && afterDollar() ? "$'" : c;
       qLine = line;
       have = true;
     } else if (c === "\\") {
@@ -279,34 +316,42 @@ function segments(text, firstLine = 1, body = false) {
         have = true;
       }
     } else if (c === " " || c === "\t") flush();
-    else if (c === "<" && text.startsWith("<<<", i)) {
+    else if (c === "<" && at(i, "<<<") >= 0) {
       // A here-string: its word follows on the same line.
       startWord();
       cur += "<<<";
       have = true;
-      i += 2;
-    } else if (c === "<" && text[i + 1] === "<" && !inArith()) {
+      i = go(at(i, "<<<"));
+    } else if (c === "<" && at(i, "<<") >= 0 && !inArith()) {
       flush();
-      const strip = text[i + 2] === "-";
-      i = readDelimiter(i + (strip ? 3 : 2), strip);
-    } else if ((c === "<" || c === ">") && text[i + 1] === "(") {
+      // bash 3.2 reads the (( … )) command raw up to `))`, so there a `<<`
+      // in a nested $( ) is no heredoc; bash 5 parses it as one ($(( … ))
+      // both parse). Fail closed.
+      if (stack.some((s) => s.arithCmd) && !lost) lost = [line, "a heredoc inside (( )) is read differently by bash 3.2 and 5"];
+      i = go(at(i, "<<"));
+      const strip = at(i + 1, "-") >= 0;
+      if (strip) i = go(at(i + 1, "-"));
+      i = readDelimiter(i + 1, strip);
+    } else if ((c === "<" || c === ">") && at(i + 1, "(") >= 0) {
       flush();
       startWord();
       words.push(`${c}(`);
+      i = go(at(i + 1, "("));
       open(")", false);
-      i++;
     } else if (c === "(") {
-      if (bareDollar === i - 1) {
+      if (afterDollar()) {
         // $( … ): the output becomes (part of) a word of this command. It
         // runs commands even inside arithmetic; $(( … )) is arithmetic.
         cur = cur.slice(0, -1);
-        open(")", true, text[i + 1] === "(");
+        open(")", true, at(i + 1, "(") >= 0);
       } else {
         // (( … )) is arithmetic, and so is a ( … ) inside it.
         endSeg();
-        open(")", false, inArith() || text[i + 1] === "(");
+        const arithCmd = !inArith() && at(i + 1, "(") >= 0;
+        open(")", false, inArith() || arithCmd);
+        top().arithCmd = arithCmd;
       }
-    } else if (c === "{" && bareDollar === i - 1) {
+    } else if (c === "{" && afterDollar()) {
       cur = cur.slice(0, -1);
       openParam(i);
     } else if (c === "}" && inParam()) {
@@ -323,7 +368,7 @@ function segments(text, firstLine = 1, body = false) {
       while (i + 1 < text.length && text[i + 1] !== "\n") i++;
     } else {
       startWord();
-      if (c === "$") bareDollar = bareDollar === i - 1 ? -1 : i;
+      if (c === "$") bareDollar = afterDollar() ? -1 : i;
       cur += c;
       have = true;
     }

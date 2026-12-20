@@ -1,13 +1,13 @@
 # Code Review: pre-pr-macos-portability
 Date: 2026-12-19
-Review round: 6 (code)
+Review round: 7 (code)
 
 Two branches were reviewed together, because the second exists to make the first pushable:
 
 - **A** — passwd-sso `fix/pre-pr-macos-portability` (commit `eba9d5e36` + review fixes): `scripts/pre-pr.sh` and its self-tests failed on macOS (BSD `paste`, no `grep -P`, bash 3.2, APFS case-insensitivity, `/var` → `/private/var`), so the Claude push hook blocked every push from a Mac.
 - **B** — claude-code-config `fix/pre-pr-push-target` (`hooks/check-pre-pr.sh`, `tests/check-pre-pr.bats`): the push hook gated `$CLAUDE_PROJECT_DIR`'s tree whatever was pushed, so a push from another worktree, or of a branch other than HEAD, was verified against the wrong tree.
 
-Round 1 is recorded first (findings, then its Resolution Status); rounds 2 to 6 follow under "Round 2" to "Round 6".
+Round 1 is recorded first (findings, then its Resolution Status); rounds 2 to 7 follow under "Round 2" to "Round 7".
 
 ## Changes from Previous Round
 Round 1: initial review. Three expert sub-agents (functionality, security, testing) reviewed both branches; seed pre-screening was unavailable.
@@ -667,7 +667,7 @@ N/A — no environment constraints declared in Phase 1. Local verification ran o
 
 ### Mutation verification (round 5)
 - **B:** 11 mutants of the new option resolver, run against the push-target tests; 10 killed. The survivor (accept the last candidate of an ambiguous abbreviation) is now pinned by the `--d` / `--no-d` test. A dead empty-word guard was removed. The full suite passes under bash 5 and 3.2 (175 tests).
-- **A:** 22 mutants of the new code, plus the 24 round-4 mutants still applicable. All are killed except two equivalents. These are keeping the `$` of `${` in the word, and testing `cur.endsWith("$")` for `$(`. The two differ only on inputs bash rejects as syntax errors (`\$(`, `"$"(`). Two other survivors were simplified away: the `\newline` body escape and the `!q` guard on the `${ }` branch.
+- **A:** 22 mutants of the new code, plus the 24 round-4 mutants still applicable. All are killed except two equivalents. These are keeping the `$` of `${` in the word, and testing `cur.endsWith("$")` for `$(`. The two differ only on inputs bash rejects as syntax errors (`\$(`, `"$"(`). (Refuted in round 7: `$\<newline>(` is valid bash, see F-R6-1.) Two other survivors were simplified away: the `\newline` body escape and the `!q` guard on the `${ }` branch.
 
 # Round 6
 
@@ -718,3 +718,39 @@ N/A — no environment constraints declared in Phase 1. B was verified under bas
   - SCAN_LOST: both 5.3 forms;
   - allow: three fail-closed witnesses.
 - 4 of the new cases fail on the round-5 scanner; the rest pin round-5 code. The real tree passes (53 scripts).
+
+# Round 7
+
+## Changes from Previous Round
+Round 7 takes in the round-6 functionality report, which arrived after the round-6 fixes were committed. It reviewed the round-5 diff (A `4b6cea0e1..0d281cfa3`, B `ecc0e1e..709d518`). Every repro was re-run against the round-6 scanner, and ten of its thirteen cases still failed open.
+
+## Functionality Findings (round 6 report)
+- **F-R6-1 [Major]:** in A, the `bareDollar` adjacency test missed a backslash-newline between `$` and the next character. bash deletes `\<newline>` before tokenizing, so `$\<newline>'`, `$\<newline>(` and `$\<newline>{` still open `$'…'`, `$( )` and `${ }`. The scan read a plain quote, a subshell or a word, and printed OK (fails open). This is a round-5 regression, and it refutes the round-5 note that the `cur.endsWith("$")` mutant is equivalent.
+- **F-R6-2 [Major]:** in A, a process substitution inside an unquoted `${ }` (`${x:-<(grep -P a b)}`) was read as text. bash runs it (fails open; round-5 regression).
+- **F-R6-3 [Minor]:** in A, `/bin/bash` 3.2 reads the `(( … ))` command raw up to `))`, so a `<<` in a `$( )` nested inside it is no heredoc there. bash 5 parses it as a heredoc, and so did the scan, which then hid the next lines as a body (fails open on 3.2).
+- **F-R6-4 [Minor]:** in A, heredoc bodies ignored `\<newline>`: a body `$\<newline>(` was not scanned, and a body line ending in `\` did not join the next line before the delimiter was matched. Pre-existing.
+- **F-R6-5 [Minor]:** in A, the same as S-R6-2 (fixed in round 6), plus `"$\<newline>(…)"` in double quotes (F-R6-1's form).
+- **F-R6-6 [Minor]:** in B, the same as S-R6-1 (fixed in round 6).
+- No false positives on valid scripts. In B, every prefix of every long option and its `no-` form, and 1,100 short clusters, matched git's own acceptance and dry-run/delete effect.
+
+## Recurring Issue Check (round 7)
+- **R47 / RT7:** recurs. The scan read text where bash first deletes `\<newline>`, and it took bash 5's parse of `(( ))` for bash 3.2's.
+
+## Environment Verification Report (round 7)
+N/A — no environment constraints declared in Phase 1. A's repros were run under `/bin/bash` 3.2.57, with a PATH grep shim that records whether bash ran `grep -P`. No bash 5 is on this host.
+
+## Resolution Status (round 7)
+
+### F-R6-1..5 (A) — fixed
+- **Backslash-newline:** the scan's lookaheads now read past `\<newline>`, as bash does. This covers `$(`, `$((`, `$'`, `${`, `<(`, `>(`, `<<`, `<<-`, `<<<`, `((` and the `$$` pair, in unquoted text, double quotes, heredoc bodies and the `${ }` text mode. A helper finds the next character, and the jumps count the lines they skip.
+- **`<(` / `>(` in `${ }`:** these leave the text mode unless the `${ }` sits in double quotes. bash 3.2 prints `<(echo hi)` for the quoted form.
+- **`(( ))` heredoc:** a `<<` inside the `(( … ))` command, at any depth, fails closed as `SCAN_LOST`. `$(( … ))` is not affected, since bash 3.2 parses it the same way bash 5 does.
+- **Heredoc delimiter:** with an unquoted delimiter, a line ending in an odd run of backslashes joins the next line before matching. `<<-` strips the leading tabs of the joined line; bash 3.2 does the same (`\` + `<tab>EOF` ends the body).
+- **Tests:** 158 cases (16 new):
+  - deny: every F-R6 repro, the escaped-backslash and `<<-` joins, and `${\<newline> cmd; }`;
+  - SCAN_LOST: a heredoc in `(( ))`;
+  - allow: a heredoc in a `$( )` inside `$(( ))`, including one inside a nested `(( ))`; a quoted `${x:-<(…)}`; a body joined past a would-be delimiter; a `<<-` join onto a tab and text; and a split `<(` as paste's operand.
+- **Proved red:** 10 of the new cases fail on the round-6 scanner.
+- **Mutation:** 10 mutants of the new code, all killed. A first-pass survivor, a whole-loop `\<newline>` splice, was equivalent to the existing escape handlers and was removed.
+- **Verification:** every repro in the functionality report is now flagged, and the real tree passes (53 scripts).
+

@@ -323,6 +323,48 @@ describe("check-bsd-portability — round 6: ${ } and quoting inside it", () => 
   }
 });
 
+describe("check-bsd-portability — round 7: backslash-newline and (( ))", () => {
+  // [name, body, expected marker, marker that must be absent]
+  const deny = [
+    ["an ANSI-C quote split by a backslash-newline", "echo $\\\n'\\''; grep -P a b # '", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["a quoted $( ) split by a backslash-newline", "echo \"$\\\n(grep -P a b)\"", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["a body $( ) split by a backslash-newline", "cat <<EOF\n$\\\n(grep -P a b)\nEOF", "GREP_P: scripts/a.sh:4:", "SCAN_LOST"],
+    ["grep -P after a body line joined onto the delimiter", "cat <<EOF\nx\\\nEOF\ncat <<X\nEOF\ngrep -P a b\nX", "GREP_P: scripts/a.sh:7:", "SCAN_LOST"],
+    ["grep -P after a <<- body line joined onto a tabbed delimiter", "cat <<-EOF\n\\\n\tEOF\ngrep -P a b\nEOF", "GREP_P: scripts/a.sh:5:", "SCAN_LOST"],
+    ["-P after a $( ) split by a backslash-newline", "grep $\\\n(echo x) -P f", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["a $( ) split by a backslash-newline inside ${ }", "echo ${x:-$\\\n(grep -P a b)}", "GREP_P: scripts/a.sh:3:", "SCAN_LOST"],
+    ["a process substitution inside ${ }", "echo ${x:-<(grep -P a b)}", "GREP_P: scripts/a.sh:2:", "SCAN_LOST"],
+    ["a ${ cmd; } split by a backslash-newline (not scanned)", "echo ${\\\n echo a; }", "SCAN_LOST: scripts/a.sh:2:", "GREP_P"],
+    ["a heredoc in a $( ) inside (( ))", "(( x = $(cat <<true\n) ))\ngrep -P a b\ntrue\ncase a in a) ;; b) ;; c) ;; esac", "SCAN_LOST: scripts/a.sh:2:", "GREP_P"],
+  ];
+  for (const [name, body, marker, absent] of deny) {
+    it(`flags ${name}`, () => {
+      writeScript("a.sh", body);
+      const r = runGuard();
+      expect(r.code).toBe(1);
+      expect(r.out).toContain(marker);
+      expect(r.out).not.toContain(absent);
+    });
+  }
+
+  const allow = [
+    ["a heredoc in a $( ) inside $(( ))", "echo $(( $(cat <<EOF\n1\nEOF\n) + 1 ))"],
+    ["a process substitution spelling inside a quoted ${ }", "echo \"${x:-<(grep -P a b)}\""],
+    ["a body line joined past a would-be delimiter", "cat <<EOF\nx\\\nEOF\ngrep -P a b\nEOF"],
+    ["a process substitution split by a backslash-newline as paste's operand", "paste -s <\\\n(echo a)"],
+    ["a heredoc in a $( ) in (( )) inside $(( ))", "echo $(( (($(cat <<EOF\n1\nEOF\n))) + 1 ))"],
+    ["a <<- body line joined onto a tab and text", "cat <<-EOF\n\tx\\\n\tEOF\ngrep -P a b\nEOF"],
+  ];
+  for (const [name, body] of allow) {
+    it(`passes ${name}`, () => {
+      writeScript("a.sh", body);
+      const r = runGuard();
+      expect(r.out).toContain("check-bsd-portability: OK");
+      expect(r.code).toBe(0);
+    });
+  }
+});
+
 describe("check-bsd-portability — scope", () => {
   it("scans only scripts/", () => {
     writeScript("ok.sh", "true");
