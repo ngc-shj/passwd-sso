@@ -463,6 +463,28 @@ describe("ServiceAccountCard", () => {
     expect(screen.getAllByText("tokenCreatorUnauthorized")).toHaveLength(1);
   });
 
+  it("shows the ID of an expanded active and inactive service account with a copy button", async () => {
+    setupFetchAccounts();
+    await act(async () => {
+      render(<ServiceAccountCard />);
+    });
+    await waitFor(() => expect(screen.getByText("deploy-bot")).toBeInTheDocument());
+    expect(screen.queryByTestId("sa-id-row")).not.toBeInTheDocument();
+
+    await expandSa("deploy-bot");
+    let row = screen.getByTestId("sa-id-row");
+    expect(row).toHaveTextContent("saIdLabel");
+    expect(within(row).getByText("sa-1")).toBeInTheDocument();
+    expect(within(row).getByTestId("copy-button")).toHaveAttribute("data-value", "sa-1");
+
+    await expandSa("deploy-bot");
+    await expandInactiveSection();
+    await expandSa("read-only-agent");
+    row = screen.getByTestId("sa-id-row");
+    expect(within(row).getByText("sa-2")).toBeInTheDocument();
+    expect(within(row).getByTestId("copy-button")).toHaveAttribute("data-value", "sa-2");
+  });
+
   it("creates SA — calls fetchApi POST with correct body", async () => {
     setupFetchAccounts([]);
 
@@ -969,6 +991,10 @@ describe("ServiceAccountCard", () => {
       });
     }
 
+    // The expanded row's SA ID has its own copy button; only the others are the token's.
+    const tokenCopyButtons = () =>
+      screen.queryAllByTestId("copy-button").filter((b) => !b.closest('[data-testid="sa-id-row"]'));
+
     const tokenListCalls = () =>
       mockFetch.mock.calls.filter(
         ([url, init]) => String(url).includes("/tokens") && (!init?.method || init.method === "GET"),
@@ -995,14 +1021,15 @@ describe("ServiceAccountCard", () => {
       await submitTokenCreate();
       await screen.findByText("tokenCreatedSecretUnavailable");
       expect(screen.queryByText("tokenSecret")).not.toBeInTheDocument();
-      expect(screen.queryByTestId("copy-button")).not.toBeInTheDocument();
+      expect(tokenCopyButtons()).toHaveLength(0);
     });
 
     it("shows the secret with its copy button when the body is readable", async () => {
       setupFetchAccounts([activeSa]);
       await submitTokenCreate();
       expect(await screen.findByDisplayValue("sa_plaintext_token_value")).toBeInTheDocument();
-      expect(screen.getByTestId("copy-button")).toHaveAttribute("data-value", "sa_plaintext_token_value");
+      expect(tokenCopyButtons()).toHaveLength(1);
+      expect(tokenCopyButtons()[0]).toHaveAttribute("data-value", "sa_plaintext_token_value");
       expect(screen.queryByText("tokenCreatedSecretUnavailable")).not.toBeInTheDocument();
     });
   });
@@ -1704,6 +1731,17 @@ describe("ServiceAccountCard team scope", () => {
     const panel = screen.getByTestId("sa-public-key-panel-stub");
     expect(panel).toHaveAttribute("data-scope", `team:${TEAM_ID}`);
     expect(panel).toHaveAttribute("data-can-change", "true");
+  });
+
+  it("shows the team account's ID with a copy button in its expanded row", async () => {
+    setupTeam([ACTIVE]);
+    await renderTeam();
+    await expandSa("ops-backup");
+
+    const row = screen.getByTestId("sa-id-row");
+    expect(row).toHaveTextContent("saIdLabel");
+    expect(within(row).getByText("sa-1")).toBeInTheDocument();
+    expect(within(row).getByTestId("copy-button")).toHaveAttribute("data-value", "sa-1");
   });
 
   it("says the tokens of an inactive team account could not be loaded when the team token GET fails", async () => {

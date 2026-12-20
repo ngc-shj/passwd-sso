@@ -210,6 +210,19 @@ function ServiceAccountRowActions({
   );
 }
 
+/** The SA's ID, which the CLI's `.passwd-sso-env.json` names as `serviceAccount.id`. */
+function ServiceAccountIdRow({ id }: { id: string }) {
+  const t = useTranslations("MachineIdentity");
+  const label = t("saIdLabel");
+  return (
+    <div className="flex items-center gap-2 min-w-0 text-xs" data-testid="sa-id-row">
+      <span className="font-medium text-muted-foreground shrink-0">{label}</span>
+      <span className="font-mono break-all min-w-0">{id}</span>
+      <CopyButton getValue={() => id} fieldLabel={label} className="h-6 w-6 shrink-0" />
+    </div>
+  );
+}
+
 interface ServiceAccountCardProps {
   /** Tenant admin (default), or one team's admins for the SAs bound to it (plan C6). */
   scope?: ServiceAccountUiScope;
@@ -1009,6 +1022,7 @@ export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccoun
                       </div>
                     )}
                     <Separator />
+                    <ServiceAccountIdRow id={sa.id} />
                     <ServiceAccountPublicKeyPanel serviceAccountId={sa.id} scope={scope} canChange={canManage} />
                   </div>
                 </CollapsibleContent>
@@ -1172,6 +1186,7 @@ export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccoun
                             </div>
                           )}
                           <Separator />
+                          <ServiceAccountIdRow id={sa.id} />
                           <ServiceAccountPublicKeyPanel serviceAccountId={sa.id} scope={scope} canChange={canManage} />
                         </div>
                       </CollapsibleContent>

@@ -7,6 +7,7 @@ import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Link } from "@/i18n/navigation";
 import {
   Dialog,
   DialogContent,
@@ -35,19 +36,35 @@ import {
   displayFingerprint,
   fingerprintPasteMatches,
   normalizeFingerprint,
+  SA_GRANT_INELIGIBLE,
+  saGrantIneligibleReason,
+  type SaGrantIneligibleReason,
   type SaGrantRow,
   type TeamServiceAccount,
 } from "@/lib/team/sa-grant-ui";
 
 type EntryState = "loading" | "ok" | "legacy" | "rekeyPending" | "error";
 
+const INELIGIBLE_MESSAGE_KEY: Record<SaGrantIneligibleReason, string> = {
+  [SA_GRANT_INELIGIBLE.ALREADY_GRANTED]: "saGrantIneligibleAlreadyGranted",
+  [SA_GRANT_INELIGIBLE.INACTIVE]: "saGrantIneligibleInactive",
+  [SA_GRANT_INELIGIBLE.NO_PUBLIC_KEY]: "saGrantIneligibleNoPublicKey",
+};
+
 interface SaGrantDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   teamId: string;
   entryId: string;
-  /** Service accounts offered in grant mode (eligible ones; a refresh uses its own). */
+  /**
+   * Grant mode: every service account bound to the team; the ineligible ones
+   * are listed unselectable with their reason. A refresh passes its own.
+   */
   serviceAccounts: readonly TeamServiceAccount[];
+  /** Service accounts that already hold a grant on this entry (grant mode). */
+  grantedServiceAccountIds?: ReadonlySet<string>;
+  /** The team's service-account admin page, set only for users who can open it. */
+  serviceAccountsHref?: string | null;
   /** Set to refresh this grant instead of creating one. */
   refreshGrant?: SaGrantRow | null;
   onDone: () => void;
@@ -71,6 +88,8 @@ function SaGrantDialogBody({
   teamId,
   entryId,
   serviceAccounts,
+  grantedServiceAccountIds = new Set<string>(),
+  serviceAccountsHref = null,
   refreshGrant = null,
   onDone,
 }: SaGrantDialogProps) {
@@ -93,7 +112,9 @@ function SaGrantDialogBody({
 
   const candidates = refreshGrant
     ? serviceAccounts.filter((sa) => sa.id === refreshGrant.serviceAccountId)
-    : serviceAccounts;
+    : serviceAccounts.filter((sa) => saGrantIneligibleReason(sa, grantedServiceAccountIds) === null);
+  const allGranted =
+    serviceAccounts.length > 0 && serviceAccounts.every((sa) => grantedServiceAccountIds.has(sa.id));
   const selected = candidates.find((sa) => sa.id === selectedId) ?? null;
 
   // Whether the entry can be granted at all (a legacy entry has no ItemKey).
@@ -234,25 +255,50 @@ function SaGrantDialogBody({
             )}
 
             {entryState === "ok" && !refreshGrant && (
-              candidates.length === 0 ? (
-                <p className="text-sm text-muted-foreground">{t("saGrantNoEligible")}</p>
+              serviceAccounts.length === 0 ? (
+                <div className="space-y-1" data-testid="sa-grant-no-accounts">
+                  <p className="text-sm text-muted-foreground">{t("saGrantNoServiceAccounts")}</p>
+                  {serviceAccountsHref && (
+                    <Link href={serviceAccountsHref} className="text-sm underline underline-offset-4 hover:text-primary">
+                      {t("saGrantOpenServiceAccounts")}
+                    </Link>
+                  )}
+                  <p className="text-xs text-muted-foreground">{t("saGrantServiceAccountsTenantManaged")}</p>
+                </div>
+              ) : allGranted ? (
+                <p className="text-sm text-muted-foreground">{t("saGrantAllGranted")}</p>
               ) : (
-                <fieldset className="space-y-1">
+                <fieldset className="space-y-2">
                   <legend className="text-sm font-medium">{t("saGrantSelectLabel")}</legend>
-                  {candidates.map((sa) => (
-                    <label key={sa.id} className="flex items-center gap-2 text-sm">
-                      <input
-                        type="radio"
-                        name="sa-grant-service-account"
-                        checked={selectedId === sa.id}
-                        onChange={() => {
-                          setSelectedId(sa.id);
-                          setPasted("");
-                        }}
-                      />
-                      {sa.name}
-                    </label>
-                  ))}
+                  {serviceAccounts.map((sa) => {
+                    const ineligible = saGrantIneligibleReason(sa, grantedServiceAccountIds);
+                    const reasonId = `sa-grant-ineligible-${sa.id}`;
+                    return (
+                      <div key={sa.id}>
+                        <label
+                          className={`flex items-center gap-2 text-sm ${ineligible ? "cursor-not-allowed text-muted-foreground" : ""}`}
+                        >
+                          <input
+                            type="radio"
+                            name="sa-grant-service-account"
+                            checked={selectedId === sa.id}
+                            disabled={ineligible !== null}
+                            aria-describedby={ineligible ? reasonId : undefined}
+                            onChange={() => {
+                              setSelectedId(sa.id);
+                              setPasted("");
+                            }}
+                          />
+                          {sa.name}
+                        </label>
+                        {ineligible && (
+                          <p id={reasonId} className="ml-6 text-xs text-muted-foreground">
+                            {t(INELIGIBLE_MESSAGE_KEY[ineligible])}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </fieldset>
               )
             )}
