@@ -115,3 +115,22 @@ describe("tenantTeamOptionLabel", () => {
     expect(tenantTeamOptionLabel(OPS)).toBe("Ops (ops)");
   });
 });
+
+describe("useTenantTeamOptions disabled", () => {
+  beforeEach(() => {
+    mockFetchApi.mockReset();
+  });
+
+  it("fetches nothing on mount or on reload when not enabled", async () => {
+    mockFetchApi.mockImplementation(async () => json([OPS]));
+    const { result } = renderHook(() => useTenantTeamOptions({ enabled: false }));
+
+    await act(async () => {
+      await result.current.reload();
+    });
+
+    expect(mockFetchApi).not.toHaveBeenCalled();
+    expect(result.current.teams).toEqual([]);
+    expect(result.current.loadFailed).toBe(false);
+  });
+});

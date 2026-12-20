@@ -102,6 +102,7 @@ import TeamPolicyPasswordPage from "@/app/[locale]/admin/teams/[teamId]/policy/p
 import TeamPolicySessionPage from "@/app/[locale]/admin/teams/[teamId]/policy/session/page";
 import TeamPolicySharingPage from "@/app/[locale]/admin/teams/[teamId]/policy/sharing/page";
 import TeamWebhooksPage from "@/app/[locale]/admin/teams/[teamId]/webhooks/page";
+import TeamServiceAccountsPage from "@/app/[locale]/admin/teams/[teamId]/service-accounts/page";
 import * as auditLogsPage from "@/app/[locale]/admin/tenant/audit-logs/page";
 import * as breakglassPage from "@/app/[locale]/admin/tenant/breakglass/page";
 import AuditDeliveryPage from "@/app/[locale]/admin/tenant/integrations/audit-delivery/page";
@@ -152,6 +153,7 @@ const cases: [string, CardName, RoutePage, Record<string, unknown>][] = [
   ["team session policy", "TeamPolicySettings", TeamPolicySessionPage, { teamId: TEAM_ID, section: "session" }],
   ["team sharing policy", "TeamPolicySettings", TeamPolicySharingPage, { teamId: TEAM_ID, section: "sharing" }],
   ["team webhooks", "TeamWebhookCard", TeamWebhooksPage, { teamId: TEAM_ID, locale: "ja" }],
+  ["team service accounts", "ServiceAccountCard", TeamServiceAccountsPage, { scope: { kind: "team", teamId: TEAM_ID } }],
   ["tenant audit logs", "TenantAuditLogCard", auditLogsPage.default, { variant: "logs" }],
   ["tenant break glass", "TenantAuditLogCard", breakglassPage.default, { variant: "breakglass" }],
   ["tenant audit delivery", "AuditDeliveryTargetCard", AuditDeliveryPage, {}],

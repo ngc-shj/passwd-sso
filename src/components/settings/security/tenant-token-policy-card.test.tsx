@@ -174,4 +174,37 @@ describe("TenantTokenPolicyCard", () => {
     expect(await screen.findByTestId("recent-session-dialog")).toBeInTheDocument();
     expect(mockToast.error).not.toHaveBeenCalled();
   });
+
+  describe("team service-account management switch", () => {
+    const patches = () =>
+      mockFetch.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === "PATCH");
+
+    it("reflects the loaded policy and states what stays available when off", async () => {
+      setupGet({ allowTeamServiceAccountManagement: true });
+      render(<TenantTokenPolicyCard />);
+      const toggle = await screen.findByLabelText("allowTeamServiceAccountManagement");
+      expect(toggle).toHaveAttribute("aria-checked", "true");
+      expect(screen.getByText("allowTeamServiceAccountManagementOffNote")).toBeInTheDocument();
+    });
+
+    it("defaults to off when the policy omits it", async () => {
+      setupGet({});
+      render(<TenantTokenPolicyCard />);
+      const toggle = await screen.findByLabelText("allowTeamServiceAccountManagement");
+      expect(toggle).toHaveAttribute("aria-checked", "false");
+    });
+
+    it("sends the switched value in the policy PATCH", async () => {
+      setupGet({ allowTeamServiceAccountManagement: false });
+      render(<TenantTokenPolicyCard />);
+      const save = await screen.findByRole("button", { name: "tokenPolicySave" });
+      // No await between the toggle and the save: see the step-up test above.
+      fireEvent.click(screen.getByLabelText("allowTeamServiceAccountManagement"));
+      fireEvent.click(save);
+
+      await waitFor(() => expect(patches()).toHaveLength(1));
+      const body = JSON.parse(String((patches()[0][1] as RequestInit).body));
+      expect(body.allowTeamServiceAccountManagement).toBe(true);
+    });
+  });
 });

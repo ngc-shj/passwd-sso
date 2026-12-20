@@ -32,6 +32,7 @@
   "navTeamPolicy": "Policy",
   "navTeamKeyRotation": "Key rotation",
   "navTeamWebhooks": "Webhook",
+  "navTeamServiceAccounts": "Service accounts",
 
   "subTabPassword": "Password",
   "subTabSession": "Session",
@@ -94,6 +95,8 @@
   "teamSectionKeyRotationDesc": "Rotate the team's encryption key.",
   "teamSectionWebhooks": "Webhook",
   "teamSectionWebhooksDesc": "Send team-scoped events to external systems via webhooks.",
+  "teamSectionServiceAccounts": "Service accounts",
+  "teamSectionServiceAccountsDesc": "Manage the service accounts bound to this team, their tokens and their public keys.",
   "teamSectionAuditLogs": "Audit logs",
   "teamSectionAuditLogsDesc": "Review team activity and security events.",
 

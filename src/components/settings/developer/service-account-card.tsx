@@ -48,7 +48,11 @@ import {
 } from "@/components/ui/select";
 import { apiPath } from "@/lib/constants";
 import { tenantTeamOptionLabel, useTenantTeamOptions } from "@/hooks/team/use-tenant-team-options";
-import { MAX_SA_TOKEN_EXPIRY_DAYS, SA_TOKEN_ISSUABLE_SCOPES } from "@/lib/constants/auth/service-account";
+import {
+  MAX_SA_TOKEN_EXPIRY_DAYS,
+  SA_TEAM_TOKEN_ISSUABLE_SCOPES,
+  SA_TOKEN_ISSUABLE_SCOPES,
+} from "@/lib/constants/auth/service-account";
 import { formatDateTime } from "@/lib/format/format-datetime";
 import { ScopeBadges } from "@/components/settings/developer/scope-badges";
 import { ServiceAccountPublicKeyPanel } from "@/components/settings/developer/service-account-public-key-panel";
@@ -58,12 +62,17 @@ import { readNonEmptyStringField } from "@/lib/http/read-body-field";
 import { tokenMintApiErrorKey } from "@/lib/http/token-mint-error";
 import { useFormDirty } from "@/hooks/form/use-form-dirty";
 import { FormDirtyBadge } from "@/components/settings/account/form-dirty-badge";
-import { API_ERROR } from "@/lib/http/api-error-codes";
+import { API_ERROR, apiErrorToI18nKey, type ApiErrorCode } from "@/lib/http/api-error-codes";
 import { RecentSessionRequiredDialog } from "@/components/auth/recent-session-required-dialog";
 import { PasskeyReauthDialog } from "@/components/auth/passkey-reauth-dialog";
 import { useInlineReauth } from "@/hooks/auth/use-inline-reauth";
 import { handleStepUpError } from "@/lib/http/handle-step-up-error";
 import { MS_PER_DAY } from "@/lib/constants/time";
+import { TENANT_SA_UI_SCOPE, type ServiceAccountUiScope } from "@/components/settings/developer/service-account-scope";
+
+type SaDeactivationSource = "TENANT" | "TEAM" | "CONTAINMENT";
+type SaTokenIssuer = "TENANT" | "TEAM";
+type SaTokenRevokedReason = "MANUAL" | "CREATOR_DEPARTED" | "CONTAINED" | "CREATOR_AUTHORITY_LOST" | "SA_UNBOUND";
 
 interface ServiceAccount {
   id: string;
@@ -72,6 +81,43 @@ interface ServiceAccount {
   isActive: boolean;
   createdAt: string;
   team?: { name: string; slug: string } | null;
+  /** Team list only: tenant tokens or access requests, which keep reactivate and delete tenant-only. */
+  hasTenantFootprint?: boolean;
+  deactivatedVia?: SaDeactivationSource | null;
+}
+
+const DEACTIVATED_VIA_LABEL: Record<SaDeactivationSource, string> = {
+  TENANT: "saDeactivatedViaTenant",
+  TEAM: "saDeactivatedViaTeam",
+  CONTAINMENT: "saDeactivatedViaContainment",
+};
+
+const ISSUED_VIA_LABEL: Record<SaTokenIssuer, string> = {
+  TENANT: "tokenIssuedViaTenant",
+  TEAM: "tokenIssuedViaTeam",
+};
+
+const REVOKED_REASON_LABEL: Record<SaTokenRevokedReason, string> = {
+  MANUAL: "tokenRevokedReasonManual",
+  CREATOR_DEPARTED: "tokenRevokedReasonCreatorDeparted",
+  CONTAINED: "tokenRevokedReasonContained",
+  CREATOR_AUTHORITY_LOST: "tokenRevokedReasonCreatorAuthorityLost",
+  SA_UNBOUND: "tokenRevokedReasonSaUnbound",
+};
+
+// Refusals a service-account write can answer on either surface whose
+// ApiErrors message tells the admin more than the card's generic failure.
+const SA_WRITE_REFUSAL_CODES: ReadonlySet<ApiErrorCode> = new Set<ApiErrorCode>([
+  API_ERROR.SA_TEAM_MANAGEMENT_DISABLED,
+  API_ERROR.SA_TEAM_KEY_REQUIRED,
+  API_ERROR.SA_TENANT_FOOTPRINT,
+  API_ERROR.SA_TENANT_DEACTIVATED,
+  API_ERROR.SA_STATE_CHANGED,
+  API_ERROR.TEAM_BUSY,
+]);
+
+function isSaWriteRefusal(code: unknown): code is ApiErrorCode {
+  return typeof code === "string" && (SA_WRITE_REFUSAL_CODES as ReadonlySet<string>).has(code);
 }
 
 // "No team" for the Select, which cannot carry an empty value.
@@ -88,15 +134,94 @@ interface SaToken {
   expiresAt: string | null;
   lastUsedAt: string | null;
   revokedAt: string | null;
-  /** false: the creator no longer holds service-account management in this tenant; null: no creator on record. */
+  /** false: the creator no longer holds the authority that issued the token; null: no creator on record. */
   creatorAuthorized?: boolean | null;
+  issuedVia?: SaTokenIssuer;
+  revokedReason?: SaTokenRevokedReason | null;
 }
 
-export function ServiceAccountCard() {
+interface ServiceAccountRowActionsProps {
+  name: string;
+  /** With team management off, an active SA can still be deactivated (FR6); an inactive one has nothing left to change. */
+  canEdit: boolean;
+  canDelete: boolean;
+  /** Set when delete is shown but refused (team scope, plan D1). */
+  deleteBlockedReason: string | null;
+  onEdit: () => void;
+  onDelete: () => void;
+}
+
+function ServiceAccountRowActions({
+  name,
+  canEdit,
+  canDelete,
+  deleteBlockedReason,
+  onEdit,
+  onDelete,
+}: ServiceAccountRowActionsProps) {
+  const t = useTranslations("MachineIdentity");
+  const tCommon = useTranslations("Common");
+  return (
+    <div className="flex items-center gap-1">
+      {canEdit && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8"
+          aria-label={t("editServiceAccount")}
+          onClick={onEdit}
+        >
+          <Pencil className="h-4 w-4" />
+        </Button>
+      )}
+      {canDelete && (
+        <AlertDialog>
+          <AlertDialogTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              aria-label={t("deleteServiceAccount")}
+              disabled={deleteBlockedReason !== null}
+              title={deleteBlockedReason ?? undefined}
+            >
+              <Trash2 className="h-4 w-4 text-destructive" />
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {t("saDeleteConfirm", { name })}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {t("saDeleteWarning")}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>{tCommon("cancel")}</AlertDialogCancel>
+              <AlertDialogAction onClick={onDelete}>
+                {tCommon("delete")}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
+    </div>
+  );
+}
+
+interface ServiceAccountCardProps {
+  /** Tenant admin (default), or one team's admins for the SAs bound to it (plan C6). */
+  scope?: ServiceAccountUiScope;
+}
+
+export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccountCardProps = {}) {
   const t = useTranslations("MachineIdentity");
   const tCommon = useTranslations("Common");
   const tApi = useTranslations("ApiErrors");
   const locale = useLocale();
+  const teamId = scope.kind === "team" ? scope.teamId : null;
+  const isTeam = teamId !== null;
 
   const [accounts, setAccounts] = useState<ServiceAccount[]>([]);
   const [loading, setLoading] = useState(true);
@@ -104,6 +229,11 @@ export function ServiceAccountCard() {
   const [expandedSa, setExpandedSa] = useState<Set<string>>(new Set());
   const [saTokens, setSaTokens] = useState<Record<string, SaToken[]>>({});
   const [tokenLoading, setTokenLoading] = useState<Set<string>>(new Set());
+  // Team scope: the tenant policy allowTeamServiceAccountManagement, from the
+  // manage list. While it is off only listing, deactivation and token revoke
+  // remain (FR6), so the card offers only those.
+  const [managementEnabled, setManagementEnabled] = useState(true);
+  const canManage = !isTeam || managementEnabled;
 
   // Create SA dialog
   const [createOpen, setCreateOpen] = useState(false);
@@ -114,7 +244,8 @@ export function ServiceAccountCard() {
   // The binding decides which team's entries the SA can be granted; it is set
   // at creation only (serviceAccountCreateSchema).
   const [createTeamId, setCreateTeamId] = useState(NO_TEAM);
-  const { teams, loadFailed: teamsLoadFailed, reload: reloadTeams } = useTenantTeamOptions();
+  // A team-scoped SA is always bound to its team, so no picker and no fetch.
+  const { teams, loadFailed: teamsLoadFailed, reload: reloadTeams } = useTenantTeamOptions({ enabled: !isTeam });
 
   // Edit SA dialog
   const [editOpen, setEditOpen] = useState(false);
@@ -165,11 +296,12 @@ export function ServiceAccountCard() {
 
   const fetchAccounts = useCallback(
     () =>
-      fetchApi(apiPath.tenantServiceAccounts())
+      fetchApi(teamId === null ? apiPath.tenantServiceAccounts() : apiPath.teamServiceAccountsManage(teamId))
         .then(async (res) => {
           if (res.ok) {
             const data = await res.json();
             setAccounts(Array.isArray(data) ? data : data.serviceAccounts ?? []);
+            if (teamId !== null) setManagementEnabled(data?.managementEnabled === true);
           }
         })
         .catch(() => {
@@ -178,7 +310,7 @@ export function ServiceAccountCard() {
         .finally(() => {
           setLoading(false);
         }),
-    [],
+    [teamId],
   );
 
   useEffect(() => {
@@ -188,7 +320,9 @@ export function ServiceAccountCard() {
   const fetchTokens = useCallback(async (saId: string) => {
     setTokenLoading((prev) => new Set(prev).add(saId));
     try {
-      const res = await fetchApi(apiPath.tenantServiceAccountTokens(saId));
+      const res = await fetchApi(
+        teamId === null ? apiPath.tenantServiceAccountTokens(saId) : apiPath.teamServiceAccountTokens(teamId, saId),
+      );
       if (res.ok) {
         const data = await res.json();
         const rawTokens = Array.isArray(data) ? data : data.tokens ?? [];
@@ -208,7 +342,16 @@ export function ServiceAccountCard() {
         return next;
       });
     }
-  }, []);
+  }, [teamId]);
+
+  // A refusal the server named gets its own message. A policy turned off
+  // meanwhile also reloads the list, so the card shows what is still allowed.
+  const toastSaRefusal = (code: unknown): boolean => {
+    if (!isSaWriteRefusal(code)) return false;
+    toast.error(tApi(apiErrorToI18nKey(code)));
+    if (code === API_ERROR.SA_TEAM_MANAGEMENT_DISABLED) void fetchAccounts();
+    return true;
+  };
 
   const toggleExpand = (saId: string) => {
     setExpandedSa((prev) => {
@@ -252,25 +395,41 @@ export function ServiceAccountCard() {
     setCreating(true);
     setCreateNameError("");
     try {
-      // @stepup id:service-account-post
-      const res = await fetchApi(apiPath.tenantServiceAccounts(), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: createName.trim(),
-          ...(createDescription.trim() && { description: createDescription.trim() }),
-          ...(createTeamId !== NO_TEAM && createTeamId !== TEAM_UNCHOSEN && { teamId: createTeamId }),
-        }),
-      });
+      const fields = {
+        name: createName.trim(),
+        ...(createDescription.trim() && { description: createDescription.trim() }),
+      };
+      let res: Response;
+      if (teamId === null) {
+        // @stepup id:service-account-post
+        res = await fetchApi(apiPath.tenantServiceAccounts(), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...fields,
+            ...(createTeamId !== NO_TEAM && createTeamId !== TEAM_UNCHOSEN && { teamId: createTeamId }),
+          }),
+        });
+      } else {
+        // The route binds the SA to this team; a teamId in the body is refused.
+        // @stepup id:team-sa-create-post
+        res = await fetchApi(apiPath.teamServiceAccountsManage(teamId), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(fields),
+        });
+      }
       if (!res.ok) {
         const body = await readApiErrorBody(res);
         if (body?.error === API_ERROR.SESSION_STEP_UP_REQUIRED) {
           await inlineReauth.triggerOnStaleError({ type: "create" });
+        } else if (toastSaRefusal(body?.error)) {
+          // shown
         } else if (res.status === 409 && body?.error === API_ERROR.SA_NAME_CONFLICT) {
           setCreateNameError(t("saNameConflict"));
         } else if (res.status === 422 && body?.error === API_ERROR.SA_LIMIT_EXCEEDED) {
           toast.error(t("saLimitReached"));
-        } else if (res.status === 404 && createTeamId !== NO_TEAM) {
+        } else if (res.status === 404 && teamId === null && createTeamId !== NO_TEAM) {
           toast.error(t("saTeamNotFound"));
           setCreateTeamId(TEAM_UNCHOSEN);
           void reloadTeams();
@@ -292,7 +451,9 @@ export function ServiceAccountCard() {
   // Paused grants a reactivation resumes; the generic note stays if this fails.
   const loadResumableCount = async (saId: string) => {
     try {
-      const res = await fetchApi(apiPath.tenantServiceAccountById(saId));
+      const res = await fetchApi(
+        teamId === null ? apiPath.tenantServiceAccountById(saId) : apiPath.teamServiceAccountById(teamId, saId),
+      );
       if (!res.ok) return;
       const data = (await res.json()) as { resumableGrantCount?: unknown };
       if (editSaIdRef.current === saId && typeof data.resumableGrantCount === "number") {
@@ -330,22 +491,42 @@ export function ServiceAccountCard() {
     setEditing(true);
     setEditNameError("");
     try {
-      // @stepup id:service-account-id-put
-      const res = await fetchApi(apiPath.tenantServiceAccountById(editSa.id), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: editName.trim(),
-          description: editDescription.trim() || null,
-          isActive: editIsActive,
-        }),
-      });
-      if (res.status === 409) {
-        setEditNameError(t("saNameConflict"));
-        return;
+      const fields = {
+        name: editName.trim(),
+        description: editDescription.trim() || null,
+        isActive: editIsActive,
+      };
+      let res: Response;
+      if (teamId === null) {
+        // @stepup id:service-account-id-put
+        res = await fetchApi(apiPath.tenantServiceAccountById(editSa.id), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(fields),
+        });
+      } else {
+        // Only the changed fields: the team route classifies the PUT by what
+        // it changes, and a deactivation (isActive alone) is the one edit left
+        // while team management is off (plan C5).
+        const changed = {
+          ...(fields.name !== editSa.name && { name: fields.name }),
+          ...(fields.description !== editSa.description && { description: fields.description }),
+          ...(fields.isActive !== editSa.isActive && { isActive: fields.isActive }),
+        };
+        // @stepup id:team-sa-id-put
+        res = await fetchApi(apiPath.teamServiceAccountById(teamId, editSa.id), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(changed),
+        });
       }
       if (!res.ok) {
         if (await handleStepUpError(res, inlineReauth.triggerOnStaleError, { type: "edit" })) return;
+        if (toastSaRefusal((await readApiErrorBody(res))?.error)) return;
+        if (res.status === 409) {
+          setEditNameError(t("saNameConflict"));
+          return;
+        }
         toast.error(t("saUpdateFailed"));
         return;
       }
@@ -362,15 +543,20 @@ export function ServiceAccountCard() {
 
   const handleDelete = async (saId: string) => {
     try {
-      // @stepup id:service-account-id-delete
-      const res = await fetchApi(apiPath.tenantServiceAccountById(saId), {
-        method: "DELETE",
-      });
+      let res: Response;
+      if (teamId === null) {
+        // @stepup id:service-account-id-delete
+        res = await fetchApi(apiPath.tenantServiceAccountById(saId), { method: "DELETE" });
+      } else {
+        // @stepup id:team-sa-id-delete
+        res = await fetchApi(apiPath.teamServiceAccountById(teamId, saId), { method: "DELETE" });
+      }
       if (res.ok) {
         toast.success(t("saDeleted"));
         fetchAccounts();
       } else {
         if (await handleStepUpError(res, inlineReauth.triggerOnStaleError, { type: "delete", saId })) return;
+        if (toastSaRefusal((await readApiErrorBody(res))?.error)) return;
         toast.error(t("saDeleteFailed"));
       }
     } catch {
@@ -427,20 +613,32 @@ export function ServiceAccountCard() {
         scope: Array.from(tokenSelectedScopes),
         expiresAt: expiryDate.toISOString(),
       };
-      // @stepup id:sa-token-post
-      const res = await fetchApi(
-        apiPath.tenantServiceAccountTokens(tokenForSaId),
-        {
+      let res: Response;
+      if (teamId === null) {
+        // @stepup id:sa-token-post
+        res = await fetchApi(
+          apiPath.tenantServiceAccountTokens(tokenForSaId),
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }
+        );
+      } else {
+        // @stepup id:team-sa-token-post
+        res = await fetchApi(apiPath.teamServiceAccountTokens(teamId, tokenForSaId), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
-        }
-      );
+        });
+      }
       if (!res.ok) {
         const body = await readApiErrorBody(res);
         const code = body?.error;
         if (code === API_ERROR.SESSION_STEP_UP_REQUIRED) {
           await inlineReauth.triggerOnStaleError({ type: "createToken" });
+        } else if (toastSaRefusal(code)) {
+          // shown
         } else if (res.status === 409 && code === API_ERROR.SA_TOKEN_LIMIT_EXCEEDED) {
           toast.error(t("tokenLimitReached"));
         } else if (res.status === 409) {
@@ -469,16 +667,23 @@ export function ServiceAccountCard() {
 
   const handleRevokeToken = async (saId: string, tokenId: string) => {
     try {
-      // @stepup id:sa-token-id-delete
-      const res = await fetchApi(
-        apiPath.tenantServiceAccountTokenById(saId, tokenId),
-        { method: "DELETE" }
-      );
+      let res: Response;
+      if (teamId === null) {
+        // @stepup id:sa-token-id-delete
+        res = await fetchApi(
+          apiPath.tenantServiceAccountTokenById(saId, tokenId),
+          { method: "DELETE" }
+        );
+      } else {
+        // @stepup id:team-sa-token-id-delete
+        res = await fetchApi(apiPath.teamServiceAccountTokenById(teamId, saId, tokenId), { method: "DELETE" });
+      }
       if (res.ok) {
         toast.success(t("tokenRevoked2"));
         fetchTokens(saId);
       } else {
         if (await handleStepUpError(res, inlineReauth.triggerOnStaleError, { type: "revokeToken", saId, tokenId })) return;
+        if (toastSaRefusal((await readApiErrorBody(res))?.error)) return;
         toast.error(t("tokenRevokeFailed"));
       }
     } catch {
@@ -508,13 +713,60 @@ export function ServiceAccountCard() {
 
   const activeAccounts = accounts.filter((a) => a.isActive);
   const inactiveAccounts = accounts.filter((a) => !a.isActive);
+  const issuableScopes: readonly string[] = isTeam ? SA_TEAM_TOKEN_ISSUABLE_SCOPES : SA_TOKEN_ISSUABLE_SCOPES;
+
+  // Team scope (plan D1, D5): an SA with a tenant footprint, or one the team
+  // surface did not deactivate, is reactivated (and, with a footprint,
+  // deleted) only by a tenant admin. Null when the team may reactivate it.
+  const reactivateBlockedReason = (sa: ServiceAccount): string | null => {
+    if (!isTeam || sa.isActive) return null;
+    if (sa.hasTenantFootprint) return t("saTeamFootprintNote");
+    if (sa.deactivatedVia === "TEAM") return null;
+    return sa.deactivatedVia === "CONTAINMENT"
+      ? t("saReactivateBlockedContainment")
+      : t("saReactivateBlockedTenant");
+  };
+  const deleteBlockedReason = (sa: ServiceAccount): string | null =>
+    isTeam && sa.hasTenantFootprint ? t("saTeamFootprintNote") : null;
+
+  const renderAccountBadges = (sa: ServiceAccount) =>
+    !sa.isActive && sa.deactivatedVia ? (
+      <Badge variant="outline" className="shrink-0">
+        {t(DEACTIVATED_VIA_LABEL[sa.deactivatedVia])}
+      </Badge>
+    ) : null;
+
+  // The team surface's limits on this SA, said where the actions are.
+  const renderAccountNote = (sa: ServiceAccount) => {
+    if (!isTeam || !canManage) return null;
+    const note = reactivateBlockedReason(sa) ?? deleteBlockedReason(sa);
+    return note ? <p className="px-3 pb-2 text-xs text-muted-foreground">{note}</p> : null;
+  };
+
+  const renderTokenStatus = (token: SaToken) => (
+    <>
+      {token.issuedVia && (
+        <p className="text-[10px] text-muted-foreground">{t(ISSUED_VIA_LABEL[token.issuedVia])}</p>
+      )}
+      {token.revokedAt && token.revokedReason && (
+        <p className="text-[10px] text-muted-foreground">{t(REVOKED_REASON_LABEL[token.revokedReason])}</p>
+      )}
+      {!token.revokedAt && token.creatorAuthorized === false && (
+        <p className="text-[10px] text-amber-600 dark:text-amber-400">
+          {token.issuedVia === "TEAM" ? t("tokenCreatorUnauthorizedTeam") : t("tokenCreatorUnauthorized")}
+        </p>
+      )}
+    </>
+  );
+
+  const editReactivateBlocked = editSa ? reactivateBlockedReason(editSa) : null;
 
   return (
     <Card>
       <SectionCardHeader
         icon={Bot}
         title={t("saCardTitle")}
-        description={t("saCardDescription")}
+        description={isTeam ? t("saTeamCardDescription") : t("saCardDescription")}
       />
       <CardContent className="space-y-4">
         <RecentSessionRequiredDialog
@@ -525,18 +777,24 @@ export function ServiceAccountCard() {
           {...inlineReauth.reauthDialogProps}
           cancelLabel={tCommon("cancel")}
         />
-        <section className="space-y-3">
-          <Button
-            size="sm"
-            onClick={() => {
-              setCreateOpen(true);
-              void reloadTeams();
-            }}
-          >
-            <Plus className="mr-1 h-4 w-4" />
-            {t("createServiceAccount")}
-          </Button>
-        </section>
+        {canManage ? (
+          <section className="space-y-3">
+            <Button
+              size="sm"
+              onClick={() => {
+                setCreateOpen(true);
+                void reloadTeams();
+              }}
+            >
+              <Plus className="mr-1 h-4 w-4" />
+              {t("createServiceAccount")}
+            </Button>
+          </section>
+        ) : (
+          <div role="status" className="rounded-md border p-3 text-sm text-muted-foreground">
+            {t("saTeamManagementDisabledNotice")}
+          </div>
+        )}
 
         <Separator />
 
@@ -582,6 +840,7 @@ export function ServiceAccountCard() {
                         <Badge variant={sa.isActive ? "default" : "secondary"} className="shrink-0">
                           {sa.isActive ? t("saActive") : t("saInactive")}
                         </Badge>
+                        {renderAccountBadges(sa)}
                       </button>
                     </CollapsibleTrigger>
                   </div>
@@ -589,41 +848,17 @@ export function ServiceAccountCard() {
                     <span className="text-xs text-muted-foreground">
                       {t("saCreatedAt", { date: formatDateTime(sa.createdAt, locale) })}
                     </span>
-                    <div className="flex items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8"
-                      onClick={() => openEdit(sa)}
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </Button>
-                    <AlertDialog>
-                      <AlertDialogTrigger asChild>
-                        <Button variant="ghost" size="icon" className="h-8 w-8">
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
-                      </AlertDialogTrigger>
-                      <AlertDialogContent>
-                        <AlertDialogHeader>
-                          <AlertDialogTitle>
-                            {t("saDeleteConfirm", { name: sa.name })}
-                          </AlertDialogTitle>
-                          <AlertDialogDescription>
-                            {t("saDeleteWarning")}
-                          </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                          <AlertDialogCancel>{tCommon("cancel")}</AlertDialogCancel>
-                          <AlertDialogAction onClick={() => handleDelete(sa.id)}>
-                            {tCommon("delete")}
-                          </AlertDialogAction>
-                        </AlertDialogFooter>
-                      </AlertDialogContent>
-                    </AlertDialog>
-                    </div>
+                    <ServiceAccountRowActions
+                      name={sa.name}
+                      canEdit={canManage || sa.isActive}
+                      canDelete={canManage}
+                      deleteBlockedReason={deleteBlockedReason(sa)}
+                      onEdit={() => openEdit(sa)}
+                      onDelete={() => handleDelete(sa.id)}
+                    />
                   </div>
                 </div>
+                {renderAccountNote(sa)}
 
                 <CollapsibleContent>
                   <div className="border-t px-3 pb-3 pt-2 space-y-2 bg-muted/20">
@@ -631,16 +866,18 @@ export function ServiceAccountCard() {
                       <p className="text-xs font-medium text-muted-foreground">
                         {t("tokens")}
                       </p>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 text-xs"
-                        onClick={() => openTokenCreate(sa.id)}
-                        disabled={!sa.isActive}
-                      >
-                        <KeyRound className="h-3 w-3 mr-1" />
-                        {t("createToken")}
-                      </Button>
+                      {canManage && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-7 text-xs"
+                          onClick={() => openTokenCreate(sa.id)}
+                          disabled={!sa.isActive}
+                        >
+                          <KeyRound className="h-3 w-3 mr-1" />
+                          {t("createToken")}
+                        </Button>
+                      )}
                     </div>
 
                     {tokenLoading.has(sa.id) ? (
@@ -683,9 +920,7 @@ export function ServiceAccountCard() {
                                     : t("tokenNeverExpires")}
                                 </span>
                               </div>
-                              {!token.revokedAt && token.creatorAuthorized === false && (
-                                <p className="text-[10px] text-amber-600 dark:text-amber-400">{t("tokenCreatorUnauthorized")}</p>
-                              )}
+                              {renderTokenStatus(token)}
                             </div>
                             {!token.revokedAt && (
                               <AlertDialog>
@@ -719,7 +954,7 @@ export function ServiceAccountCard() {
                       </div>
                     )}
                     <Separator />
-                    <ServiceAccountPublicKeyPanel serviceAccountId={sa.id} />
+                    <ServiceAccountPublicKeyPanel serviceAccountId={sa.id} scope={scope} canChange={canManage} />
                   </div>
                 </CollapsibleContent>
               </div>
@@ -762,6 +997,7 @@ export function ServiceAccountCard() {
                               <Badge variant="secondary" className="shrink-0">
                                 {t("saInactive")}
                               </Badge>
+                              {renderAccountBadges(sa)}
                             </button>
                           </CollapsibleTrigger>
                         </div>
@@ -769,57 +1005,35 @@ export function ServiceAccountCard() {
                           <span className="text-xs text-muted-foreground">
                             {t("saCreatedAt", { date: formatDateTime(sa.createdAt, locale) })}
                           </span>
-                          <div className="flex items-center gap-1">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8"
-                            onClick={() => openEdit(sa)}
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </Button>
-                          <AlertDialog>
-                            <AlertDialogTrigger asChild>
-                              <Button variant="ghost" size="icon" className="h-8 w-8">
-                                <Trash2 className="h-4 w-4 text-destructive" />
-                              </Button>
-                            </AlertDialogTrigger>
-                            <AlertDialogContent>
-                              <AlertDialogHeader>
-                                <AlertDialogTitle>
-                                  {t("saDeleteConfirm", { name: sa.name })}
-                                </AlertDialogTitle>
-                                <AlertDialogDescription>
-                                  {t("saDeleteWarning")}
-                                </AlertDialogDescription>
-                              </AlertDialogHeader>
-                              <AlertDialogFooter>
-                                <AlertDialogCancel>{tCommon("cancel")}</AlertDialogCancel>
-                                <AlertDialogAction onClick={() => handleDelete(sa.id)}>
-                                  {tCommon("delete")}
-                                </AlertDialogAction>
-                              </AlertDialogFooter>
-                            </AlertDialogContent>
-                          </AlertDialog>
-                          </div>
+                          <ServiceAccountRowActions
+                            name={sa.name}
+                            canEdit={canManage || sa.isActive}
+                            canDelete={canManage}
+                            deleteBlockedReason={deleteBlockedReason(sa)}
+                            onEdit={() => openEdit(sa)}
+                            onDelete={() => handleDelete(sa.id)}
+                          />
                         </div>
                       </div>
+                      {renderAccountNote(sa)}
                       <CollapsibleContent>
                         <div className="border-t px-3 pb-3 pt-2 space-y-2 bg-muted/20">
                           <div className="flex items-center justify-between">
                             <p className="text-xs font-medium text-muted-foreground">
                               {t("tokens")}
                             </p>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="h-7 text-xs"
-                              onClick={() => openTokenCreate(sa.id)}
-                              disabled
-                            >
-                              <KeyRound className="h-3 w-3 mr-1" />
-                              {t("createToken")}
-                            </Button>
+                            {canManage && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-7 text-xs"
+                                onClick={() => openTokenCreate(sa.id)}
+                                disabled
+                              >
+                                <KeyRound className="h-3 w-3 mr-1" />
+                                {t("createToken")}
+                              </Button>
+                            )}
                           </div>
                           {tokenLoading.has(sa.id) ? (
                             <Loader2 className="h-3 w-3 animate-spin" />
@@ -867,9 +1081,7 @@ export function ServiceAccountCard() {
                                           : t("tokenNeverExpires")}
                                       </span>
                                     </div>
-                                    {!token.revokedAt && token.creatorAuthorized === false && (
-                                      <p className="text-[10px] text-amber-600 dark:text-amber-400">{t("tokenCreatorUnauthorized")}</p>
-                                    )}
+                                    {renderTokenStatus(token)}
                                   </div>
                                   {!token.revokedAt && (
                                     <AlertDialog>
@@ -903,7 +1115,7 @@ export function ServiceAccountCard() {
                             </div>
                           )}
                           <Separator />
-                          <ServiceAccountPublicKeyPanel serviceAccountId={sa.id} />
+                          <ServiceAccountPublicKeyPanel serviceAccountId={sa.id} scope={scope} canChange={canManage} />
                         </div>
                       </CollapsibleContent>
                     </div>
@@ -949,6 +1161,9 @@ export function ServiceAccountCard() {
                 placeholder={t("saDescriptionPlaceholder")}
               />
             </div>
+            {isTeam ? (
+              <p className="text-xs text-muted-foreground">{t("saTeamBoundHelp")}</p>
+            ) : (
             <div className="space-y-2">
               <Label htmlFor="sa-create-team">{t("saTeam")}</Label>
               <Select value={createTeamId} onValueChange={setCreateTeamId}>
@@ -969,6 +1184,7 @@ export function ServiceAccountCard() {
               )}
               <p className="text-xs text-muted-foreground">{t("saTeamHelp")}</p>
             </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => handleCreateOpenChange(false)}>
@@ -1012,6 +1228,7 @@ export function ServiceAccountCard() {
                 }}
                 placeholder={t("saNamePlaceholder")}
                 maxLength={100}
+                disabled={!canManage}
               />
               {editNameError && (
                 <p className="text-sm text-destructive">{editNameError}</p>
@@ -1023,6 +1240,7 @@ export function ServiceAccountCard() {
                 value={editDescription}
                 onChange={(e) => setEditDescription(e.target.value)}
                 placeholder={t("saDescriptionPlaceholder")}
+                disabled={!canManage}
               />
             </div>
             <div className="space-y-2">
@@ -1031,6 +1249,7 @@ export function ServiceAccountCard() {
                   id="sa-active"
                   checked={editIsActive}
                   onCheckedChange={setEditIsActive}
+                  disabled={editReactivateBlocked !== null}
                 />
                 <Label htmlFor="sa-active" className={editIsActive ? "" : "text-destructive"}>
                   {editIsActive ? t("saActive") : t("saInactive")}
@@ -1040,6 +1259,12 @@ export function ServiceAccountCard() {
                 <p className="text-xs text-destructive">
                   {t("saDeactivateWarning")}
                 </p>
+              )}
+              {editReactivateBlocked && (
+                <p className="text-xs text-muted-foreground">{editReactivateBlocked}</p>
+              )}
+              {!canManage && (
+                <p className="text-xs text-muted-foreground">{t("saTeamDeactivateOnly")}</p>
               )}
               {editIsActive && editSa && !editSa.isActive && (
                 <p className="text-xs text-muted-foreground">
@@ -1150,7 +1375,7 @@ export function ServiceAccountCard() {
                 <div className="space-y-2">
                   <Label>{t("tokenScope")}</Label>
                   <div className="border rounded-md p-3 space-y-1 max-h-48 overflow-y-auto">
-                    {SA_TOKEN_ISSUABLE_SCOPES.map((scope) => (
+                    {issuableScopes.map((scope) => (
                       <label
                         key={scope}
                         className="flex items-center gap-2 text-sm py-0.5"

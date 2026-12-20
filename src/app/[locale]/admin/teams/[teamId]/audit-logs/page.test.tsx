@@ -60,6 +60,7 @@ vi.mock("@/components/audit/audit-log-list", () => ({ AuditLogList: () => null }
 import TeamAdminAuditLogsPage from "./page";
 import { buildTeamEntryAAD } from "@/lib/crypto/crypto-aad";
 import { aadGatedDecrypt } from "@/__tests__/helpers/aad-model-decrypt";
+import { AUDIT_ACTION, AUDIT_ACTION_GROUP, AUDIT_ACTION_GROUPS_TEAM } from "@/lib/constants";
 
 const TEAM_ID = "team-1";
 const ENTRY_ID = "entry-1";
@@ -104,5 +105,22 @@ describe("TeamAdminAuditLogsPage entry names", () => {
 
     expect(names.get(ENTRY_ID)).toBe(title);
     expect(mockDecryptData).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("TeamAdminAuditLogsPage action filter", () => {
+  beforeEach(() => {
+    captured.config = null;
+    mockFetch.mockReset();
+    mockFetch.mockResolvedValue({ ok: false });
+  });
+
+  it("offers the team's service-account group with the team-surface service-account actions", () => {
+    render(<TeamAdminAuditLogsPage params={resolvedParams()} />);
+    const group = captured.config?.actionGroups?.find((g) => g.value === AUDIT_ACTION_GROUP.SERVICE_ACCOUNT);
+
+    expect(group?.label).toBe("groupServiceAccount");
+    expect(group?.actions).toEqual(AUDIT_ACTION_GROUPS_TEAM[AUDIT_ACTION_GROUP.SERVICE_ACCOUNT]);
+    expect(group?.actions).toContain(AUDIT_ACTION.SERVICE_ACCOUNT_TOKEN_CREATE);
   });
 });

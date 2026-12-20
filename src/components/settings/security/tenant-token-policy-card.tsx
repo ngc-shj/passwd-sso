@@ -47,6 +47,8 @@ export function TenantTokenPolicyCard() {
   const [jitTokenMaxEnabled, setJitTokenMaxEnabled] = useState(false);
   const [jitTokenMaxTtlSec, setJitTokenMaxTtlSec] = useState<string>("");
 
+  const [allowTeamServiceAccountManagement, setAllowTeamServiceAccountManagement] = useState(false);
+
   const currentPolicy = useMemo(() => ({
     saTokenMaxExpiryEnabled,
     saTokenMaxExpiryDays,
@@ -54,7 +56,8 @@ export function TenantTokenPolicyCard() {
     jitTokenDefaultTtlSec,
     jitTokenMaxEnabled,
     jitTokenMaxTtlSec,
-  }), [saTokenMaxExpiryEnabled, saTokenMaxExpiryDays, jitTokenDefaultEnabled, jitTokenDefaultTtlSec, jitTokenMaxEnabled, jitTokenMaxTtlSec]);
+    allowTeamServiceAccountManagement,
+  }), [saTokenMaxExpiryEnabled, saTokenMaxExpiryDays, jitTokenDefaultEnabled, jitTokenDefaultTtlSec, jitTokenMaxEnabled, jitTokenMaxTtlSec, allowTeamServiceAccountManagement]);
 
   const hasChanges = useFormDirty(currentPolicy, initialPolicy);
   useBeforeUnloadGuard(hasChanges);
@@ -78,12 +81,15 @@ export function TenantTokenPolicyCard() {
           const jitMaxEnabled = jitMax !== null && jitMax !== undefined;
           const jitMaxStr = jitMaxEnabled ? String(jitMax) : "";
 
+          const allowTeamSa = data.allowTeamServiceAccountManagement === true;
+
           setSaTokenMaxExpiryEnabled(saExpiryEnabled);
           setSaTokenMaxExpiryDays(saExpiryStr);
           setJitTokenDefaultEnabled(jitDefaultEnabled);
           setJitTokenDefaultTtlSec(jitDefaultStr);
           setJitTokenMaxEnabled(jitMaxEnabled);
           setJitTokenMaxTtlSec(jitMaxStr);
+          setAllowTeamServiceAccountManagement(allowTeamSa);
 
           setInitialPolicy({
             saTokenMaxExpiryEnabled: saExpiryEnabled,
@@ -92,6 +98,7 @@ export function TenantTokenPolicyCard() {
             jitTokenDefaultTtlSec: jitDefaultStr,
             jitTokenMaxEnabled: jitMaxEnabled,
             jitTokenMaxTtlSec: jitMaxStr,
+            allowTeamServiceAccountManagement: allowTeamSa,
           });
         } else {
           toast.error(t("tokenPolicyLoadFailed"));
@@ -148,6 +155,7 @@ export function TenantTokenPolicyCard() {
         saTokenMaxExpiryDays: saTokenMaxExpiryEnabled ? Number(saTokenMaxExpiryDays) : null,
         jitTokenDefaultTtlSec: jitTokenDefaultEnabled ? Number(jitTokenDefaultTtlSec) : null,
         jitTokenMaxTtlSec: jitTokenMaxEnabled ? Number(jitTokenMaxTtlSec) : null,
+        allowTeamServiceAccountManagement,
       };
       // @stepup id:tenant-policy-patch
       const res = await fetchApi(API_PATH.TENANT_POLICY, {
@@ -221,6 +229,20 @@ export function TenantTokenPolicyCard() {
             <p className="text-xs text-muted-foreground">{t("saTokenMaxExpiryDaysHelp", { min: SA_TOKEN_MAX_EXPIRY_MIN, max: SA_TOKEN_MAX_EXPIRY_MAX })}</p>
           </div>
         )}
+
+        <hr className="border-border" />
+
+        {/* Team management of team-bound service accounts */}
+        <div className="flex items-center justify-between">
+          <Label htmlFor="allow-team-sa-management-toggle">{t("allowTeamServiceAccountManagement")}</Label>
+          <Switch
+            id="allow-team-sa-management-toggle"
+            checked={allowTeamServiceAccountManagement}
+            onCheckedChange={setAllowTeamServiceAccountManagement}
+          />
+        </div>
+        <p className="text-xs text-muted-foreground">{t("allowTeamServiceAccountManagementHelp")}</p>
+        <p className="text-xs text-muted-foreground">{t("allowTeamServiceAccountManagementOffNote")}</p>
 
         <hr className="border-border" />
 

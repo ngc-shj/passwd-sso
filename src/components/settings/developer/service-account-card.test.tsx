@@ -61,8 +61,22 @@ vi.mock("@/lib/auth/webauthn/passkey-reauth-client", () => ({
 // The public-key panel has its own tests (service-account-public-key-panel.test.tsx);
 // its textarea would collide with this file's empty-display-value queries.
 vi.mock("@/components/settings/developer/service-account-public-key-panel", () => ({
-  ServiceAccountPublicKeyPanel: ({ serviceAccountId }: { serviceAccountId: string }) => (
-    <div data-testid="sa-public-key-panel-stub">{serviceAccountId}</div>
+  ServiceAccountPublicKeyPanel: ({
+    serviceAccountId,
+    scope,
+    canChange,
+  }: {
+    serviceAccountId: string;
+    scope?: { kind: string; teamId?: string };
+    canChange?: boolean;
+  }) => (
+    <div
+      data-testid="sa-public-key-panel-stub"
+      data-scope={scope?.kind === "team" ? `team:${scope.teamId}` : (scope?.kind ?? "")}
+      data-can-change={String(canChange)}
+    >
+      {serviceAccountId}
+    </div>
   ),
 }));
 
@@ -142,15 +156,18 @@ vi.mock("@/components/ui/switch", () => ({
     checked,
     onCheckedChange,
     id,
+    disabled,
   }: {
     checked?: boolean;
     onCheckedChange?: (v: boolean) => void;
     id?: string;
+    disabled?: boolean;
   }) => (
     <input
       type="checkbox"
       role="switch"
       id={id}
+      disabled={disabled}
       checked={checked}
       onChange={(e) => onCheckedChange?.(e.target.checked)}
       data-testid="switch"
@@ -267,7 +284,7 @@ vi.mock("@/components/ui/select", async () => {
 });
 
 import { ServiceAccountCard } from "./service-account-card";
-import { API_PATH } from "@/lib/constants";
+import { API_PATH, apiPath } from "@/lib/constants";
 
 const sampleAccounts = [
   {
@@ -1370,5 +1387,302 @@ describe("ServiceAccountCard", () => {
       );
       expect(deleteCalls.length).toBe(1);
     });
+  });
+});
+
+describe("ServiceAccountCard team scope", () => {
+  const TEAM_ID = "team-ops";
+  const TEAM_SCOPE = { kind: "team", teamId: TEAM_ID } as const;
+  const ACTIVE = {
+    id: "sa-1",
+    name: "ops-backup",
+    description: null,
+    isActive: true,
+    createdAt: "2025-01-01T00:00:00Z",
+    hasTenantFootprint: false,
+    deactivatedVia: null,
+  };
+  const account = (overrides: Record<string, unknown>) => ({ ...ACTIVE, ...overrides });
+
+  type Reply = { ok: boolean; status?: number; json: () => Promise<unknown> };
+  const reply = (body: unknown, status = 200): Promise<Reply> =>
+    Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body) });
+
+  function setupTeam(
+    accounts: Record<string, unknown>[],
+    options: {
+      managementEnabled?: boolean;
+      tokens?: Record<string, unknown>[];
+      write?: (url: string, init: RequestInit) => Promise<Reply> | undefined;
+    } = {},
+  ) {
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method && init.method !== "GET") {
+        return options.write?.(url, init) ?? reply({ id: "sa-new", token: "sa_plain" }, 201);
+      }
+      if (url === apiPath.teamServiceAccountsManage(TEAM_ID)) {
+        return reply({ managementEnabled: options.managementEnabled ?? true, serviceAccounts: accounts });
+      }
+      if (url.endsWith("/tokens")) return reply(options.tokens ?? []);
+      return reply({});
+    });
+  }
+
+  const writes = (method: string) =>
+    mockFetch.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === method);
+
+  async function renderTeam() {
+    await act(async () => {
+      render(<ServiceAccountCard scope={TEAM_SCOPE} />);
+    });
+  }
+
+  function rowOf(name: string): HTMLElement {
+    return screen.getByText(name).closest(".border") as HTMLElement;
+  }
+
+  async function openEditOf(name: string) {
+    await act(async () => {
+      fireEvent.click(within(rowOf(name)).getByRole("button", { name: "editServiceAccount" }));
+    });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockCanUsePasskeyRecovery.mockResolvedValue(false);
+    mockReauthenticateWithPasskey.mockResolvedValue({ ok: true, verifiedAt: "2026-05-10T00:00:00Z" });
+  });
+
+  it("lists from the team manage path and never fetches the tenant teams or a tenant path", async () => {
+    setupTeam([ACTIVE]);
+    await renderTeam();
+    await waitFor(() => expect(screen.getByText("ops-backup")).toBeInTheDocument());
+
+    await act(async () => {
+      fireEvent.click(screen.getByText("createServiceAccount"));
+    });
+
+    expect(mockFetch).toHaveBeenCalledWith(apiPath.teamServiceAccountsManage(TEAM_ID));
+    expect(mockFetch).not.toHaveBeenCalledWith(API_PATH.TENANT_TEAMS);
+    expect(mockFetch.mock.calls.some((c) => String(c[0]).startsWith("/api/tenant/"))).toBe(false);
+    expect(screen.queryByLabelText("saTeam")).not.toBeInTheDocument();
+  });
+
+  it("creates on the team manage path without a teamId in the body", async () => {
+    setupTeam([]);
+    await renderTeam();
+    await act(async () => {
+      fireEvent.click(screen.getByText("createServiceAccount"));
+    });
+    fireEvent.change(screen.getByPlaceholderText("saNamePlaceholder"), { target: { value: "ops-backup" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "create" }));
+    });
+
+    expect(writes("POST")).toHaveLength(1);
+    expect(writes("POST")[0][0]).toBe(apiPath.teamServiceAccountsManage(TEAM_ID));
+    expect(JSON.parse(String((writes("POST")[0][1] as RequestInit).body))).toEqual({ name: "ops-backup" });
+  });
+
+  it("offers only the team-issuable token scopes and issues on the team tokens path", async () => {
+    setupTeam([ACTIVE]);
+    await renderTeam();
+    await expandSa("ops-backup");
+    await act(async () => {
+      fireEvent.click(screen.getByText("createToken"));
+    });
+
+    const offered = screen.getAllByTestId("checkbox").map((c) => c.parentElement?.textContent);
+    expect(offered).toEqual(["vault:status", "grants:read"]);
+
+    fireEvent.change(screen.getByPlaceholderText("tokenNamePlaceholder"), { target: { value: "nightly" } });
+    fireEvent.click(screen.getAllByTestId("checkbox")[1]);
+    const dateInput = document.querySelector('input[type="date"]') as HTMLInputElement;
+    fireEvent.change(dateInput, { target: { value: dateInput.min } });
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole("button").find((b) => b.textContent === "create" && !b.hasAttribute("disabled")) as HTMLElement);
+    });
+
+    expect(writes("POST")[0][0]).toBe(apiPath.teamServiceAccountTokens(TEAM_ID, "sa-1"));
+    expect(JSON.parse(String((writes("POST")[0][1] as RequestInit).body)).scope).toEqual(["grants:read"]);
+  });
+
+  it("passes the team scope to the key panel", async () => {
+    setupTeam([ACTIVE]);
+    await renderTeam();
+    await expandSa("ops-backup");
+
+    const panel = screen.getByTestId("sa-public-key-panel-stub");
+    expect(panel).toHaveAttribute("data-scope", `team:${TEAM_ID}`);
+    expect(panel).toHaveAttribute("data-can-change", "true");
+  });
+
+  describe("with team management turned off", () => {
+    it("shows the notice and only the containment actions", async () => {
+      setupTeam([ACTIVE, account({ id: "sa-2", name: "old-sync", isActive: false, deactivatedVia: "TEAM" })], {
+        managementEnabled: false,
+        tokens: [{ ...sampleTokens[0], issuedVia: "TEAM" }],
+      });
+      await renderTeam();
+      await waitFor(() => expect(screen.getByText("saTeamManagementDisabledNotice")).toBeInTheDocument());
+
+      expect(screen.queryByText("createServiceAccount")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "deleteServiceAccount" })).not.toBeInTheDocument();
+      expect(within(rowOf("ops-backup")).getByRole("button", { name: "editServiceAccount" })).toBeInTheDocument();
+
+      await expandSa("ops-backup");
+      await waitFor(() => expect(screen.getByText("prod-token")).toBeInTheDocument());
+      expect(screen.queryByText("createToken")).not.toBeInTheDocument();
+      expect(screen.getByText("revokeToken")).toBeInTheDocument();
+      expect(screen.getByTestId("sa-public-key-panel-stub")).toHaveAttribute("data-can-change", "false");
+
+      await expandInactiveSection();
+      expect(within(rowOf("old-sync")).queryByRole("button", { name: "editServiceAccount" })).not.toBeInTheDocument();
+    });
+
+    it("deactivates with isActive alone, the name and description locked", async () => {
+      setupTeam([ACTIVE], { managementEnabled: false, write: () => reply({}) });
+      await renderTeam();
+      await waitFor(() => expect(screen.getByText("ops-backup")).toBeInTheDocument());
+      await openEditOf("ops-backup");
+
+      expect(screen.getByDisplayValue("ops-backup")).toBeDisabled();
+      expect(screen.getByText("saTeamDeactivateOnly")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("switch"));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "save" }));
+      });
+
+      expect(writes("PUT")[0][0]).toBe(apiPath.teamServiceAccountById(TEAM_ID, "sa-1"));
+      expect(JSON.parse(String((writes("PUT")[0][1] as RequestInit).body))).toEqual({ isActive: false });
+    });
+
+    it("revokes a token on the team token path", async () => {
+      setupTeam([ACTIVE], { managementEnabled: false, tokens: sampleTokens, write: () => reply({}) });
+      await renderTeam();
+      await expandSa("ops-backup");
+      await waitFor(() => expect(screen.getByText("prod-token")).toBeInTheDocument());
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "revokeToken" }));
+      });
+
+      expect(writes("DELETE")[0][0]).toBe(apiPath.teamServiceAccountTokenById(TEAM_ID, "sa-1", "tok-1"));
+    });
+  });
+
+  it("disables delete and reactivation of an account with a tenant footprint, with the reason", async () => {
+    setupTeam([account({ id: "sa-2", name: "jit-bot", isActive: false, hasTenantFootprint: true, deactivatedVia: "TEAM" })]);
+    await renderTeam();
+    await expandInactiveSection();
+
+    expect(within(rowOf("jit-bot")).getByRole("button", { name: "deleteServiceAccount" })).toBeDisabled();
+    expect(within(rowOf("jit-bot")).getByText("saTeamFootprintNote")).toBeInTheDocument();
+
+    await openEditOf("jit-bot");
+    expect(screen.getByRole("switch")).toBeDisabled();
+  });
+
+  it.each([
+    ["a tenant admin", "TENANT", "saReactivateBlockedTenant"],
+    ["an account inactive before sources were recorded", null, "saReactivateBlockedTenant"],
+    ["containment", "CONTAINMENT", "saReactivateBlockedContainment"],
+  ])("disables reactivation of an account deactivated by %s", async (_case, deactivatedVia, reason) => {
+    setupTeam([account({ id: "sa-2", name: "paused-bot", isActive: false, deactivatedVia })]);
+    await renderTeam();
+    await expandInactiveSection();
+    expect(within(rowOf("paused-bot")).getByText(reason)).toBeInTheDocument();
+
+    await openEditOf("paused-bot");
+    expect(screen.getByRole("switch")).toBeDisabled();
+  });
+
+  it("lets the team reactivate an account the team deactivated", async () => {
+    setupTeam([account({ id: "sa-2", name: "paused-bot", isActive: false, deactivatedVia: "TEAM" })]);
+    await renderTeam();
+    await expandInactiveSection();
+    expect(within(rowOf("paused-bot")).getByRole("button", { name: "deleteServiceAccount" })).not.toBeDisabled();
+
+    await openEditOf("paused-bot");
+    expect(screen.getByRole("switch")).not.toBeDisabled();
+    expect(screen.getByText("saDeactivatedViaTeam")).toBeInTheDocument();
+  });
+
+  it("replays a team edit on the team path after step-up reauth", async () => {
+    mockCanUsePasskeyRecovery.mockResolvedValue(true);
+    let puts = 0;
+    setupTeam([ACTIVE], {
+      write: () => (++puts === 1 ? reply({ error: "SESSION_STEP_UP_REQUIRED" }, 403) : reply({})),
+    });
+    await renderTeam();
+    await waitFor(() => expect(screen.getByText("ops-backup")).toBeInTheDocument());
+    await openEditOf("ops-backup");
+    fireEvent.change(screen.getByDisplayValue("ops-backup"), { target: { value: "ops-backup-2" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "save" }));
+    });
+    await waitFor(() => expect(screen.getByTestId("passkey-reauth-dialog")).toBeInTheDocument());
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("passkey-reauth-action"));
+    });
+
+    await waitFor(() => expect(writes("PUT")).toHaveLength(2));
+    for (const [url, init] of writes("PUT")) {
+      expect(url).toBe(apiPath.teamServiceAccountById(TEAM_ID, "sa-1"));
+      expect(JSON.parse(String((init as RequestInit).body))).toEqual({ name: "ops-backup-2" });
+    }
+    expect(mockToast.error).not.toHaveBeenCalled();
+  });
+
+  it("shows a refusal's own message and reloads when the policy was turned off meanwhile", async () => {
+    setupTeam([ACTIVE], { write: () => reply({ error: "SA_TEAM_MANAGEMENT_DISABLED" }, 403) });
+    await renderTeam();
+    await waitFor(() => expect(screen.getByText("ops-backup")).toBeInTheDocument());
+    const listCalls = () => mockFetch.mock.calls.filter((c) => c[0] === apiPath.teamServiceAccountsManage(TEAM_ID)).length;
+    const before = listCalls();
+    await act(async () => {
+      fireEvent.click(within(rowOf("ops-backup")).getByRole("button", { name: "deleteServiceAccount" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "delete" }));
+    });
+
+    expect(writes("DELETE")[0][0]).toBe(apiPath.teamServiceAccountById(TEAM_ID, "sa-1"));
+    expect(mockToast.error).toHaveBeenCalledWith("saTeamManagementDisabled");
+    expect(mockToast.error).not.toHaveBeenCalledWith("saDeleteFailed");
+    await waitFor(() => expect(listCalls()).toBe(before + 1));
+  });
+
+  it("shows the footprint refusal's own message for a delete", async () => {
+    setupTeam([ACTIVE], { write: () => reply({ error: "SA_TENANT_FOOTPRINT" }, 403) });
+    await renderTeam();
+    await waitFor(() => expect(screen.getByText("ops-backup")).toBeInTheDocument());
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "delete" }));
+    });
+
+    expect(mockToast.error).toHaveBeenCalledWith("saTenantFootprint");
+  });
+
+  it("labels each token's issuer and revocation reason, with the creator note per issuer", async () => {
+    const tok = (id: string, name: string, extra: Record<string, unknown>) => ({ ...sampleTokens[0], id, name, ...extra });
+    setupTeam([ACTIVE], {
+      tokens: [
+        tok("t1", "team-lost", { issuedVia: "TEAM", creatorAuthorized: false }),
+        tok("t2", "tenant-lost", { issuedVia: "TENANT", creatorAuthorized: false }),
+        tok("t3", "auto-revoked", { issuedVia: "TEAM", revokedAt: "2026-01-01T00:00:00Z", revokedReason: "CREATOR_AUTHORITY_LOST" }),
+        tok("t4", "legacy-revoked", { issuedVia: "TENANT", revokedAt: "2026-01-01T00:00:00Z", revokedReason: null }),
+      ],
+    });
+    await renderTeam();
+    await expandSa("ops-backup");
+    await waitFor(() => expect(screen.getByText("team-lost")).toBeInTheDocument());
+
+    expect(within(rowOf("team-lost")).getByText("tokenIssuedViaTeam")).toBeInTheDocument();
+    expect(within(rowOf("team-lost")).getByText("tokenCreatorUnauthorizedTeam")).toBeInTheDocument();
+    expect(within(rowOf("tenant-lost")).getByText("tokenIssuedViaTenant")).toBeInTheDocument();
+    expect(within(rowOf("tenant-lost")).getByText("tokenCreatorUnauthorized")).toBeInTheDocument();
+    expect(within(rowOf("auto-revoked")).getByText("tokenRevokedReasonCreatorAuthorityLost")).toBeInTheDocument();
+    expect(within(rowOf("legacy-revoked")).getByText("tokenRevoked")).toBeInTheDocument();
+    expect(within(rowOf("legacy-revoked")).queryByText(/^tokenRevokedReason/)).not.toBeInTheDocument();
   });
 });

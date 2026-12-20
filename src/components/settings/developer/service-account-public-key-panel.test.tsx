@@ -23,6 +23,7 @@ vi.mock("@/lib/auth/webauthn/passkey-reauth-client", () => ({
 import "@/__tests__/helpers/passkey-reauth-mocks";
 
 import { ServiceAccountPublicKeyPanel } from "./service-account-public-key-panel";
+import { apiPath } from "@/lib/constants";
 
 function mockServer(current: { fp: string | null }, putStatus = 200) {
   mockFetch.mockImplementation(async (_url: string, init?: RequestInit) => {
@@ -109,5 +110,53 @@ describe("ServiceAccountPublicKeyPanel", () => {
     await screen.findByTestId("sa-public-key-pasted-fingerprint");
     fireEvent.click(screen.getByRole("button", { name: "saKeyRegister" }));
     expect(await screen.findByTestId("recent-session-dialog")).toBeInTheDocument();
+  });
+
+  describe("team scope", () => {
+    const TEAM = { kind: "team", teamId: "team-1" } as const;
+
+    it("reads the key from the team view and registers it on the team path", async () => {
+      mockServer({ fp: null });
+      const { jwk } = await makeSaPublicKey();
+      render(<ServiceAccountPublicKeyPanel serviceAccountId="sa1" scope={TEAM} />);
+      await screen.findByText("saKeyNone");
+      expect(mockFetch).toHaveBeenCalledWith(apiPath.teamServiceAccountById("team-1", "sa1"));
+      fireEvent.change(screen.getByLabelText("saKeyPasteLabel"), { target: { value: jwk } });
+      await screen.findByTestId("sa-public-key-pasted-fingerprint");
+      fireEvent.click(screen.getByRole("button", { name: "saKeyRegister" }));
+      await waitFor(() => expect(writes("PUT")).toHaveLength(1));
+      expect(writes("PUT")[0][0]).toBe(apiPath.teamServiceAccountPublicKey("team-1", "sa1"));
+      expect(mockFetch.mock.calls.some((c) => String(c[0]).startsWith("/api/tenant/"))).toBe(false);
+    });
+
+    it("clears the key on the team path", async () => {
+      mockServer({ fp: "c".repeat(64) });
+      render(<ServiceAccountPublicKeyPanel serviceAccountId="sa1" scope={TEAM} />);
+      await screen.findByTestId("sa-public-key-fingerprint");
+      fireEvent.click(screen.getByRole("button", { name: "saKeyClear" }));
+      fireEvent.click(screen.getAllByRole("button", { name: "saKeyClear" }).at(-1) as HTMLElement);
+      await waitFor(() => expect(writes("DELETE")).toHaveLength(1));
+      expect(writes("DELETE")[0][0]).toBe(apiPath.teamServiceAccountPublicKey("team-1", "sa1"));
+    });
+
+    it("opens the reauth flow when a team registration needs a fresh session", async () => {
+      mockServer({ fp: null }, 403);
+      const { jwk } = await makeSaPublicKey();
+      render(<ServiceAccountPublicKeyPanel serviceAccountId="sa1" scope={TEAM} />);
+      await screen.findByText("saKeyNone");
+      fireEvent.change(screen.getByLabelText("saKeyPasteLabel"), { target: { value: jwk } });
+      await screen.findByTestId("sa-public-key-pasted-fingerprint");
+      fireEvent.click(screen.getByRole("button", { name: "saKeyRegister" }));
+      expect(await screen.findByTestId("recent-session-dialog")).toBeInTheDocument();
+    });
+
+    it("shows the registered key without paste, register or clear when changes are not allowed", async () => {
+      mockServer({ fp: "c".repeat(64) });
+      render(<ServiceAccountPublicKeyPanel serviceAccountId="sa1" scope={TEAM} canChange={false} />);
+      await screen.findByTestId("sa-public-key-fingerprint");
+      expect(screen.queryByLabelText("saKeyPasteLabel")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "saKeyRegister" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "saKeyClear" })).not.toBeInTheDocument();
+    });
   });
 });
