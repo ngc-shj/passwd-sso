@@ -1,13 +1,13 @@
 # Code Review: pre-pr-macos-portability
 Date: 2026-12-19
-Review round: 9 (code)
+Review round: 10 (code)
 
 Two branches were reviewed together, because the second exists to make the first pushable:
 
 - **A** — passwd-sso `fix/pre-pr-macos-portability` (commit `eba9d5e36` + review fixes): `scripts/pre-pr.sh` and its self-tests failed on macOS (BSD `paste`, no `grep -P`, bash 3.2, APFS case-insensitivity, `/var` → `/private/var`), so the Claude push hook blocked every push from a Mac.
 - **B** — claude-code-config `fix/pre-pr-push-target` (`hooks/check-pre-pr.sh`, `tests/check-pre-pr.bats`): the push hook gated `$CLAUDE_PROJECT_DIR`'s tree whatever was pushed, so a push from another worktree, or of a branch other than HEAD, was verified against the wrong tree.
 
-Round 1 is recorded first (findings, then its Resolution Status); rounds 2 to 9 follow under "Round 2" to "Round 9".
+Round 1 is recorded first (findings, then its Resolution Status); rounds 2 to 10 follow under "Round 2" to "Round 10".
 
 ## Changes from Previous Round
 Round 1: initial review. Three expert sub-agents (functionality, security, testing) reviewed both branches; seed pre-screening was unavailable.
@@ -861,4 +861,61 @@ N/A — no environment constraints declared in Phase 1. A was verified under `/b
 
 ### F-R9-2 (B) — no change
 The round-6 and round-7 tests together kill every `--end-of-options` mutant run.
+
+# Round 10
+
+## Changes from Previous Round
+Round 10 reviewed the round-9 fixes in A, `c1deb3c2c..5cd6804ed`. B has not changed since round 8 reviewed it. All three experts reported. Repros were run under `/bin/bash` 3.2.57 with the grep shim, and paste cases against BSD `/usr/bin/paste`. No bash 5 is on this host.
+
+## Functionality Findings (round 10)
+- **F-R10-1 [Minor, bash 5 only, unverified]:** the case-arm rule counted only a segment starting with `case`. A `case` after `then`, `do`, `!` or `{`, or one inside `<( )` or a nested `( )`, slipped past it. bash 3.2 rejects all of these.
+- No false positives from round 9 on ordinary backtick, heredoc, `case (pat)` or process-substitution usage, and no line drift.
+
+## Security Findings (round 10)
+- **S-R10-1 [High]:** a `#` starting a word inside `(( ))` or `$(( ))` was read as a comment. bash reads arithmetic raw, so `#` there is only an error token and the line goes on. `(( x = 1 # )); cat <<E …; grep -P a f` ran grep while the scan printed OK.
+- **S-R10-2 [Medium]:** a process substitution glued to a paste option (`paste -sd,<(true)`) counted as an operand. bash makes it part of the delimiter word, so BSD paste has no file operand and prints its usage.
+
+## Testing Findings (round 10)
+- **T-R10-1 [High]:** the heredoc depth rule compared counts. A heredoc opened in a `$( )` that closed on its line went unnoticed while a different `$( )` was open at the next newline (fails open).
+- **T-R10-2 [Medium]:** `\"` in backticks inside a double quote nested in a quoted `${ }` had its backslash removed; bash 3.2 keeps it (fails open).
+- **T-R10-3, T-R10-4:** the same as F-R10-1 and S-R10-2.
+- **T-R10-5:** eleven test gaps, each with a witness:
+  - `\"` in unquoted backticks, in body backticks, and in an unquoted `${ }`;
+  - a heredoc with single-line backticks;
+  - the first-loss guard;
+  - a backtick that starts a line;
+  - quoted backticks as paste's `-d` value;
+  - `\x` and `` \` `` in a double-quoted delimiter;
+  - a process substitution with text glued after it;
+  - a `<(` inside a paste option.
+- No vacuous or mislabelled tests.
+
+## Recurring Issue Check (round 10)
+- **R47 / RT7:** recurs: arithmetic read raw, and a process substitution glued into a word.
+- **R43:** recurs. T-R10-1 survived round 9's count-based depth rule. The round-9 single-word procsub left S-R10-2 open.
+
+## Environment Verification Report (round 10)
+N/A — no environment constraints declared in Phase 1. A was verified under `/bin/bash` 3.2.57 and BSD paste.
+
+## Resolution Status (round 10)
+
+### F-R10-1 / S-R10-1..2 / T-R10-1..5 (A) — fixed
+- **Arithmetic:** a `#` there is text, not a comment.
+- **Process substitution:** it joins the text before it, so `-sd,<(` stays one option word and paste finds no operand. Text after it joins too.
+- **Heredoc frames:** each heredoc records the raw-read frames it was opened in, by identity. A newline with any other set fails closed.
+- **Nested double quotes:** a double quote nested in a `${ }` also fails closed on `\"` in backticks.
+- **case:** a `case` counts after leading reserved words (`! { if then else elif while until do time`). An unclosed case fails closed when any frame closes, except a top-level plain `( )` subshell, which both shells parse the same and which returns to unquoted text.
+- **Tests:** 293 cases (43 new):
+  - every repro from the three reports;
+  - every witness for the testing expert's gaps;
+  - allow cases for comments after `(( ))`/`$(( ))`, `case (pat)` after `then`, and a file glued before or after a process substitution.
+- **Proved red:** 21 cases fail on the round-9 scanner.
+- **Mutation:** 12 mutants of the new code and the testing expert's 19 survivors, re-run. Everything is killed except equivalents:
+  - `j < len` for a trailing backslash;
+  - `go(j)` after an unclosed backtick;
+  - the unquoted `${ }` call site's dq flag, where `\"` already fails closed;
+  - excluding `${ }` frames from the raw set, since a heredoc cannot open directly in one;
+  - `cases > 0` vs truthy;
+  - the procsub marker's character.
+- **Verification:** the real tree passes (53 scripts).
 

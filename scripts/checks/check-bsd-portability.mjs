@@ -78,13 +78,17 @@ function* walk(dir) {
  * what this scan does not model (a heredoc in `(( ))`, a delimiter with `$`
  * or a backtick, a heredoc pending across a newline inside a substitution or
  * opened in one that closed on its line, `${ cmd; }`, a case arm inside
- * `$( )`, `\"` in backticks in a quoted `${ }`), fails closed. Not a shell parser: enough to
+ * `$( )` or `<( )`, `\"` in backticks in a quoted `${ }`), fails closed. In
+ * arithmetic a `#` is text. Not a shell parser: enough to
  * tell a command's own arguments from the next command's.
  *
  * Returns { segs, lost }: lost is [line, reason] when the scan ended inside a
  * quote, a substitution or a heredoc body — it lost its place, and everything
  * after that point may not have been scanned as commands.
  */
+// Words that may precede a command's own first word.
+const RESERVED = new Set(["!", "{", "if", "then", "else", "elif", "while", "until", "do", "time"]);
+
 function segments(text, firstLine = 1, body = false) {
   const segs = [];
   let lost = null;
@@ -112,9 +116,10 @@ function segments(text, firstLine = 1, body = false) {
     flush();
     if (words.length) {
       segs.push([segLine, words]);
-      // A case arm's `)` would close an enclosing $( ); see close().
-      if (stack.length && (words[0] === "case" || words[0] === "esac")) {
-        top().cases = (top().cases ?? 0) + (words[0] === "case" ? 1 : -1);
+      // A case arm's `)` would close an enclosing frame; see close().
+      const first = words.find((w) => !RESERVED.has(w));
+      if (stack.length && (first === "case" || first === "esac")) {
+        top().cases = (top().cases ?? 0) + (first === "case" ? 1 : -1);
       }
     }
     words = [];
@@ -145,7 +150,8 @@ function segments(text, firstLine = 1, body = false) {
   };
   // Open frames bash 3.2 reads raw before parsing: substitutions, ${ } and
   // arithmetic, not a plain ( ) subshell.
-  const rawDepth = () => stack.filter((f) => f.joins || f.procsub || f.arith).length;
+  const rawFrames = () => stack.filter((f) => f.joins || f.procsub || f.arith);
+  const sameFrames = (a, b) => a.length === b.length && a.every((f, k) => f === b[k]);
   const afterDollar = () => bareDollar >= 0 && nx(bareDollar + 1) === i;
   const top = () => stack[stack.length - 1];
   const inArith = () => stack.length > 0 && top().arith;
@@ -213,10 +219,11 @@ function segments(text, firstLine = 1, body = false) {
       cur = "";
       have = false;
     } else endSeg();
-    // bash 5 lets a case arm's `)` sit in a $( ); this scan would have
-    // closed the substitution there. bash 3.2 rejects it. Fail closed.
-    if (top().joins && !top().param && top().cases > 0 && !lost) {
-      lost = [line, "a case arm inside $( ) is not scanned"];
+    // A case arm's `)` closed this frame early. bash 5 accepts that inside
+    // $( ) and <( ), bash 3.2 rejects it; only a top-level ( ) subshell
+    // parses the same in both, and there the outer state is unquoted.
+    if (!top().param && top().cases > 0 && (top().joins || top().procsub || stack.length > 1) && !lost) {
+      lost = [line, "a case arm inside a substitution is not scanned"];
     }
     const s = stack.pop();
     ({ q, qLine, words, cur, segLine } = s);
@@ -227,7 +234,7 @@ function segments(text, firstLine = 1, body = false) {
     // A process substitution is one word, `<(` or `>(`, of its command; text
     // glued to it (<(…)#x) is part of that word, so a `#` there starts no
     // comment.
-    if (s.procsub) cur = `${s.procsub}(`;
+    if (s.procsub) cur += `${s.procsub}(`;
     have = s.joins || s.have || Boolean(s.procsub);
   };
   // Heredoc bodies, scanned only for what the shell would run in them.
@@ -310,7 +317,7 @@ function segments(text, firstLine = 1, body = false) {
       } else if (/[\s;&|<>()]/.test(c)) break;
       else word += c;
     }
-    if (word) heredocs.push({ word, strip, quoted, opened, depth: rawDepth() });
+    if (word) heredocs.push({ word, strip, quoted, opened, frames: rawFrames() });
     return i - 1;
   };
   for (; i < text.length; i++) {
@@ -371,7 +378,8 @@ function segments(text, firstLine = 1, body = false) {
         i = go(at(i + 1, "{"));
         openParam(i);
       } else if (c === "`") {
-        i = backticks(true);
+        // In a double quote nested in a ${ }, bash 3.2 keeps \"'s backslash.
+        i = backticks(true, inParam());
         cur += "$";
       } else {
         if (c === "\n") line++;
@@ -384,7 +392,7 @@ function segments(text, firstLine = 1, body = false) {
       // not take its body from a newline inside it, and one begun in a
       // substitution that closed on its line has no body after it. Fail
       // closed.
-      if (heredocs.some((h) => h.depth !== rawDepth()) && !lost) {
+      if (heredocs.some((h) => !sameFrames(h.frames, rawFrames())) && !lost) {
         lost = [line, "a heredoc's body would start inside a substitution"];
       }
       line++;
@@ -424,7 +432,7 @@ function segments(text, firstLine = 1, body = false) {
       if (strip) i = go(at(i + 1, "-"));
       i = readDelimiter(i + 1, strip);
     } else if ((c === "<" || c === ">") && at(i + 1, "(") >= 0) {
-      flush();
+      // Glued to text before it (-sd,<(…)), it stays part of that word.
       startWord();
       i = go(at(i + 1, "("));
       open(")", false);
@@ -457,7 +465,8 @@ function segments(text, firstLine = 1, body = false) {
       cur += "$";
       have = true;
     } else if ("|;&".includes(c)) endSeg();
-    else if (c === "#" && !have) {
+    // In arithmetic bash reads `#` as text, not a comment.
+    else if (c === "#" && !have && !inArith()) {
       // A comment runs to the end of the line.
       while (i + 1 < text.length && text[i + 1] !== "\n") i++;
     } else {
