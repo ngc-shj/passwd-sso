@@ -164,3 +164,21 @@ Date: 2026-12-20. Incremental review of the round-2 fix commit.
 
 ## Resolution Status
 Resolved in the commit after this review (deviation log `## Phase 3 round 3`): T10, T11, and both pre-existing card issues. The fetch now runs from the event handler, and each SA has a request sequence so only the latest response applies. Each new cell went red against its mutant, with green controls before and after.
+
+---
+
+# Round 4
+
+Date: 2026-12-20. This round reviewed the round-3 fix commit incrementally.
+
+## Findings
+- Functionality: No findings.
+- Security: No findings. One pre-existing note: re-expanding an SA whose token list is cached does not refetch the list. The list is refreshed on the next mint or revoke.
+- Testing: No findings. The red-proofs and their controls in the rp10 logs were spot-checked.
+
+## Termination
+All three experts returned No findings, so the review loop ends after round 4.
+
+The final static pre-pr run gave 91 passed and 1 failed. The failure is "rls-cross-tenant SQL parse" (D-B1-5), which runs against the shared dev DB, where this migration has not been applied.
+
+The E2E spec and the authenticated manual check are still blocked-deferred, as described in the round-1 Environment Verification Report. CI's e2e job is their first run, and a green result there is a merge condition.
