@@ -159,8 +159,7 @@ async function handlePUT(req: NextRequest, { params }: Params) {
     metadata: result.data,
   });
 
-  const { deactivatedVia: _deactivatedVia, ...updated } = sa;
-  return NextResponse.json(await withCreatorIdentity(updated));
+  return NextResponse.json(await withCreatorIdentity(sa));
 }
 
 // DELETE /api/tenant/service-accounts/[id] — Soft-delete a service account and revoke all its tokens

@@ -229,6 +229,9 @@ export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccoun
   const [expandedSa, setExpandedSa] = useState<Set<string>>(new Set());
   const [saTokens, setSaTokens] = useState<Record<string, SaToken[]>>({});
   const [tokenLoading, setTokenLoading] = useState<Set<string>>(new Set());
+  // An SA whose last token fetch failed: no entry in saTokens, so the next
+  // expand fetches again.
+  const [tokenLoadFailed, setTokenLoadFailed] = useState<Set<string>>(new Set());
   // Team scope: the tenant policy allowTeamServiceAccountManagement, from the
   // manage list. While it is off only listing, deactivation and token revoke
   // remain (FR6), so the card offers only those. Null until a manage GET has
@@ -325,6 +328,14 @@ export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccoun
   }, [fetchAccounts]);
 
   const fetchTokens = useCallback(async (saId: string) => {
+    const markTokenLoadFailed = () => {
+      setSaTokens((prev) => {
+        const next = { ...prev };
+        delete next[saId];
+        return next;
+      });
+      setTokenLoadFailed((prev) => new Set(prev).add(saId));
+    };
     setTokenLoading((prev) => new Set(prev).add(saId));
     try {
       const res = await fetchApi(
@@ -339,9 +350,16 @@ export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccoun
           scope: typeof tok.scope === "string" ? (tok.scope as string).split(",").filter(Boolean) : tok.scope,
         }));
         setSaTokens((prev) => ({ ...prev, [saId]: normalized }));
+        setTokenLoadFailed((prev) => {
+          const next = new Set(prev);
+          next.delete(saId);
+          return next;
+        });
+        return;
       }
+      markTokenLoadFailed();
     } catch {
-      // silently fail
+      markTokenLoadFailed();
     } finally {
       setTokenLoading((prev) => {
         const next = new Set(prev);
@@ -904,6 +922,8 @@ export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccoun
 
                     {tokenLoading.has(sa.id) ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : tokenLoadFailed.has(sa.id) ? (
+                      <p role="alert" className="text-xs text-destructive">{t("tokenListLoadFailed")}</p>
                     ) : !saTokens[sa.id] || saTokens[sa.id].length === 0 ? (
                       <p className="text-xs text-muted-foreground">{t("noTokens")}</p>
                     ) : (
@@ -1059,6 +1079,8 @@ export function ServiceAccountCard({ scope = TENANT_SA_UI_SCOPE }: ServiceAccoun
                           </div>
                           {tokenLoading.has(sa.id) ? (
                             <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : tokenLoadFailed.has(sa.id) ? (
+                            <p role="alert" className="text-xs text-destructive">{t("tokenListLoadFailed")}</p>
                           ) : !saTokens[sa.id] || saTokens[sa.id].length === 0 ? (
                             <p className="text-xs text-muted-foreground">{t("noTokens")}</p>
                           ) : (

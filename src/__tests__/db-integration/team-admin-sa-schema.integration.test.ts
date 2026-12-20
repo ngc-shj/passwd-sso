@@ -420,6 +420,15 @@ describe("team-admin-service-accounts schema — real-DB integration", () => {
       expect(begin).toBeLessThan(migration.indexOf("CREATE TRIGGER trg_tenant_members_sa_tokens_revoke"));
     });
 
+    it("the migration locks tenant_members before the block, so no demotion commits between its snapshot and the C9 trigger", () => {
+      const migration = readMigration(MIGRATION_DIR, "TEAM_ADMIN_SA_MIGRATION_SQL");
+      const lock = migration.indexOf("LOCK TABLE tenant_members IN SHARE ROW EXCLUSIVE MODE;");
+      expect(lock).toBeGreaterThan(-1);
+      expect(lock).toBeLessThan(migration.indexOf(`-- BEGIN BACKFILL ${AUTHORITY_BACKFILL}`));
+      // Held until the migration's COMMIT, past the trigger's creation.
+      expect(migration.indexOf("COMMIT;")).toBeGreaterThan(migration.indexOf("CREATE TRIGGER trg_tenant_members_sa_tokens_revoke"));
+    });
+
     it("run as passwd_app: revokes the demoted and the departed creator's TENANT tokens only", async () => {
       const t = await tenant();
       const admin = await ctx.createUser(t);
@@ -437,15 +446,35 @@ describe("team-admin-service-accounts schema — real-DB integration", () => {
       const teamOfDemoted = await token(t, sa, demoted, { issuedVia: "TEAM" });
       const ofDeparted = await token(t, sa, departed);
       const nullCreator = await token(t, sa, null);
+      // Revoked before the migration: the block must leave its reason and time.
+      const manualOfDemoted = await token(t, sa, demoted, { revokedReason: "MANUAL" });
       // A departure ends the row without a role change, so no C9 trigger fires.
       await sql(`UPDATE tenant_members SET deactivated_at = now() WHERE tenant_id = $1::uuid AND user_id = $2::uuid`, t, departed);
-      const ids = [ofAdmin, ofDemoted, teamOfDemoted, ofDeparted, nullCreator];
+      // MEMBER in t, ADMIN in t2: authority elsewhere does not keep a t token.
+      // One active tenant row per user (tenant_members_one_active_per_user), so
+      // the t row is the departed one and the t2 ADMIN row is active.
+      const t2 = await tenant();
+      const elsewhereAdmin = await ctx.createUser(t);
+      await setTenantRole(t, elsewhereAdmin, "MEMBER");
+      const ofElsewhereAdmin = await token(t, sa, elsewhereAdmin);
+      await sql(`UPDATE tenant_members SET deactivated_at = now() WHERE tenant_id = $1::uuid AND user_id = $2::uuid`, t, elsewhereAdmin);
+      await sql(
+        `INSERT INTO tenant_members (id, tenant_id, user_id, role, created_at, updated_at)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'ADMIN', now(), now())`,
+        randomUUID(), t2, elsewhereAdmin,
+      );
+      const ids = [ofAdmin, ofDemoted, teamOfDemoted, ofDeparted, nullCreator, ofElsewhereAdmin];
       for (const id of ids) expect(await revocation(id)).toBeNull();
+      expect(await revocation(manualOfDemoted)).toBe("MANUAL");
+      const [{ at: manualRevokedAt }] = await sql<{ at: string }>(
+        `SELECT revoked_at::text AS at FROM service_account_tokens WHERE id = $1::uuid`, manualOfDemoted,
+      );
 
       const block = blockOf(readMigration(MIGRATION_DIR, "TEAM_ADMIN_SA_MIGRATION_SQL"), AUTHORITY_BACKFILL);
       const client = await ctx.su.pool.connect();
       let broken: Error | undefined;
       let result: Record<string, string | null> = {};
+      let manualRevokedAtAfter: string | undefined;
       let notices: string[] = [];
       try {
         await client.query("BEGIN");
@@ -466,9 +495,13 @@ describe("team-admin-service-accounts schema — real-DB integration", () => {
           await setTestBypass(client, ["service_account_tokens"]);
           const { rows } = await client.query<{ id: string; revoked: boolean; reason: string | null }>(
             `SELECT id, revoked_at IS NOT NULL AS revoked, revoked_reason::text AS reason FROM service_account_tokens WHERE id = ANY($1::uuid[])`,
-            [ids],
+            [[...ids, manualOfDemoted]],
           );
           result = Object.fromEntries(rows.map((r) => [r.id, r.revoked ? r.reason ?? "<null>" : null]));
+          manualRevokedAtAfter = (await client.query<{ at: string }>(
+            `SELECT revoked_at::text AS at FROM service_account_tokens WHERE id = $1::uuid`,
+            [manualOfDemoted],
+          )).rows[0]?.at;
         } finally {
           await client.query("ROLLBACK").catch((e: unknown) => {
             broken = e instanceof Error ? e : new Error(String(e));
@@ -484,7 +517,10 @@ describe("team-admin-service-accounts schema — real-DB integration", () => {
         [teamOfDemoted]: null,
         [ofDeparted]: "CREATOR_AUTHORITY_LOST",
         [nullCreator]: null,
+        [ofElsewhereAdmin]: "CREATOR_AUTHORITY_LOST",
+        [manualOfDemoted]: "MANUAL",
       });
+      expect(manualRevokedAtAfter).toBe(manualRevokedAt);
       expect(notices.some((m) => /^sa-token-creator-authority-lost backfill: \d+ token\(s\) revoked as CREATOR_AUTHORITY_LOST/.test(m))).toBe(true);
       // Rolled back.
       expect(await revocation(ofDemoted)).toBeNull();

@@ -192,6 +192,7 @@ describe("a non-uuid saId", () => {
   ])("%s answers 404 before any read, step-up or write", async (_m, call) => {
     expect((await call()).status).toBe(404);
     expect(mockSaFindFirst).not.toHaveBeenCalled();
+    expect(mockReadLimiterCheck).not.toHaveBeenCalled();
     expect(mockTokenFindMany).not.toHaveBeenCalled();
     expect(mockRequireRecentSession).not.toHaveBeenCalled();
     expect(mockLockTeamWriter).not.toHaveBeenCalled();

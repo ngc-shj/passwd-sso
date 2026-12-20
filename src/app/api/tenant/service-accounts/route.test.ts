@@ -133,6 +133,7 @@ const makeSA = (overrides: Record<string, unknown> = {}) => ({
   description: "CI pipeline bot",
   identityType: "SERVICE_ACCOUNT",
   isActive: true,
+  deactivatedVia: null,
   teamId: null,
   createdAt: new Date(),
   updatedAt: new Date(),
@@ -269,7 +270,7 @@ describe("POST /api/tenant/service-accounts", () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockRequireTenantPermission.mockResolvedValue(ACTOR);
     mockServiceAccountCount.mockResolvedValue(0);
-    const created = makeSA({ id: "sa-new" });
+    const created = makeSA({ id: "sa-new", createdById: DEFAULT_SESSION.user.id });
     mockServiceAccountCreate.mockResolvedValue(created);
 
     const req = createRequest("POST", "http://localhost/api/tenant/service-accounts", {
@@ -281,6 +282,9 @@ describe("POST /api/tenant/service-accounts", () => {
     expect(status).toBe(201);
     expect(json.id).toBe("sa-new");
     expect(json.name).toBe("ci-bot");
+    // Like the GETs: the deactivation source (none for a new account), no raw creator id.
+    expect(json).toHaveProperty("deactivatedVia", null);
+    expect(json).not.toHaveProperty("createdById");
     expect(mockLogAudit).toHaveBeenCalledWith(
       expect.objectContaining({
         action: "SERVICE_ACCOUNT_CREATE",

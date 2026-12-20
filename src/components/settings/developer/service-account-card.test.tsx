@@ -1362,6 +1362,68 @@ describe("ServiceAccountCard", () => {
     expect(mockToast.error).not.toHaveBeenCalled();
   });
 
+  describe("token list load", () => {
+    type TokenReply = () => Promise<unknown>;
+    const ok = (body: unknown): TokenReply => () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+    const failures: [string, TokenReply][] = [
+      ["answers an error", () => Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({ error: "INTERNAL_ERROR" }) })],
+      ["cannot be reached", () => Promise.reject(new Error("network"))],
+    ];
+
+    /** The token GETs answer from `replies` in order (the last one repeats). */
+    function setupTokenReplies(replies: TokenReply[]) {
+      setupFetchAccounts([sampleAccounts[0]]);
+      const base = mockFetch.getMockImplementation();
+      let n = 0;
+      mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+        if ((!init?.method || init.method === "GET") && url.includes("/tokens")) {
+          return replies[Math.min(n++, replies.length - 1)]();
+        }
+        return base?.(url, init);
+      });
+    }
+
+    const tokenGets = () =>
+      mockFetch.mock.calls.filter((c) => String(c[0]).includes("/tokens") && !(c[1] as RequestInit | undefined)?.method).length;
+
+    async function renderAndExpand() {
+      await act(async () => {
+        render(<ServiceAccountCard />);
+      });
+      await waitFor(() => expect(screen.getByText("deploy-bot")).toBeInTheDocument());
+      await expandSa("deploy-bot");
+    }
+
+    it.each(failures)("says the tokens could not be loaded, not that there are none, when the token GET %s", async (_case, failure) => {
+      setupTokenReplies([failure]);
+      await renderAndExpand();
+
+      expect(await screen.findByText("tokenListLoadFailed")).toBeInTheDocument();
+      expect(screen.queryByText("noTokens")).not.toBeInTheDocument();
+    });
+
+    it("fetches the tokens again on the next expand after a failure", async () => {
+      setupTokenReplies([failures[0][1], ok({ tokens: sampleTokens })]);
+      await renderAndExpand();
+      expect(await screen.findByText("tokenListLoadFailed")).toBeInTheDocument();
+
+      await expandSa("deploy-bot");
+      await expandSa("deploy-bot");
+
+      expect(await screen.findByText("prod-token")).toBeInTheDocument();
+      expect(screen.queryByText("tokenListLoadFailed")).not.toBeInTheDocument();
+      expect(tokenGets()).toBe(2);
+    });
+
+    it("says there are no tokens for an empty list (allow pair of the failure cells)", async () => {
+      setupTokenReplies([ok({ tokens: [] })]);
+      await renderAndExpand();
+
+      expect(await screen.findByText("noTokens")).toBeInTheDocument();
+      expect(screen.queryByText("tokenListLoadFailed")).not.toBeInTheDocument();
+    });
+  });
+
   describe("edit body (tenant surface)", () => {
     const TEAM_DEACTIVATED = {
       id: "sa-team-off",
@@ -1434,7 +1496,6 @@ describe("ServiceAccountCard", () => {
       fireEvent.click(screen.getByRole("switch"));
 
       expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
-      expect(putBodies()).toEqual([]);
     });
   });
 
@@ -1691,11 +1752,50 @@ describe("ServiceAccountCard team scope", () => {
     expect(JSON.parse(String((writes("PUT")[0][1] as RequestInit).body))).toEqual({ name: "ops-restore" });
   });
 
+  it("closes the edit without a PUT when the policy turned off under an edited description leaves nothing to send", async () => {
+    // The first save is refused (policy off meanwhile) and the list reloads
+    // with management off: the edited description is now locked, so a second
+    // save reaches handleEdit with nothing it may send.
+    let enabled = true;
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        enabled = false;
+        return reply({ error: "SA_TEAM_MANAGEMENT_DISABLED" }, 403);
+      }
+      if (url === apiPath.teamServiceAccountsManage(TEAM_ID)) {
+        return reply({ managementEnabled: enabled, serviceAccounts: [ACTIVE] });
+      }
+      return reply([]);
+    });
+    await renderTeam();
+    await waitFor(() => expect(screen.getByText("ops-backup")).toBeInTheDocument());
+    await openEditOf("ops-backup");
+    fireEvent.change(screen.getByPlaceholderText("saDescriptionPlaceholder"), { target: { value: "nightly" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "save" }));
+    });
+    expect(writes("PUT")).toHaveLength(1);
+    await waitFor(() => expect(screen.getByPlaceholderText("saDescriptionPlaceholder")).toBeDisabled());
+    const save = screen.getByRole("button", { name: "save" });
+    expect(save).toBeEnabled();
+    expect(screen.getByRole("heading", { name: "editServiceAccount" })).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(save);
+    });
+
+    expect(writes("PUT")).toHaveLength(1);
+    expect(screen.queryByRole("heading", { name: "editServiceAccount" })).not.toBeInTheDocument();
+  });
+
   describe("before the manage list has answered", () => {
     it("offers no management control and no disabled notice while it loads", async () => {
       mockFetch.mockImplementation(() => new Promise(() => {}));
       await renderTeam();
 
+      // Positive controls: the card rendered and its manage GET is in flight.
+      expect(screen.getByText("saCardTitle")).toBeInTheDocument();
+      expect(mockFetch.mock.calls.some((c) => c[0] === apiPath.teamServiceAccountsManage(TEAM_ID))).toBe(true);
       expect(screen.queryByText("createServiceAccount")).not.toBeInTheDocument();
       expect(screen.queryByText("saTeamManagementDisabledNotice")).not.toBeInTheDocument();
       expect(screen.queryByText("saListLoadFailed")).not.toBeInTheDocument();

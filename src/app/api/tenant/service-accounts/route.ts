@@ -147,7 +147,7 @@ async function handlePOST(req: NextRequest) {
     metadata: { name: result.data.name, teamId: result.data.teamId ?? null },
   });
 
-  const { createdById, deactivatedVia: _deactivatedVia, ...created } = sa;
+  const { createdById, ...created } = sa;
   const users = await fetchUserDisplayMap([createdById], BYPASS_GRANT.CROSS_TENANT_USER_LOOKUP);
   return NextResponse.json({ ...created, createdBy: displayIdentityOf(users, createdById) }, { status: 201 });
 }

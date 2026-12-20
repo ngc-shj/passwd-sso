@@ -267,6 +267,7 @@
   "saKeyClearFailed": "公開鍵を削除できませんでした",
   "saKeyLoadFailed": "公開鍵を読み込めませんでした",
   "saListLoadFailed": "サービスアカウントを読み込めませんでした。",
+  "tokenListLoadFailed": "トークンを読み込めませんでした。",
   "saReactivateNote": "このアカウントが無効の間、一時停止されていた付与は、再度有効にするとすぐに提供を再開します。",
   "saReactivateNoteCount": "{count, plural, =0 {このアカウントを再度有効にしても、提供を再開する付与はありません。} other {このアカウントを再度有効にすると、一時停止中の付与 # 件がすぐに提供を再開します。}}"
 }

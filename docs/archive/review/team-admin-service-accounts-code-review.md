@@ -107,3 +107,39 @@ Round 1: the fixes are in the commit after this review. Each item is detailed in
 **Carried into round 2**
 - The integration red-proofs for S-1 (CAS) and S-7 (deadlock inversion) need re-running. They used the scratch `load`-hook config, which Vitest's on-disk module cache can defeat.
 - The unit red-proofs from that method were re-run with `fsModuleCache: false`, and they still go red.
+
+---
+
+# Round 2
+
+Date: 2026-12-20. This round reviews the round-1 fix commit incrementally.
+
+## Changes from Previous Round
+All round-1 fixes were verified correct, and no fix widened a boundary (R43). The integration red-proofs for S-1 (CAS) and S-7 (deadlock inversion) were re-run under a config with no module cache. Both went red against their mutants, and the unmutated controls stayed green before and after.
+
+## Functionality Findings
+- **N1 Minor.** The access-request `[id]`, approve and deny routes answered 500 for a non-uuid id.
+- **N2 Minor.** After F2, the D5 TEAM→TENANT move is reachable only through the API. Recorded, not fixed: no unrequested UI is added.
+- **N3 Minor.** A 429 or other failure on the team token list showed as "No tokens".
+- **N4 Minor.** The tenant PUT and POST responses dropped `deactivatedVia`, which the tenant GETs return.
+
+## Security Findings
+- **S2-1 Minor.** Nothing serialised the D6 backfill against a demotion during the deploy window. Such a demotion could escape both the backfill and the C9 tenant trigger.
+
+## Testing Findings
+- **T5 Major.** The D6 backfill's tenant-match predicate was unpinned: a mutant without it passed.
+- **T6 Minor.** The backfill's `revoked_at IS NULL` predicate was unpinned.
+- **T7 Minor.** The F3 loading cell had negative assertions only.
+- **T8 Minor.** An assertion that nothing was sent was decorative.
+- **T9 Minor.** The non-uuid GET cells did not pin that the read limiter goes unspent.
+
+## Recurring Issue Check
+- **Functionality:** R3 (N1), R43 (N2, N3), and write-read consistency (N4).
+- **Security:** RLS bypass scope, SQL/TS adjudicator drift (the backfill's revoked set is a subset of the C4 refusals), fail-open vs fail-closed (the read limiter is fail-open like its siblings), and audit on no-op paths are all clean. S2-1 is the one finding.
+- **Testing:** vacuous negatives (T7, T8) and predicate member-set completeness (T5, T6). Mock shapes are consistent, and the module-cache replay issue is settled.
+
+## Resolution Status
+Round 2 is resolved in the commit after this review. Each item is detailed in the deviation log's `## Phase 3 round 2`.
+- Resolved: N1, N3, N4, S2-1, T5, T6, T7, T8, T9.
+- Recorded only: N2.
+- The N1 sweep found routes this branch does not touch that use dynamic id params without a uuid check: tenant operator, SCIM and MCP tokens, webhooks, breakglass, members and their sub-routes, and team webhooks, folders, tags, members, invitations and passwords. They are outside this branch's scope and were left unchanged.

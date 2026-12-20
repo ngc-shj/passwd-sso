@@ -293,6 +293,16 @@ END $$;
 -- those two tables, transaction-locally, and restores the previous settings, as
 -- the creator_unrecorded backfill does. The token guard allows a revocation,
 -- and the reason is named, so the reason fill does not apply.
+--
+-- The lock closes the deploy window between the backfill's snapshot and the
+-- creation of trg_tenant_members_sa_tokens_revoke below: a demotion committing
+-- in that window would be missed by the backfill (not in its snapshot) and by
+-- the trigger (not yet there). SHARE ROW EXCLUSIVE blocks every tenant_members
+-- UPDATE until COMMIT, so such a demotion runs after the trigger exists and is
+-- revoked by it; reads are not blocked. service_account_tokens needs no lock
+-- here: the ADD COLUMNs above already hold it ACCESS EXCLUSIVE until COMMIT.
+LOCK TABLE tenant_members IN SHARE ROW EXCLUSIVE MODE;
+
 -- BEGIN BACKFILL sa-token-creator-authority-lost
 DO $$
 DECLARE

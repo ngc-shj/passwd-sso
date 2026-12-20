@@ -121,6 +121,7 @@ const makeSA = (overrides: Record<string, unknown> = {}) => ({
   description: "CI pipeline bot",
   identityType: "SERVICE_ACCOUNT",
   isActive: true,
+  deactivatedVia: null,
   teamId: null,
   tenantId: "tenant-1",
   createdAt: new Date(),
@@ -463,12 +464,26 @@ describe("PUT /api/tenant/service-accounts/[id]", () => {
     expect(json.name).toBe("ci-bot-v2");
     expect(json.createdBy).toEqual({ id: DEFAULT_SESSION.user.id, name: null, email: null });
     expect(mockServiceAccountUpdate.mock.calls[0][0].select).not.toHaveProperty("createdBy");
+    // Like the GETs: the source of a deactivation, and no raw creator id.
+    expect(json).toHaveProperty("deactivatedVia", null);
+    expect(json).not.toHaveProperty("createdById");
     expect(mockLogAudit).toHaveBeenCalledWith(
       expect.objectContaining({
         action: "SERVICE_ACCOUNT_UPDATE",
         tenantId: "tenant-1",
       }),
     );
+  });
+
+  it("returns the deactivation source a deactivating PUT stamped", async () => {
+    arrangePut();
+    mockServiceAccountUpdate.mockResolvedValue(makeSA({ isActive: false, deactivatedVia: "TENANT" }));
+
+    const { status, json } = await parseResponse(await putBody({ isActive: false }));
+
+    expect(status).toBe(200);
+    expect(json.deactivatedVia).toBe("TENANT");
+    expect(json).not.toHaveProperty("createdById");
   });
 
   it("returns 404 when service account not found", async () => {
