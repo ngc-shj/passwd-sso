@@ -2416,6 +2416,96 @@
         }
       }
     },
+    "src/app/api/teams/[teamId]/service-accounts/[saId]/public-key/route.ts": {
+      "kind": "api-session-required",
+      "methods": [
+        "PUT",
+        "DELETE"
+      ],
+      "auth": [
+        "session"
+      ],
+      "sessionPasskeyGate": {
+        "PUT": {
+          "value": "gated"
+        },
+        "DELETE": {
+          "value": "gated"
+        }
+      }
+    },
+    "src/app/api/teams/[teamId]/service-accounts/[saId]/route.ts": {
+      "kind": "api-session-required",
+      "methods": [
+        "GET",
+        "PUT",
+        "DELETE"
+      ],
+      "auth": [
+        "session"
+      ],
+      "sessionPasskeyGate": {
+        "GET": {
+          "value": "gated"
+        },
+        "PUT": {
+          "value": "gated"
+        },
+        "DELETE": {
+          "value": "gated"
+        }
+      }
+    },
+    "src/app/api/teams/[teamId]/service-accounts/[saId]/tokens/[tokenId]/route.ts": {
+      "kind": "api-session-required",
+      "methods": [
+        "DELETE"
+      ],
+      "auth": [
+        "session"
+      ],
+      "sessionPasskeyGate": {
+        "DELETE": {
+          "value": "gated"
+        }
+      }
+    },
+    "src/app/api/teams/[teamId]/service-accounts/[saId]/tokens/route.ts": {
+      "kind": "api-session-required",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "auth": [
+        "session"
+      ],
+      "sessionPasskeyGate": {
+        "GET": {
+          "value": "gated"
+        },
+        "POST": {
+          "value": "gated"
+        }
+      }
+    },
+    "src/app/api/teams/[teamId]/service-accounts/manage/route.ts": {
+      "kind": "api-session-required",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "auth": [
+        "session"
+      ],
+      "sessionPasskeyGate": {
+        "GET": {
+          "value": "gated"
+        },
+        "POST": {
+          "value": "gated"
+        }
+      }
+    },
     "src/app/api/teams/[teamId]/service-accounts/route.ts": {
       "kind": "api-session-required",
       "methods": [

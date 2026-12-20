@@ -155,6 +155,7 @@ export function ServiceAccountCard() {
   // server-side step-up-gated. The retry arg (owned by the hook) records
   // which mutation was in flight so the post-reauth retry replays the same one.
   type ReauthRetry =
+    | { type: "create" }
     | { type: "edit" }
     | { type: "delete"; saId: string }
     | { type: "createToken" }
@@ -251,6 +252,7 @@ export function ServiceAccountCard() {
     setCreating(true);
     setCreateNameError("");
     try {
+      // @stepup id:service-account-post
       const res = await fetchApi(apiPath.tenantServiceAccounts(), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -262,7 +264,9 @@ export function ServiceAccountCard() {
       });
       if (!res.ok) {
         const body = await readApiErrorBody(res);
-        if (res.status === 409 && body?.error === API_ERROR.SA_NAME_CONFLICT) {
+        if (body?.error === API_ERROR.SESSION_STEP_UP_REQUIRED) {
+          await inlineReauth.triggerOnStaleError({ type: "create" });
+        } else if (res.status === 409 && body?.error === API_ERROR.SA_NAME_CONFLICT) {
           setCreateNameError(t("saNameConflict"));
         } else if (res.status === 422 && body?.error === API_ERROR.SA_LIMIT_EXCEEDED) {
           toast.error(t("saLimitReached"));
@@ -484,7 +488,8 @@ export function ServiceAccountCard() {
 
   useEffect(() => {
     handleRetryRef.current = async (retry) => {
-      if (retry.type === "edit") await handleEdit();
+      if (retry.type === "create") await handleCreate();
+      else if (retry.type === "edit") await handleEdit();
       else if (retry.type === "delete") await handleDelete(retry.saId);
       else if (retry.type === "createToken") await handleCreateToken();
       else if (retry.type === "revokeToken") await handleRevokeToken(retry.saId, retry.tokenId);

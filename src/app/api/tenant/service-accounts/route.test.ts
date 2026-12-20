@@ -40,12 +40,16 @@ const { mockUserFindMany, mockWithBypassRls } = vi.hoisted(() => ({
   mockWithBypassRls: vi.fn(async (p: unknown, fn: (tx: unknown) => unknown) => fn(p)),
 }));
 
-const { mockLockFootholdWriter } = vi.hoisted(() => ({
+const { mockLockFootholdWriter, mockRequireRecentSession } = vi.hoisted(() => ({
   mockLockFootholdWriter: vi.fn(async () => new Map()),
+  mockRequireRecentSession: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
-vi.mock("@/lib/tenant/foothold-write-gate", () => ({ lockFootholdWriter: mockLockFootholdWriter }));
+vi.mock("@/lib/tenant/foothold-write-gate", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/tenant/foothold-write-gate")>()),
+  lockFootholdWriter: mockLockFootholdWriter,
+}));
 vi.mock("@/lib/auth/access/tenant-auth", () => {
   class TenantAuthError extends Error {
     status: number;
@@ -89,6 +93,9 @@ vi.mock("@/lib/security/rate-limit", () => ({
 }));
 vi.mock("@/lib/http/with-request-log", () => ({
   withRequestLog: (handler: (...args: unknown[]) => unknown) => handler,
+}));
+vi.mock("@/lib/auth/session/recent-current-auth-method", () => ({
+  requireRecentCurrentAuthMethod: mockRequireRecentSession,
 }));
 vi.mock("@/lib/webhook-dispatcher", () => ({
   dispatchTenantWebhook: mockDispatchTenantWebhook,
@@ -321,6 +328,47 @@ describe("POST /api/tenant/service-accounts", () => {
         expect.objectContaining({ metadata: { name: "ci-bot", teamId: null } }),
       );
     });
+  });
+
+  it("returns 403 and creates nothing when session step-up is required", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+    mockRequireRecentSession.mockResolvedValueOnce(
+      Response.json({ error: "SESSION_STEP_UP_REQUIRED" }, { status: 403 }),
+    );
+
+    const res = await POST(createRequest("POST", "http://localhost/api/tenant/service-accounts", {
+      body: { name: "ci-bot" },
+    }));
+    const { status, json } = await parseResponse(res);
+
+    expect(status).toBe(403);
+    expect(json.error).toBe("SESSION_STEP_UP_REQUIRED");
+    expect(mockRequireRecentSession).toHaveBeenCalledWith(expect.anything(), DEFAULT_SESSION.user.id);
+    expect(mockRateLimiterCheck).not.toHaveBeenCalled();
+    expect(mockServiceAccountCreate).not.toHaveBeenCalled();
+  });
+
+  it("applies the team cap after the tenant cap for a team-bound create", async () => {
+    const TEAM_ID = "11111111-1111-4111-8111-111111111111";
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+    mockServiceAccountCount.mockResolvedValueOnce(0).mockResolvedValueOnce(10);
+    mockTeamFindFirst.mockResolvedValue({ id: TEAM_ID });
+
+    const res = await POST(createRequest("POST", "http://localhost/api/tenant/service-accounts", {
+      body: { name: "ci-bot", teamId: TEAM_ID },
+    }));
+    const { status, json } = await parseResponse(res);
+
+    expect(status).toBe(409);
+    expect(json.error).toBe("SA_LIMIT_EXCEEDED");
+    const keys = mockExecuteRaw.mock.calls
+      .filter((c) => String(c[0]).includes("pg_advisory_xact_lock"))
+      .map((c) => c[1]);
+    expect(keys).toEqual(["tenant-1", `team-sa-cap:${TEAM_ID}`]);
+    expect(mockServiceAccountCount.mock.calls[1][0].where).toEqual({ tenantId: "tenant-1", teamId: TEAM_ID, isActive: true });
+    expect(mockServiceAccountCreate).not.toHaveBeenCalled();
   });
 
   it("rejects when limit exceeded (MAX_SERVICE_ACCOUNTS_PER_TENANT)", async () => {

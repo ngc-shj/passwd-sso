@@ -45,7 +45,10 @@ const {
 }));
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
-vi.mock("@/lib/tenant/foothold-write-gate", () => ({ lockFootholdWriter: mockLockFootholdWriter }));
+vi.mock("@/lib/tenant/foothold-write-gate", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/tenant/foothold-write-gate")>()),
+  lockFootholdWriter: mockLockFootholdWriter,
+}));
 vi.mock("@/lib/auth/access/tenant-auth", () => {
   class TenantAuthError extends Error {
     status: number;
@@ -63,7 +66,7 @@ vi.mock("@/lib/auth/access/tenant-auth", () => {
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     serviceAccount: {
-      findUnique: mockServiceAccountFindUnique,
+      findFirst: mockServiceAccountFindUnique,
     },
     serviceAccountToken: {
       findMany: mockServiceAccountTokenFindMany,
@@ -433,9 +436,11 @@ describe("POST /api/tenant/service-accounts/[id]/tokens", () => {
       },
     });
     expect((await POST(req, createParams({ id: SA_ID }))).status).toBe(201);
-    expect(mockServiceAccountTokenCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({ createdById: DEFAULT_SESSION.user.id }),
-    });
+    expect(mockServiceAccountTokenCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ createdById: DEFAULT_SESSION.user.id, issuedVia: "TENANT" }),
+      }),
+    );
   });
 
   it("acquires the per-SA advisory lock before the limit count (serializes issuance)", async () => {

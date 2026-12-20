@@ -41,12 +41,19 @@ const { mockLockFootholdWriter } = vi.hoisted(() => ({
   mockLockFootholdWriter: vi.fn(async () => new Map()),
 }));
 
-const { mockGrantFindMany } = vi.hoisted(() => ({
+const { mockGrantFindMany, mockServiceAccountFindFirst, mockServiceAccountCount, mockQueryRaw, mockExecuteRaw } = vi.hoisted(() => ({
   mockGrantFindMany: vi.fn().mockResolvedValue([]),
+  mockServiceAccountFindFirst: vi.fn(),
+  mockServiceAccountCount: vi.fn().mockResolvedValue(0),
+  mockQueryRaw: vi.fn(),
+  mockExecuteRaw: vi.fn().mockResolvedValue(1),
 }));
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
-vi.mock("@/lib/tenant/foothold-write-gate", () => ({ lockFootholdWriter: mockLockFootholdWriter }));
+vi.mock("@/lib/tenant/foothold-write-gate", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/tenant/foothold-write-gate")>()),
+  lockFootholdWriter: mockLockFootholdWriter,
+}));
 vi.mock("@/lib/auth/access/tenant-auth", () => {
   class TenantAuthError extends Error {
     status: number;
@@ -65,6 +72,8 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     serviceAccount: {
       findUnique: mockServiceAccountFindUnique,
+      findFirst: mockServiceAccountFindFirst,
+      count: mockServiceAccountCount,
       update: mockServiceAccountUpdate,
       delete: mockServiceAccountDelete,
     },
@@ -73,6 +82,8 @@ vi.mock("@/lib/prisma", () => ({
     },
     serviceAccountEntryGrant: { findMany: mockGrantFindMany },
     $transaction: mockPrismaArrayTransaction,
+    $queryRaw: mockQueryRaw,
+    $executeRaw: mockExecuteRaw,
     user: { findMany: mockUserFindMany },
   },
 }));
@@ -287,15 +298,45 @@ describe("GET /api/tenant/service-accounts/[id]", () => {
   });
 });
 
+type RowState = { isActive: boolean; deactivatedVia: string | null; teamId: string | null };
+
+/**
+ * The SA as the 404 pre-read and the locked re-read see it: the pre-read and
+ * the name re-read are findFirst, the row lock is lockServiceAccount's
+ * $queryRaw. `locked` overrides what the lock sees (a change between the two).
+ */
+function arrangeRow(row: Partial<RowState> = {}, locked: Partial<RowState> = {}) {
+  const pre = { isActive: true, deactivatedVia: null, teamId: null, ...row };
+  const atLock = { ...pre, ...locked };
+  mockServiceAccountFindFirst.mockResolvedValue(
+    makeSA({ isActive: pre.isActive, deactivatedVia: pre.deactivatedVia, teamId: pre.teamId }),
+  );
+  mockQueryRaw.mockResolvedValue([
+    {
+      id: SA_ID,
+      is_active: atLock.isActive,
+      team_id: atLock.teamId,
+      deactivated_via: atLock.deactivatedVia,
+      ecdh_public_key_fingerprint: null,
+      ecdh_public_key_registered_at: null,
+    },
+  ]);
+}
+
+const advisoryKeys = () =>
+  mockExecuteRaw.mock.calls
+    .filter((c) => String(c[0]).includes("pg_advisory_xact_lock"))
+    .map((c) => c[1]);
+
 describe("PUT /api/tenant/service-accounts/[id]", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  // Re-activation undoes a containment, so it takes the foothold write gate;
-  // deactivation (and a plain edit) stays ungated.
-  const arrangePut = () => {
+  // Re-activation undoes a containment, so a body with `isActive: true` takes
+  // the foothold write gate; deactivation (and a plain edit) stays ungated.
+  const arrangePut = (row: Partial<RowState> = {}) => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockRequireTenantPermission.mockResolvedValue(ACTOR);
-    mockServiceAccountFindUnique.mockResolvedValue({ id: SA_ID, tenantId: "tenant-1" });
+    arrangeRow(row);
     mockServiceAccountUpdate.mockResolvedValue(makeSA());
   };
   const putBody = (body: Record<string, unknown>) =>
@@ -322,11 +363,75 @@ describe("PUT /api/tenant/service-accounts/[id]", () => {
     expect(mockServiceAccountUpdate).toHaveBeenCalledTimes(1);
   });
 
+  it("scopes the pre-read and the update to the actor's tenant", async () => {
+    arrangePut();
+    expect((await putBody({ name: "ci-bot-v2" })).status).toBe(200);
+    expect(mockServiceAccountFindFirst.mock.calls[0][0].where).toEqual({ id: SA_ID, tenantId: "tenant-1" });
+    expect(mockServiceAccountUpdate.mock.calls[0][0].where).toEqual({ id: SA_ID, tenantId: "tenant-1" });
+  });
+
+  it("stamps TENANT on an active→inactive transition", async () => {
+    arrangePut();
+    expect((await putBody({ isActive: false })).status).toBe(200);
+    expect(mockServiceAccountUpdate.mock.calls[0][0].data).toEqual({ isActive: false, deactivatedVia: "TENANT" });
+  });
+
+  it.each([
+    ["TEAM", "TENANT"],
+    [null, "TENANT"],
+  ])("moves an inactive SA from %s to the stricter TENANT on isActive: false", async (from, to) => {
+    arrangePut({ isActive: false, deactivatedVia: from });
+    expect((await putBody({ isActive: false })).status).toBe(200);
+    expect(mockServiceAccountUpdate.mock.calls[0][0].data).toEqual({ isActive: false, deactivatedVia: to });
+  });
+
+  it("leaves a CONTAINMENT source alone (the trigger refuses leaving it)", async () => {
+    arrangePut({ isActive: false, deactivatedVia: "CONTAINMENT" });
+    expect((await putBody({ isActive: false })).status).toBe(200);
+    expect(mockServiceAccountUpdate.mock.calls[0][0].data).toEqual({ isActive: false });
+  });
+
+  it("reactivates under the tenant cap lock, the team cap lock after it, excluding the SA itself", async () => {
+    arrangePut({ isActive: false, deactivatedVia: "TEAM", teamId: "team-1" });
+    expect((await putBody({ isActive: true })).status).toBe(200);
+    expect(mockLockFootholdWriter).toHaveBeenCalledTimes(1);
+    expect(advisoryKeys()).toEqual(["tenant-1", "team-sa-cap:team-1"]);
+    expect(mockServiceAccountCount.mock.calls.map((c) => c[0].where)).toEqual([
+      { tenantId: "tenant-1", isActive: true, id: { not: SA_ID } },
+      { tenantId: "tenant-1", teamId: "team-1", isActive: true, id: { not: SA_ID } },
+    ]);
+    expect(mockServiceAccountUpdate.mock.calls[0][0].data).toEqual({ isActive: true });
+  });
+
+  it("refuses a reactivation at the team cap with SA_LIMIT_EXCEEDED and writes nothing", async () => {
+    arrangePut({ isActive: false, teamId: "team-1" });
+    mockServiceAccountCount.mockResolvedValueOnce(0).mockResolvedValueOnce(10);
+    const res = await putBody({ isActive: true });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("SA_LIMIT_EXCEEDED");
+    expect(mockServiceAccountUpdate).not.toHaveBeenCalled();
+  });
+
+  it("refuses with SA_STATE_CHANGED when the class changed between the pre-read and the lock", async () => {
+    // Read as a pure deactivation (no lock); under the row lock it is already inactive.
+    arrangeRow({ isActive: true }, { isActive: false });
+    const res = await putBody({ isActive: false });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("SA_STATE_CHANGED");
+    expect(mockServiceAccountUpdate).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 when the row is gone at the lock", async () => {
+    arrangePut();
+    mockQueryRaw.mockResolvedValue([]);
+    expect((await putBody({ name: "x" })).status).toBe(404);
+    expect(mockServiceAccountUpdate).not.toHaveBeenCalled();
+  });
+
   it("updates a service account successfully", async () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockRequireTenantPermission.mockResolvedValue(ACTOR);
-    // findUnique for existence check
-    mockServiceAccountFindUnique.mockResolvedValue({ id: SA_ID, tenantId: "tenant-1" });
+    arrangeRow();
     const updated = makeSA({ name: "ci-bot-v2", description: "Updated bot" });
     mockServiceAccountUpdate.mockResolvedValue(updated);
 
@@ -353,7 +458,7 @@ describe("PUT /api/tenant/service-accounts/[id]", () => {
   it("returns 404 when service account not found", async () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockRequireTenantPermission.mockResolvedValue(ACTOR);
-    mockServiceAccountFindUnique.mockResolvedValue(null);
+    mockServiceAccountFindFirst.mockResolvedValue(null);
 
     const req = createRequest(
       "PUT",
@@ -369,7 +474,7 @@ describe("PUT /api/tenant/service-accounts/[id]", () => {
   it("returns 409 on name conflict (P2002)", async () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockRequireTenantPermission.mockResolvedValue(ACTOR);
-    mockServiceAccountFindUnique.mockResolvedValue({ id: SA_ID, tenantId: "tenant-1" });
+    arrangeRow();
 
     const { Prisma } = await import("@prisma/client");
     const p2002 = new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
@@ -422,7 +527,7 @@ describe("PUT /api/tenant/service-accounts/[id]", () => {
   it("returns 403 when session step-up is required", async () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockRequireTenantPermission.mockResolvedValue(ACTOR);
-    mockServiceAccountFindUnique.mockResolvedValue({ id: SA_ID, tenantId: "tenant-1" });
+    arrangeRow();
     mockRequireRecentSession.mockResolvedValueOnce(
       Response.json({ error: "SESSION_STEP_UP_REQUIRED" }, { status: 403 }),
     );
@@ -447,7 +552,7 @@ describe("DELETE /api/tenant/service-accounts/[id]", () => {
   it("hard-deletes a service account (cascade removes tokens)", async () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockRequireTenantPermission.mockResolvedValue(ACTOR);
-    mockServiceAccountFindUnique.mockResolvedValue({ id: SA_ID, tenantId: "tenant-1" });
+    arrangeRow();
     mockServiceAccountDelete.mockResolvedValue({});
 
     const req = createRequest(
@@ -459,6 +564,8 @@ describe("DELETE /api/tenant/service-accounts/[id]", () => {
 
     expect(status).toBe(200);
     expect(json.success).toBe(true);
+    expect(mockServiceAccountDelete.mock.calls[0][0].where).toEqual({ id: SA_ID, tenantId: "tenant-1" });
+    expect(mockLockFootholdWriter).not.toHaveBeenCalled();
     expect(mockLogAudit).toHaveBeenCalledWith(
       expect.objectContaining({
         action: "SERVICE_ACCOUNT_DELETE",
@@ -470,7 +577,7 @@ describe("DELETE /api/tenant/service-accounts/[id]", () => {
   it("returns 404 when service account not found", async () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockRequireTenantPermission.mockResolvedValue(ACTOR);
-    mockServiceAccountFindUnique.mockResolvedValue(null);
+    mockServiceAccountFindFirst.mockResolvedValue(null);
 
     const req = createRequest(
       "DELETE",
@@ -498,7 +605,7 @@ describe("DELETE /api/tenant/service-accounts/[id]", () => {
   it("returns 403 when session step-up is required", async () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockRequireTenantPermission.mockResolvedValue(ACTOR);
-    mockServiceAccountFindUnique.mockResolvedValue({ id: SA_ID, tenantId: "tenant-1" });
+    arrangeRow();
     mockRequireRecentSession.mockResolvedValueOnce(
       Response.json({ error: "SESSION_STEP_UP_REQUIRED" }, { status: 403 }),
     );

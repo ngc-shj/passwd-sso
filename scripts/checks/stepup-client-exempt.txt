@@ -47,3 +47,10 @@ mcp-authorize-consent-post     @browser-redirect  # OAuth consent native form PO
 mobile-authorize-get           @browser-redirect  # mobile OAuth authorize GET (ASWebAuthenticationSession browser nav); stale-session 403 redirects (302) to sign-in, whose reauth panel recovers, no fetch UI caller
 team-confirm-key-post  KEY_DISTRIBUTE_INTERVAL_MS  # team-vault-core.tsx background setInterval poller; no awaiting user gesture, retries on next poll (SC3)
 operator-tokens-post   OPERATOR_TOKEN_STALE_SESSION  # operator-token-card.tsx has a bespoke multi-state reauth flow (limit-exceeded vs stale vs generic retry) and does not use the shared inline-reauth hook (SC4)
+team-sa-create-post        apiPath.teamServiceAccounts(  # TEMPORARY (team-admin-service-accounts B3): no UI caller yet; B4's team page adds the caller with its @stepup marker and removes this entry
+team-sa-id-put             apiPath.teamServiceAccounts(  # TEMPORARY (team-admin-service-accounts B3): no UI caller yet; B4's team page adds the caller with its @stepup marker and removes this entry
+team-sa-id-delete          apiPath.teamServiceAccounts(  # TEMPORARY (team-admin-service-accounts B3): no UI caller yet; B4's team page adds the caller with its @stepup marker and removes this entry
+team-sa-token-post         apiPath.teamServiceAccounts(  # TEMPORARY (team-admin-service-accounts B3): no UI caller yet; B4's team page adds the caller with its @stepup marker and removes this entry
+team-sa-token-id-delete    apiPath.teamServiceAccounts(  # TEMPORARY (team-admin-service-accounts B3): no UI caller yet; B4's team page adds the caller with its @stepup marker and removes this entry
+team-sa-public-key-put     apiPath.teamServiceAccounts(  # TEMPORARY (team-admin-service-accounts B3): no UI caller yet; B4's key panel adds the caller with its @stepup marker and removes this entry
+team-sa-public-key-delete  apiPath.teamServiceAccounts(  # TEMPORARY (team-admin-service-accounts B3): no UI caller yet; B4's key panel adds the caller with its @stepup marker and removes this entry

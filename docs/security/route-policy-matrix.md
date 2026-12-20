@@ -253,6 +253,11 @@ Routes are grouped by their top-level API area for readability (grouping is cosm
 | `src/app/api/teams/[teamId]/rotate-key/route.ts` | api-session-required | POST | session | - | POST gated | - | - |
 | `src/app/api/teams/[teamId]/route.ts` | api-session-required | GET, PUT, DELETE | session | - | GET gated, PUT gated, DELETE gated | destructive | - |
 | `src/app/api/teams/[teamId]/sa-grants/route.ts` | api-session-required | GET | session | - | GET gated | - | - |
+| `src/app/api/teams/[teamId]/service-accounts/[saId]/public-key/route.ts` | api-session-required | PUT, DELETE | session | - | PUT gated, DELETE gated | - | - |
+| `src/app/api/teams/[teamId]/service-accounts/[saId]/route.ts` | api-session-required | GET, PUT, DELETE | session | - | GET gated, PUT gated, DELETE gated | - | - |
+| `src/app/api/teams/[teamId]/service-accounts/[saId]/tokens/[tokenId]/route.ts` | api-session-required | DELETE | session | - | DELETE gated | - | - |
+| `src/app/api/teams/[teamId]/service-accounts/[saId]/tokens/route.ts` | api-session-required | GET, POST | session | - | GET gated, POST gated | - | - |
+| `src/app/api/teams/[teamId]/service-accounts/manage/route.ts` | api-session-required | GET, POST | session | - | GET gated, POST gated | - | - |
 | `src/app/api/teams/[teamId]/service-accounts/route.ts` | api-session-required | GET | session | - | GET gated | - | - |
 | `src/app/api/teams/[teamId]/tags/[id]/route.ts` | api-session-required | PUT, DELETE | session | - | PUT gated, DELETE gated | - | - |
 | `src/app/api/teams/[teamId]/tags/route.ts` | api-session-required | GET, POST | session | - | GET gated, POST gated | - | - |

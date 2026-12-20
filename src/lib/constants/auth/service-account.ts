@@ -38,6 +38,16 @@ export const SA_TOKEN_ISSUABLE_SCOPES = [
   SA_TOKEN_SCOPE.GRANTS_READ,
 ] as const;
 
+/**
+ * Scopes a team-issued token may carry (team-admin-service-accounts plan FR4).
+ * `access-request:create` stays tenant-issued: JIT requests land in the tenant
+ * admins' queue, and the JIT self-approval guard is keyed on the SA's creator.
+ */
+export const SA_TEAM_TOKEN_ISSUABLE_SCOPES = [
+  SA_TOKEN_SCOPE.VAULT_STATUS,
+  SA_TOKEN_SCOPE.GRANTS_READ,
+] as const;
+
 /** Scopes that must never be issued on a service account token */
 export const SA_TOKEN_FORBIDDEN_SCOPES = [
   "vault:unlock",
@@ -46,6 +56,9 @@ export const SA_TOKEN_FORBIDDEN_SCOPES = [
 ] as const;
 
 export const MAX_SERVICE_ACCOUNTS_PER_TENANT = 50;
+
+/** Active service accounts bound to one team (counted alongside the tenant cap). */
+export const MAX_SERVICE_ACCOUNTS_PER_TEAM = 10;
 
 export const MAX_SA_TOKENS_PER_ACCOUNT = 5;
 

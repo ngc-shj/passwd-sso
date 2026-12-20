@@ -16,6 +16,7 @@ import { errorResponse, errorResponseWithMessage, handleAuthError, notFound, una
 import { checkRateLimitOrFail } from "@/lib/security/rate-limit-audit";
 import { createRateLimiter } from "@/lib/security/rate-limit";
 import { SA_TOKEN_PREFIX, MAX_SA_TOKENS_PER_ACCOUNT, SA_TOKEN_ISSUABLE_SCOPES } from "@/lib/constants/auth/service-account";
+import { activeTokenCount } from "@/lib/services/service-account-scope";
 import { parseSaTokenScopes } from "@/lib/auth/tokens/service-account-token";
 import { randomBytes } from "node:crypto";
 import { requireRecentCurrentAuthMethod } from "@/lib/auth/session/recent-current-auth-method";
@@ -159,14 +160,12 @@ async function handlePOST(req: NextRequest, { params }: Params) {
       // Enforce token limit per SA. "Active" = not revoked AND not expired,
       // matching extension/operator/SCIM token limit checks — expired-but-not-
       // revoked tokens are unusable and must not consume a slot.
-      const activeTokenCount = await tx.serviceAccountToken.count({
-        where: {
-          serviceAccountId: request.serviceAccountId,
-          revokedAt: null,
-          expiresAt: { gt: new Date() },
-        },
-      });
-      if (activeTokenCount >= MAX_SA_TOKENS_PER_ACCOUNT) {
+      const slotsInUse = await activeTokenCount(
+        tx,
+        { kind: "tenant", tenantId: actor.tenantId },
+        request.serviceAccountId,
+      );
+      if (slotsInUse >= MAX_SA_TOKENS_PER_ACCOUNT) {
         throw new Error("Token limit exceeded");
       }
 

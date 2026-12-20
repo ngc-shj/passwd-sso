@@ -66,7 +66,10 @@ const { mockLockFootholdWriter } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
-vi.mock("@/lib/tenant/foothold-write-gate", () => ({ lockFootholdWriter: mockLockFootholdWriter }));
+vi.mock("@/lib/tenant/foothold-write-gate", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/tenant/foothold-write-gate")>()),
+  lockFootholdWriter: mockLockFootholdWriter,
+}));
 vi.mock("@/lib/auth/session/recent-current-auth-method", () => ({
   requireRecentCurrentAuthMethod: mockRequireRecentSession,
 }));
@@ -92,11 +95,14 @@ vi.mock("@/lib/prisma", () => ({
       count: mockServiceAccountCount,
       create: mockServiceAccountCreate,
       findUnique: mockServiceAccountFindUnique,
+      // The service layer's scoped pre-read and locked re-read (findFirst + saWhere).
+      findFirst: mockServiceAccountFindUnique,
       update: mockServiceAccountUpdate,
       delete: mockServiceAccountDelete,
     },
     serviceAccountToken: {
       findUnique: mockServiceAccountTokenFindUnique,
+      findFirst: mockServiceAccountTokenFindUnique,
       update: mockServiceAccountTokenUpdate,
       updateMany: mockServiceAccountTokenUpdateMany,
       count: mockServiceAccountTokenCount,
@@ -113,6 +119,10 @@ vi.mock("@/lib/prisma", () => ({
     teamMember: { findMany: vi.fn().mockResolvedValue([]) },
     // Advisory lock used to serialize concurrent SA token issuance.
     $executeRaw: vi.fn().mockResolvedValue(0),
+    // lockServiceAccount's row lock (the PUT re-reads its class under it).
+    $queryRaw: vi.fn().mockResolvedValue([
+      { id: "sa-locked", is_active: true, team_id: null, deactivated_via: null, ecdh_public_key_fingerprint: null, ecdh_public_key_registered_at: null },
+    ]),
   },
 }));
 

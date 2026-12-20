@@ -10,6 +10,11 @@ import { AUDIT_ACTION, AUDIT_TARGET_TYPE } from "@/lib/constants";
 import { withTenantRls } from "@/lib/tenant-rls";
 import { withRequestLog } from "@/lib/http/with-request-log";
 import { errorResponse, handleAuthError, notFound, unauthorized } from "@/lib/http/api-response";
+import {
+  findServiceAccountInScope,
+  findServiceAccountTokenInScope,
+  tenantRevokeServiceAccountToken,
+} from "@/lib/services/service-account-service";
 
 type Params = { params: Promise<{ id: string; tokenId: string }> };
 
@@ -34,25 +39,14 @@ async function handleDELETE(req: NextRequest, { params }: Params) {
 
   const { id, tokenId } = await params;
 
-  const sa = await withTenantRls(prisma, actor.tenantId, async (tx) =>
-    tx.serviceAccount.findUnique({
-      where: { id },
-      select: { id: true, tenantId: true },
-    }),
-  );
-
-  if (!sa || sa.tenantId !== actor.tenantId) {
-    return notFound();
-  }
-
+  const scope = { kind: "tenant", tenantId: actor.tenantId } as const;
   const token = await withTenantRls(prisma, actor.tenantId, async (tx) =>
-    tx.serviceAccountToken.findUnique({
-      where: { id: tokenId },
-      select: { id: true, serviceAccountId: true, tenantId: true, revokedAt: true },
-    }),
+    (await findServiceAccountInScope(tx, scope, id))
+      ? findServiceAccountTokenInScope(tx, scope, id, tokenId)
+      : null,
   );
 
-  if (!token || token.serviceAccountId !== id || token.tenantId !== actor.tenantId) {
+  if (!token) {
     return notFound();
   }
 
@@ -65,10 +59,7 @@ async function handleDELETE(req: NextRequest, { params }: Params) {
   }
 
   await withTenantRls(prisma, actor.tenantId, async (tx) =>
-    tx.serviceAccountToken.update({
-      where: { id: tokenId, serviceAccountId: id, tenantId: actor.tenantId },
-      data: { revokedAt: new Date(), revokedReason: "MANUAL" },
-    }),
+    tenantRevokeServiceAccountToken(tx, scope, id, tokenId),
   );
 
   await logAuditAsync({

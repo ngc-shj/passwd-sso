@@ -829,7 +829,9 @@ fi
 #   pending membership.
 # 77 incl. the SCIM team bulk approve and reject limiters (scim-bulk-approve
 #   plan, C2/C3) — the same admissions, up to a batch per request.
-EXPECTED_LIMITER_COUNT=77
+# 78 incl. the team service-account create limiter (team-admin-service-accounts
+#   plan, C5) — a team admin minting new non-human identities.
+EXPECTED_LIMITER_COUNT=78
 limiter_count=$(grep -rh 'failClosedOnRedisError: true' "$REPO_ROOT/src/app/api" | wc -l)
 if [ "$limiter_count" -ne "$EXPECTED_LIMITER_COUNT" ]; then
   echo "AC4.4 FAIL: expected $EXPECTED_LIMITER_COUNT 'failClosedOnRedisError: true' instantiations; found $limiter_count"

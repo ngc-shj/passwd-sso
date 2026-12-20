@@ -44,10 +44,10 @@ vi.mock("@/lib/auth/access/tenant-auth", () => {
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     serviceAccount: {
-      findUnique: mockServiceAccountFindUnique,
+      findFirst: mockServiceAccountFindUnique,
     },
     serviceAccountToken: {
-      findUnique: mockServiceAccountTokenFindUnique,
+      findFirst: mockServiceAccountTokenFindUnique,
       update: mockServiceAccountTokenUpdate,
     },
   },
@@ -100,6 +100,19 @@ describe("DELETE /api/tenant/service-accounts/[id]/tokens/[tokenId]", () => {
 
     expect(status).toBe(200);
     expect(json.success).toBe(true);
+    // The token is addressed on the SA in this tenant only (saTokenWhere), and
+    // the revocation records its reason.
+    expect(mockServiceAccountTokenFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: TOKEN_ID, serviceAccountId: SA_ID, serviceAccount: { id: SA_ID, tenantId: "tenant-1" } },
+      }),
+    );
+    expect(mockServiceAccountTokenUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: TOKEN_ID, serviceAccountId: SA_ID, serviceAccount: { id: SA_ID, tenantId: "tenant-1" } },
+        data: expect.objectContaining({ revokedReason: "MANUAL" }),
+      }),
+    );
     expect(mockLogAudit).toHaveBeenCalledWith(
       expect.objectContaining({
         action: "SERVICE_ACCOUNT_TOKEN_REVOKE",
@@ -129,6 +142,7 @@ describe("DELETE /api/tenant/service-accounts/[id]/tokens/[tokenId]", () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockRequireTenantPermission.mockResolvedValue(ACTOR);
     mockServiceAccountFindUnique.mockResolvedValue(null);
+    mockServiceAccountTokenFindUnique.mockResolvedValue(makeToken());
 
     const req = createRequest(
       "DELETE",

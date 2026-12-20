@@ -257,6 +257,24 @@ describe("GET /api/tenant/policy", () => {
     expect(status).toBe(200);
     expect(json.requireVaultTimeoutLogout).toBe(false);
   });
+
+  it("returns allowTeamServiceAccountManagement: true from tenant policy", async () => {
+    seedGetPolicy({ ...BASE_POLICY, allowTeamServiceAccountManagement: true });
+
+    const req = createRequest("GET", ROUTE_URL);
+    const { status, json } = await parseResponse(await GET(req));
+
+    expect(status).toBe(200);
+    expect(json.allowTeamServiceAccountManagement).toBe(true);
+  });
+
+  it("returns allowTeamServiceAccountManagement: false when policy not set", async () => {
+    const req = createRequest("GET", ROUTE_URL);
+    const { status, json } = await parseResponse(await GET(req));
+
+    expect(status).toBe(200);
+    expect(json.allowTeamServiceAccountManagement).toBe(false);
+  });
 });
 
 describe("PATCH /api/tenant/policy", () => {
@@ -338,6 +356,40 @@ describe("PATCH /api/tenant/policy", () => {
         metadata: expect.objectContaining({ requireVaultTimeoutLogout: true }),
       }),
     );
+  });
+
+  it("updates allowTeamServiceAccountManagement and audits it", async () => {
+    mockPrismaTenantUpdate.mockResolvedValue({ ...BASE_POLICY, allowTeamServiceAccountManagement: true });
+
+    const req = createRequest("PATCH", ROUTE_URL, {
+      body: { allowTeamServiceAccountManagement: true },
+    });
+    const { status, json } = await parseResponse(await PATCH(req));
+
+    expect(status).toBe(200);
+    expect(json.allowTeamServiceAccountManagement).toBe(true);
+    expect(mockPrismaTenantUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ allowTeamServiceAccountManagement: true }),
+      }),
+    );
+    expect(mockLogAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "POLICY_UPDATE",
+        metadata: expect.objectContaining({ allowTeamServiceAccountManagement: true }),
+      }),
+    );
+  });
+
+  it("rejects a non-boolean allowTeamServiceAccountManagement", async () => {
+    const req = createRequest("PATCH", ROUTE_URL, {
+      body: { allowTeamServiceAccountManagement: "yes" },
+    });
+    const { status, json } = await parseResponse(await PATCH(req));
+
+    expect(status).toBe(400);
+    expect(json.error).toBe("VALIDATION_ERROR");
+    expect(mockPrismaTenantUpdate).not.toHaveBeenCalled();
   });
 
   it("rejects a non-boolean requireVaultTimeoutLogout", async () => {

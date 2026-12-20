@@ -3,7 +3,11 @@ import {
   serviceAccountCreateSchema,
   serviceAccountUpdateSchema,
   saTokenCreateSchema,
+  saTeamTokenCreateSchema,
+  teamServiceAccountCreateSchema,
+  teamServiceAccountUpdateSchema,
 } from "@/lib/validations/service-account";
+import { MS_PER_DAY } from "@/lib/constants/time";
 import {
   SA_TOKEN_SCOPES,
   SA_TOKEN_ISSUABLE_SCOPES,
@@ -289,5 +293,32 @@ describe("saTokenCreateSchema", () => {
       scope: SA_TOKEN_ISSUABLE_SCOPES[0],
     });
     expect(result.success).toBe(false);
+  });
+});
+
+describe("team surface schemas (team-admin-service-accounts I2/I3, FR4)", () => {
+  const expiresAt = new Date(Date.now() + MS_PER_DAY).toISOString();
+
+  it("teamServiceAccountCreateSchema refuses a supplied teamId and unknown fields", () => {
+    expect(teamServiceAccountCreateSchema.safeParse({ name: "ops" }).success).toBe(true);
+    expect(
+      teamServiceAccountCreateSchema.safeParse({ name: "ops", teamId: "11111111-1111-4111-8111-111111111111" }).success,
+    ).toBe(false);
+    expect(teamServiceAccountCreateSchema.safeParse({ name: "ops", extra: 1 }).success).toBe(false);
+  });
+
+  it("teamServiceAccountUpdateSchema refuses teamId and unknown fields", () => {
+    expect(teamServiceAccountUpdateSchema.safeParse({ isActive: false }).success).toBe(true);
+    expect(teamServiceAccountUpdateSchema.safeParse({ teamId: "11111111-1111-4111-8111-111111111111" }).success).toBe(false);
+  });
+
+  it("saTeamTokenCreateSchema allows only vault:status and grants:read", () => {
+    expect(saTeamTokenCreateSchema.safeParse({ name: "t", scope: ["grants:read", "vault:status"], expiresAt }).success).toBe(true);
+    expect(saTeamTokenCreateSchema.safeParse({ name: "t", scope: ["access-request:create"], expiresAt }).success).toBe(false);
+    expect(saTeamTokenCreateSchema.safeParse({ name: "t", scope: ["passwords:read"], expiresAt }).success).toBe(false);
+  });
+
+  it("saTeamTokenCreateSchema refuses unknown fields", () => {
+    expect(saTeamTokenCreateSchema.safeParse({ name: "t", scope: ["grants:read"], expiresAt, issuedVia: "TENANT" }).success).toBe(false);
   });
 });

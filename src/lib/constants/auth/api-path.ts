@@ -140,6 +140,15 @@ export const apiPath = {
   teamPasswordRekey: (teamId: string, entryId: string) =>
     `${API_PATH.TEAMS}/${teamId}/passwords/${entryId}/rekey`,
   teamServiceAccounts: (teamId: string) => `${API_PATH.TEAMS}/${teamId}/service-accounts`,
+  teamServiceAccountsManage: (teamId: string) => `${API_PATH.TEAMS}/${teamId}/service-accounts/manage`,
+  teamServiceAccountById: (teamId: string, saId: string) =>
+    `${API_PATH.TEAMS}/${teamId}/service-accounts/${saId}`,
+  teamServiceAccountPublicKey: (teamId: string, saId: string) =>
+    `${API_PATH.TEAMS}/${teamId}/service-accounts/${saId}/public-key`,
+  teamServiceAccountTokens: (teamId: string, saId: string) =>
+    `${API_PATH.TEAMS}/${teamId}/service-accounts/${saId}/tokens`,
+  teamServiceAccountTokenById: (teamId: string, saId: string, tokenId: string) =>
+    `${API_PATH.TEAMS}/${teamId}/service-accounts/${saId}/tokens/${tokenId}`,
   teamSaGrants: (teamId: string) => `${API_PATH.TEAMS}/${teamId}/sa-grants`,
   teamPasswordSaGrants: (teamId: string, entryId: string) =>
     `${API_PATH.TEAMS}/${teamId}/passwords/${entryId}/sa-grants`,
