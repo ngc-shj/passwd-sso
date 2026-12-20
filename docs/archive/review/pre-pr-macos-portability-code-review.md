@@ -1,13 +1,13 @@
 # Code Review: pre-pr-macos-portability
 Date: 2026-12-19
-Review round: 7 (code)
+Review round: 8 (code)
 
 Two branches were reviewed together, because the second exists to make the first pushable:
 
 - **A** — passwd-sso `fix/pre-pr-macos-portability` (commit `eba9d5e36` + review fixes): `scripts/pre-pr.sh` and its self-tests failed on macOS (BSD `paste`, no `grep -P`, bash 3.2, APFS case-insensitivity, `/var` → `/private/var`), so the Claude push hook blocked every push from a Mac.
 - **B** — claude-code-config `fix/pre-pr-push-target` (`hooks/check-pre-pr.sh`, `tests/check-pre-pr.bats`): the push hook gated `$CLAUDE_PROJECT_DIR`'s tree whatever was pushed, so a push from another worktree, or of a branch other than HEAD, was verified against the wrong tree.
 
-Round 1 is recorded first (findings, then its Resolution Status); rounds 2 to 7 follow under "Round 2" to "Round 7".
+Round 1 is recorded first (findings, then its Resolution Status); rounds 2 to 8 follow under "Round 2" to "Round 8".
 
 ## Changes from Previous Round
 Round 1: initial review. Three expert sub-agents (functionality, security, testing) reviewed both branches; seed pre-screening was unavailable.
@@ -753,4 +753,59 @@ N/A — no environment constraints declared in Phase 1. A's repros were run unde
 - **Proved red:** 12 of the new cases fail on the round-6 scanner.
 - **Mutation:** 10 mutants of the new code, all killed. A first-pass survivor, a whole-loop `\<newline>` splice, was equivalent to the existing escape handlers and was removed.
 - **Verification:** every repro in the functionality report is now flagged, and the real tree passes (53 scripts).
+
+# Round 8
+
+## Changes from Previous Round
+Round 8 reviewed the round-6 and round-7 fixes: A `0d281cfa3..589b57a49`, B `709d518..cdd4b28`. All three experts reported. Every A repro below was run under `/bin/bash` 3.2.57 with the grep shim: bash ran `grep -P` and the scan printed OK, unless the entry says otherwise. No bash 5 is on this host.
+
+## Functionality Findings (round 8)
+- **F-R8-1 [Minor]:** in A, a `${ }` nested in a double-quoted `${ }` let `<(` out of the text mode (`"${x:-${y:-<(…)}}"`), giving a false GREP_P. The quoted check looked only at the innermost frame. Round-7 regression.
+- **F-R8-2 [Minor]:** in A, `${ cmd; }` in an unquoted heredoc body was not failed closed. bash 3.2 rejects it; bash 5.3 would run it (unverified).
+- **F-R8-3 [Minor]:** in A, `readDelimiter` ignored backslash-newline (`cat <<\<newline>EOF`). It failed closed on a valid script and lost a line of numbering.
+- B: nothing. `--end-of-options` matched git 2.56 as an option value, after `--`, and after positionals.
+
+## Security Findings (round 8)
+- **S-R8-1 [Major]:** in A, `#` right after a process substitution (`cat <(true)#x; grep -P …`) was read as a comment; in bash it is part of the word.
+- **S-R8-2 [Major]:** in A, heredoc delimiters spelled with `$'…'`, `$"…"`, `$( )` or backticks were read differently from bash, so the body ended on the wrong line.
+- **S-R8-3 [Major]:** in A, an escaped backtick inside backticks (`` `echo \`grep -P …\`` ``) was read as text; bash runs the nested command. This holds unquoted, in double quotes and in a heredoc body.
+- **S-R8-4 [Major]:** in A, a heredoc still pending when a newline came inside a substitution opened after it (`cat <<EOF $(echo` + newline) took its body from inside the substitution. bash 3.2 does not.
+- B: nothing.
+
+## Testing Findings (round 8)
+- **T-R8-1 [Minor]:** in A, 25 of 54 mutants of the round-6 and round-7 code survived. Thirteen were real gaps that fail open; the rest were equivalent, or only failed closed or shifted a reported line. Among the gaps: `>(` in `${ }`; `$\<newline>{` unquoted and quoted; `$\<newline>$`; `<\<newline><`; a quoted delimiter not joining; `<<-` stripping a continuation line's tabs; split `$((`/`((`; and a file that starts with `'`.
+- **T-R8-2 [Minor]:** in B, `--end-of-options` counted as the repository survived. It only over-gates.
+- No vacuous tests in either repo.
+
+## Recurring Issue Check (round 8)
+- **R47 / RT7:** recurs. These were shell forms whose meaning the text does not show: word continuation after `)`, delimiter quote removal, backslash re-reading inside backticks, and heredoc collection inside a raw-read substitution.
+- **R43:** F-R8-1 was introduced by round 7's quoted-`${ }` check.
+
+## Environment Verification Report (round 8)
+N/A — no environment constraints declared in Phase 1. A was verified under `/bin/bash` 3.2.57, B under bash 5 and 3.2.57.
+
+## Resolution Status (round 8)
+
+### F-R8-1..3 / S-R8-1..4 / T-R8-1 (A) — fixed
+- **Double quotes:** a `${ }` frame records whether it sits in double quotes, directly or through an outer `${ }`.
+- **Process substitution:** text glued to it continues the word, so `#` there starts no comment. A `#` after a subshell's `)` still does, as in bash.
+- **Fail closed:** these become `SCAN_LOST`:
+  - a delimiter containing `$` or a backtick outside single quotes;
+  - an escaped backtick inside a backtick substitution;
+  - a newline inside a substitution while a heredoc opened outside it is pending;
+  - `${ cmd; }` in a heredoc body.
+  A top-level `` \` `` in a body or in double quotes is literal and is not affected.
+- **Delimiters:** `readDelimiter` skips backslash-newline before and inside the word and counts those lines. The heredoc's opening line is taken before the skip.
+- **Tests:** 203 cases (45 new):
+  - every repro from all three reports;
+  - a witness for each real mutation gap;
+  - five allow cases (a comment after a subshell, the nested quoted `${ }`, a single-quoted `$` delimiter, a quoted `` \` `` outside backticks, and a heredoc begun inside its own `$( )`).
+- **Proved red:** 17 of the first 21 new cases fail on the round-7 scanner. The added gap witnesses pin round-7 code, which is now under mutation.
+- **Mutation:** 41 mutants (16 of the new code, 25 from the testing report's survivors), all killed. The equivalents the testing expert identified are accepted.
+- **Verification:** the real tree passes (53 scripts).
+
+### T-R8-2 (B) — fixed
+- **Test:** `--end-of-options origin <branch>` is allowed, and the project gate runs.
+- **Proved red:** it fails on the mutant that counts `--end-of-options` as the repository.
+- **Verification:** 179 tests pass under bash 5 and 3.2.
 
