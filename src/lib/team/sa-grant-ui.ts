@@ -55,6 +55,29 @@ export function fingerprintPasteMatches(pasted: string, computed: string | null)
   return FINGERPRINT_RE.test(normalized) && normalized === normalizeFingerprint(computed);
 }
 
+/** Why a team service account cannot be offered for a new grant on an entry. */
+export const SA_GRANT_INELIGIBLE = {
+  ALREADY_GRANTED: "already_granted",
+  INACTIVE: "inactive",
+  NO_PUBLIC_KEY: "no_public_key",
+} as const;
+
+export type SaGrantIneligibleReason = (typeof SA_GRANT_INELIGIBLE)[keyof typeof SA_GRANT_INELIGIBLE];
+
+/**
+ * The reason `sa` cannot be granted this entry, or null when it can. An
+ * existing grant is refreshed from its row, so it wins over the other reasons.
+ */
+export function saGrantIneligibleReason(
+  sa: TeamServiceAccount,
+  grantedServiceAccountIds: ReadonlySet<string>,
+): SaGrantIneligibleReason | null {
+  if (grantedServiceAccountIds.has(sa.id)) return SA_GRANT_INELIGIBLE.ALREADY_GRANTED;
+  if (!sa.isActive) return SA_GRANT_INELIGIBLE.INACTIVE;
+  if (sa.ecdhPublicKey === null) return SA_GRANT_INELIGIBLE.NO_PUBLIC_KEY;
+  return null;
+}
+
 export interface BulkRefreshGroup {
   serviceAccount: TeamServiceAccount;
   grants: SaGrantRow[];

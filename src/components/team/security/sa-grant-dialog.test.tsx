@@ -15,6 +15,7 @@ vi.mock("next-intl", () => ({
   useTranslations: () => (key: string, opts?: Record<string, unknown>) =>
     opts ? `${key}:${JSON.stringify(opts)}` : key,
 }));
+vi.mock("@/i18n/navigation", () => ({ Link: "a" }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("@/lib/url-helpers", () => ({ fetchApi: (...a: unknown[]) => mockFetch(...a) }));
 vi.mock("@/lib/team/team-vault-context", () => ({
@@ -164,6 +165,112 @@ describe("SaGrantDialog (grant)", () => {
   });
 });
 
+describe("SaGrantDialog (service-account list)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFetch.mockImplementation(async () => entryResponse());
+  });
+
+  async function account(over: Partial<TeamServiceAccount>): Promise<TeamServiceAccount> {
+    const key = await makeSaPublicKey();
+    return {
+      id: "sa1",
+      name: "soma-host",
+      isActive: true,
+      ecdhPublicKey: key.jwk,
+      ecdhPublicKeyFingerprint: key.fingerprint,
+      ecdhPublicKeyRegisteredAt: "2026-12-01T00:00:00Z",
+      ...over,
+    };
+  }
+
+  function renderList(
+    serviceAccounts: TeamServiceAccount[],
+    opts: { granted?: string[]; href?: string | null } = {},
+  ) {
+    render(
+      <SaGrantDialog
+        open
+        onOpenChange={vi.fn()}
+        teamId="t1"
+        entryId="e1"
+        serviceAccounts={serviceAccounts}
+        grantedServiceAccountIds={new Set(opts.granted ?? [])}
+        serviceAccountsHref={opts.href === undefined ? "/admin/teams/t1/service-accounts" : opts.href}
+        onDone={vi.fn()}
+      />,
+    );
+  }
+
+  it("lists each ineligible account disabled, described by its own reason", async () => {
+    renderList(
+      [
+        await account({ id: "sa-granted", name: "granted-host" }),
+        await account({ id: "sa-nokey", name: "keyless-host", ecdhPublicKey: null, ecdhPublicKeyFingerprint: null }),
+        await account({ id: "sa-off", name: "retired-host", isActive: false }),
+        await account({ id: "sa-ok", name: "ready-host" }),
+      ],
+      { granted: ["sa-granted"] },
+    );
+    const cases = [
+      ["granted-host", "saGrantIneligibleAlreadyGranted"],
+      ["keyless-host", "saGrantIneligibleNoPublicKey"],
+      ["retired-host", "saGrantIneligibleInactive"],
+    ] as const;
+    for (const [name, reason] of cases) {
+      const radio = await screen.findByRole("radio", { name });
+      expect(radio).toBeDisabled();
+      expect(radio).toHaveAccessibleDescription(reason);
+    }
+    const ready = screen.getByRole("radio", { name: "ready-host" });
+    expect(ready).toBeEnabled();
+    expect(ready).not.toHaveAccessibleDescription();
+  });
+
+  it("selects an eligible account and asks for its fingerprint, leaving an ineligible one unselectable", async () => {
+    renderList(
+      [await account({ id: "sa-off", name: "retired-host", isActive: false }), await account({ id: "sa-ok", name: "ready-host" })],
+    );
+    // jsdom toggles a disabled radio on click; what matters is that nothing is selected for the grant.
+    fireEvent.click(await screen.findByRole("radio", { name: "retired-host" }));
+    expect(screen.queryByLabelText("saGrantPasteLabel")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("radio", { name: "ready-host" }));
+    expect(screen.getByRole("radio", { name: "ready-host" })).toBeChecked();
+    expect(await screen.findByLabelText("saGrantPasteLabel")).toBeInTheDocument();
+  });
+
+  it("says the team has no service account and links to its Service accounts page", async () => {
+    renderList([]);
+    const empty = await screen.findByTestId("sa-grant-no-accounts");
+    expect(empty).toHaveTextContent("saGrantNoServiceAccounts");
+    expect(empty).toHaveTextContent("saGrantServiceAccountsTenantManaged");
+    expect(screen.getByRole("link", { name: "saGrantOpenServiceAccounts" })).toHaveAttribute(
+      "href",
+      "/admin/teams/t1/service-accounts",
+    );
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(confirmButton("saGrantConfirm")).toBeDisabled();
+  });
+
+  it("omits the link when no admin page path is given", async () => {
+    renderList([], { href: null });
+    expect(await screen.findByTestId("sa-grant-no-accounts")).toHaveTextContent("saGrantNoServiceAccounts");
+    expect(screen.queryByText("saGrantOpenServiceAccounts")).not.toBeInTheDocument();
+  });
+
+  it("says every account already has access instead of listing them", async () => {
+    renderList(
+      [await account({ id: "sa1", name: "soma-host" }), await account({ id: "sa2", name: "batch-host", isActive: false })],
+      { granted: ["sa1", "sa2"] },
+    );
+    expect(await screen.findByText("saGrantAllGranted")).toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sa-grant-no-accounts")).not.toBeInTheDocument();
+    expect(confirmButton("saGrantConfirm")).toBeDisabled();
+  });
+});
+
 describe("SaGrantDialog (refresh)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -216,6 +323,7 @@ describe("SaGrantDialog (refresh)", () => {
     );
     const input = await screen.findByLabelText("saGrantPasteLabel");
     expect(await screen.findByText("saGrantRefreshKeyUnchanged")).toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain(key.fingerprint);
     expect(confirmButton("saGrantRefreshConfirm")).toBeDisabled();
     expect(mockWrap).not.toHaveBeenCalled();

@@ -4,6 +4,8 @@ import {
   canonicalizePastedJwk,
   displayFingerprint,
   fingerprintPasteMatches,
+  SA_GRANT_INELIGIBLE,
+  saGrantIneligibleReason,
   selectBulkRefreshGroups,
   type SaGrantRow,
   type TeamServiceAccount,
@@ -72,6 +74,36 @@ function selectBulkRefreshIds(
 ): string[] {
   return selectBulkRefreshGroups(grants, accounts).flatMap((g) => g.grants.map((r) => r.id));
 }
+
+describe("saGrantIneligibleReason", () => {
+  const none = new Set<string>();
+
+  it("returns null for an active account with a key and no grant on the entry", () => {
+    expect(saGrantIneligibleReason(account({}), none)).toBeNull();
+  });
+
+  it("reports an account already granted this entry, ahead of its other reasons", () => {
+    expect(
+      saGrantIneligibleReason(account({ isActive: false, ecdhPublicKey: null }), new Set(["sa1"])),
+    ).toBe(SA_GRANT_INELIGIBLE.ALREADY_GRANTED);
+  });
+
+  it("reports an inactive account", () => {
+    expect(saGrantIneligibleReason(account({ isActive: false }), none)).toBe(SA_GRANT_INELIGIBLE.INACTIVE);
+  });
+
+  it("reports an inactive account without a key as inactive", () => {
+    expect(saGrantIneligibleReason(account({ isActive: false, ecdhPublicKey: null }), none)).toBe(
+      SA_GRANT_INELIGIBLE.INACTIVE,
+    );
+  });
+
+  it("reports an account without a registered public key", () => {
+    expect(saGrantIneligibleReason(account({ ecdhPublicKey: null }), none)).toBe(
+      SA_GRANT_INELIGIBLE.NO_PUBLIC_KEY,
+    );
+  });
+});
 
 describe("selectBulkRefreshGroups", () => {
   it("selects an item_key_changed row on the key the grant was wrapped to", () => {

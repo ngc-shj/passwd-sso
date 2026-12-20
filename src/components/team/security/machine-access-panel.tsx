@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Bot, Loader2 } from "lucide-react";
@@ -18,9 +18,10 @@ import {
 } from "@/components/ui/alert-dialog";
 import { RecentSessionRequiredDialog } from "@/components/auth/recent-session-required-dialog";
 import { PasskeyReauthDialog } from "@/components/auth/passkey-reauth-dialog";
+import { CopyButton } from "@/components/passwords/shared/copy-button";
 import { SaGrantDialog } from "@/components/team/security/sa-grant-dialog";
 import { useInlineReauth } from "@/hooks/auth/use-inline-reauth";
-import { apiPath, TEAM_PERMISSION, TEAM_ROLE } from "@/lib/constants";
+import { apiPath, isTeamAdminRole, TEAM_PERMISSION, TEAM_ROLE } from "@/lib/constants";
 import { hasTeamPermission } from "@/lib/auth/access/team-permissions";
 import { useActiveVault } from "@/lib/vault/active-vault-context";
 import { fetchApi } from "@/lib/url-helpers";
@@ -67,6 +68,7 @@ export function MachineAccessPanel({ teamId, entryId }: MachineAccessPanelProps)
       : undefined;
   const canManage = !!teamRole && hasTeamPermission(teamRole, TEAM_PERMISSION.TEAM_UPDATE);
 
+  const allGrantedNoteId = useId();
   const [grantOpen, setGrantOpen] = useState(false);
   const [refreshTarget, setRefreshTarget] = useState<SaGrantRow | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<SaGrantRow | null>(null);
@@ -107,9 +109,9 @@ export function MachineAccessPanel({ teamId, entryId }: MachineAccessPanelProps)
   if (!canManage) return null;
 
   const grantedIds = new Set((grants ?? []).map((g) => g.serviceAccountId));
-  const eligible = serviceAccounts.filter(
-    (sa) => sa.isActive && sa.ecdhPublicKey !== null && !grantedIds.has(sa.id),
-  );
+  const allGranted = serviceAccounts.length > 0 && serviceAccounts.every((sa) => grantedIds.has(sa.id));
+  // The team admin pages admit OWNER/ADMIN only (admin/teams/[teamId]/layout).
+  const serviceAccountsHref = isTeamAdminRole(teamRole) ? `/admin/teams/${teamId}/service-accounts` : null;
 
   return (
     <div className="space-y-3 rounded-lg border bg-muted/20 p-4" data-testid="machine-access-panel">
@@ -126,11 +128,35 @@ export function MachineAccessPanel({ teamId, entryId }: MachineAccessPanelProps)
           <Bot className="h-3.5 w-3.5" />
           {t("saGrantPanelTitle")}
         </h4>
-        <Button variant="outline" size="sm" onClick={() => setGrantOpen(true)} disabled={grants === null}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setGrantOpen(true)}
+          disabled={grants === null || allGranted}
+          aria-describedby={allGranted ? allGrantedNoteId : undefined}
+        >
           {t("saGrantAdd")}
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">{t("saGrantPanelDesc")}</p>
+      {allGranted && (
+        <p id={allGrantedNoteId} className="text-xs text-muted-foreground">
+          {t("saGrantAllGranted")}
+        </p>
+      )}
+
+      <dl className="space-y-1 text-xs" data-testid="machine-access-ids">
+        {[
+          { label: t("saGrantEntryIdLabel"), value: entryId },
+          { label: t("saGrantTeamIdLabel"), value: teamId },
+        ].map(({ label, value }) => (
+          <div key={label} className="flex items-center gap-2 min-w-0">
+            <dt className="text-muted-foreground shrink-0">{label}</dt>
+            <dd className="font-mono break-all min-w-0">{value}</dd>
+            <CopyButton getValue={() => value} fieldLabel={label} className="h-6 w-6 shrink-0" />
+          </div>
+        ))}
+      </dl>
 
       {loadFailed ? (
         <p className="text-xs text-destructive">{t("saGrantLoadFailed")}</p>
@@ -187,7 +213,9 @@ export function MachineAccessPanel({ teamId, entryId }: MachineAccessPanelProps)
         onOpenChange={setGrantOpen}
         teamId={teamId}
         entryId={entryId}
-        serviceAccounts={eligible}
+        serviceAccounts={serviceAccounts}
+        grantedServiceAccountIds={grantedIds}
+        serviceAccountsHref={serviceAccountsHref}
         onDone={load}
       />
       <SaGrantDialog

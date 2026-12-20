@@ -246,6 +246,7 @@
     "revokeAllError": "接続の取り消しに失敗しました。"
   },
   "saKeyTitle": "公開鍵",
+  "saIdLabel": "サービスアカウントID",
   "saKeyDesc": "サービスアカウントの ECDH 公開鍵です。チーム管理者はアクセスを付与するときに、エントリ鍵をこの鍵にラップします。",
   "saKeyNone": "公開鍵は登録されていません。",
   "saKeyRegisteredAt": "登録日時: {date}",

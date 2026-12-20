@@ -246,6 +246,7 @@
     "revokeAllError": "Failed to revoke connections."
   },
   "saKeyTitle": "Public key",
+  "saIdLabel": "Service account ID",
   "saKeyDesc": "The service account's ECDH public key. Team admins wrap entry keys to it when they grant access.",
   "saKeyNone": "No public key is registered.",
   "saKeyRegisteredAt": "Registered {date}",
