@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.6.2](https://github.com/ngc-shj/passwd-sso/compare/passwd-sso-v0.6.1...passwd-sso-v0.6.2) (2026-12-20)
+
+
+### Features
+
+* accept age secret keys in the SSH-key form ([#1110](https://github.com/ngc-shj/passwd-sso/issues/1110)) ([8a0fefb](https://github.com/ngc-shj/passwd-sso/commit/8a0fefbd5c325477c7e8c0c40b7db86f0e69bcdd))
+* let service accounts decrypt granted team entries unattended ([#1115](https://github.com/ngc-shj/passwd-sso/issues/1115)) ([178430d](https://github.com/ngc-shj/passwd-sso/commit/178430d40d6cd94b53b6589ff3c452055513d3fb))
+* let team admins manage team-bound service accounts under a tenant policy ([#1120](https://github.com/ngc-shj/passwd-sso/issues/1120)) ([af1dfa8](https://github.com/ngc-shj/passwd-sso/commit/af1dfa804425a5cf1434073b08fe6b6871e892f5))
+
+
+### Bug Fixes
+
+* bind extension passkey and login-save requests to the sending frame ([#1123](https://github.com/ngc-shj/passwd-sso/issues/1123)) ([f1e6da6](https://github.com/ngc-shj/passwd-sso/commit/f1e6da6708e2f68e71b2b0a068589ef7d5aea16c))
+* explain why a service account cannot be granted and show the ids the CLI needs ([#1122](https://github.com/ngc-shj/passwd-sso/issues/1122)) ([527c39b](https://github.com/ngc-shj/passwd-sso/commit/527c39ba1e5a1149b9f54f5d5f6c30cf1e3cd7ec))
+* let service accounts be bound to a team from the create dialog ([#1116](https://github.com/ngc-shj/passwd-sso/issues/1116)) ([5097a86](https://github.com/ngc-shj/passwd-sso/commit/5097a86d9522d020c445fef31dbcefa7f70586a5))
+* make audit-log retention purges atomic and verifiable; reach IP-literal webhook URLs ([#1114](https://github.com/ngc-shj/passwd-sso/issues/1114)) ([58f3a8f](https://github.com/ngc-shj/passwd-sso/commit/58f3a8f0adef1af9d40a0cad0b613695177b6e94))
+* stop the email passkey sign-in options from revealing which accounts exist ([#1117](https://github.com/ngc-shj/passwd-sso/issues/1117)) ([73e6c65](https://github.com/ngc-shj/passwd-sso/commit/73e6c658e5bd2043a6438cf88e5e067b39e80f97))
+
 ## [0.6.1](https://github.com/ngc-shj/passwd-sso/compare/passwd-sso-v0.6.0...passwd-sso-v0.6.1) (2026-12-06)
 
 
