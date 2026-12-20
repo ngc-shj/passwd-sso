@@ -747,10 +747,10 @@ N/A — no environment constraints declared in Phase 1. A's repros were run unde
 - **`(( ))` heredoc:** a `<<` inside the `(( … ))` command, at any depth, fails closed as `SCAN_LOST`. `$(( … ))` is not affected, since bash 3.2 parses it the same way bash 5 does.
 - **Heredoc delimiter:** with an unquoted delimiter, a line ending in an odd run of backslashes joins the next line before matching. `<<-` strips the leading tabs of the joined line; bash 3.2 does the same (`\` + `<tab>EOF` ends the body).
 - **Tests:** 158 cases (16 new):
-  - deny: every F-R6 repro, the escaped-backslash and `<<-` joins, and `${\<newline> cmd; }`;
+  - deny: every F-R6 repro, a `<<-` join onto a tabbed delimiter, and `${\<newline> cmd; }`;
   - SCAN_LOST: a heredoc in `(( ))`;
   - allow: a heredoc in a `$( )` inside `$(( ))`, including one inside a nested `(( ))`; a quoted `${x:-<(…)}`; a body joined past a would-be delimiter; a `<<-` join onto a tab and text; and a split `<(` as paste's operand.
-- **Proved red:** 10 of the new cases fail on the round-6 scanner.
+- **Proved red:** 12 of the new cases fail on the round-6 scanner.
 - **Mutation:** 10 mutants of the new code, all killed. A first-pass survivor, a whole-loop `\<newline>` splice, was equivalent to the existing escape handlers and was removed.
 - **Verification:** every repro in the functionality report is now flagged, and the real tree passes (53 scripts).
 
