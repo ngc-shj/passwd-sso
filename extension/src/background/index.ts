@@ -278,11 +278,11 @@ async function registerActivity(): Promise<void> {
 
 interface PendingSavePrompt {
   host: string;
-  // Origin (host) of the frame that submitted the login. A pending credential
-  // must only be released to a frame with this same origin — content scripts
-  // run in all frames, so gating on the top-tab host alone would let a
-  // cross-origin subframe pull or receive a sibling frame's password.
-  frameHost: string;
+  // Origin (scheme, host, port) of the frame that submitted the login. A
+  // pending credential is released only to a document with exactly this
+  // origin — content scripts run in all frames, and a host or suffix match
+  // would let a subdomain or another port's frame pull the password.
+  frameOrigin: string;
   username: string;
   password: string;
   action: "save" | "update";
@@ -1162,8 +1162,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
         // Security: only push to pages on the same host as the original login.
         // Prevents sending plain-text password to unrelated domains after
         // cross-origin redirects (e.g., OAuth flows).
-        const tabHost = tab.url ? extractHost(tab.url) : null;
-        if (!tabHost || !isHostMatch(pending.host, tabHost)) {
+        if (!tab.url || httpOriginOf(tab.url) !== pending.frameOrigin) {
           pendingSavePrompts.delete(tabId);
           return;
         }
@@ -1197,8 +1196,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
           // probe: this prompt — the typed password and a vault title — is no
           // longer one to deliver.
           if (pendingSavePrompts.get(tabId) !== pending) return;
-          const probedHost = extractHost(probed.origin);
-          if (!probedHost || !isHostMatch(pending.host, probedHost)) {
+          if (probed.origin !== pending.frameOrigin) {
             pendingSavePrompts.delete(tabId);
             return;
           }
@@ -2656,7 +2654,27 @@ function resolveSenderMatchUrl(sender: chrome.runtime.MessageSender): string | n
  * embeds it, and pass a clientDataJSON claiming that site's origin.
  */
 function passkeySenderUrl(sender: chrome.runtime.MessageSender): string | undefined {
-  return sender.url;
+  return isPasskeySubframe(sender) ? undefined : sender.url;
+}
+
+/**
+ * Passkeys are served to the top frame only. A subframe's ceremony would need
+ * `crossOrigin: true`, a verified `topOrigin` and the embedder's
+ * publickey-credentials Permissions Policy, none of which the bridge can
+ * attest; it is left to the browser's own authenticator instead.
+ */
+function isPasskeySubframe(sender: chrome.runtime.MessageSender): boolean {
+  return sender.frameId !== 0;
+}
+
+/** The http(s) origin of `url`, or null for any other scheme or a bad URL. */
+function httpOriginOf(url: string): string | null {
+  try {
+    const { protocol, origin } = new URL(url);
+    return protocol === "http:" || protocol === "https:" ? origin : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -3532,10 +3550,10 @@ async function handleMessage(
           } catch {
             host = senderUrl;
           }
-          // Bind the pending credential to the submitting frame's origin so a
-          // cross-origin subframe cannot later pull or receive it.
-          const frameHost = _sender.url ? extractHost(_sender.url) : null;
-          if (!frameHost) {
+          // Bind the pending credential to the submitting frame's origin so no
+          // other origin's document can later pull or receive it.
+          const frameOrigin = _sender.url ? httpOriginOf(_sender.url) : null;
+          if (!frameOrigin) {
             sendResponse({ type: EXT_MSG.LOGIN_DETECTED, action: "none" });
             return;
           }
@@ -3546,7 +3564,7 @@ async function handleMessage(
           }
           pendingSavePrompts.set(senderTabId, {
             host,
-            frameHost,
+            frameOrigin,
             username: message.username,
             password: message.password,
             action: result.action,
@@ -3639,7 +3657,7 @@ async function handleMessage(
       // remains the security boundary for passkey operations. It is fed the
       // requesting frame's own URL (see passkeySenderUrl).
       const senderUrl = passkeySenderUrl(_sender);
-      if (await isOwnAppSender(_sender)) {
+      if (isPasskeySubframe(_sender) || await isOwnAppSender(_sender)) {
         sendResponse({ type: EXT_MSG.PASSKEY_GET_MATCHES, entries: [], vaultLocked: false, suppressed: true } as ExtensionResponse);
         return;
       }
@@ -3650,7 +3668,7 @@ async function handleMessage(
 
     case EXT_MSG.PASSKEY_CHECK_DUPLICATE: {
       const senderUrl = passkeySenderUrl(_sender);
-      if (await isOwnAppSender(_sender)) {
+      if (isPasskeySubframe(_sender) || await isOwnAppSender(_sender)) {
         sendResponse({ type: EXT_MSG.PASSKEY_CHECK_DUPLICATE, entries: [], suppressed: true } as ExtensionResponse);
         return;
       }
@@ -3676,7 +3694,7 @@ async function handleMessage(
 
     case EXT_MSG.PASSKEY_CREATE_CREDENTIAL: {
       const senderUrl = passkeySenderUrl(_sender);
-      if (await isOwnAppSender(_sender)) {
+      if (isPasskeySubframe(_sender) || await isOwnAppSender(_sender)) {
         sendResponse({ type: EXT_MSG.PASSKEY_CREATE_CREDENTIAL, ok: false, suppressed: true } as ExtensionResponse);
         return;
       }
@@ -3751,8 +3769,7 @@ async function handleMessage(
         // cross-origin subframe pull a sibling frame's freshly-typed password.
         // A stale pending is NOT deleted on a frame-origin mismatch — a sibling
         // frame's poll must not consume the legit frame's pending credential.
-        const senderFrameHost = _sender.url ? extractHost(_sender.url) : null;
-        if (!senderFrameHost || !isHostMatch(pending.frameHost, senderFrameHost)) {
+        if (!_sender.url || httpOriginOf(_sender.url) !== pending.frameOrigin) {
           sendResponse({ type: EXT_MSG.CHECK_PENDING_SAVE, action: "none" });
           return;
         }

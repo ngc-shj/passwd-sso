@@ -4943,7 +4943,7 @@ describe("failsafe responses", () => {
 
     await loadBackground();
     // Vault is locked — VAULT_LOCKED is the expected locked-state error
-    const res = await sendMessage({
+    const res = await sendMessageWithSender({
       type: "PASSKEY_CREATE_CREDENTIAL",
       rpId: "example.com",
       rpName: "Example",
@@ -4952,7 +4952,7 @@ describe("failsafe responses", () => {
       userDisplayName: "Alice",
       excludeCredentialIds: [],
       clientDataJSON: JSON.stringify({ type: "webauthn.create", challenge: "xyz" }),
-    });
+    }, { frameId: 0 });
 
     expect(res).toEqual({ type: "PASSKEY_CREATE_CREDENTIAL", ok: false, error: "VAULT_LOCKED" });
   });
@@ -5039,7 +5039,7 @@ describe("failsafe responses", () => {
           excludeCredentialIds: [],
           clientDataJSON: JSON.stringify({ type: "webauthn.create", challenge: "xyz" }),
         },
-        {},
+        { frameId: 0 },
         (resp) => resolve(resp),
       );
     });
@@ -5208,6 +5208,32 @@ describe("CHECK_PENDING_SAVE host validation", () => {
       }),
     );
   });
+
+  // The pending password is bound to the submitting frame's exact origin: a
+  // subdomain, another port or another scheme of the same host is a different
+  // origin, and its frame (content scripts run in all frames) must not pull it.
+  for (const [what, url] of [
+    ["a subdomain of the login host", "https://evil.nomatch.test/frame"],
+    ["another port of the login host", "https://nomatch.test:8443/frame"],
+    ["the login host over http", "http://nomatch.test/frame"],
+  ]) {
+    it(`does NOT release the pending credential to ${what}, and keeps it for the submitting origin`, async () => {
+      await createPendingSave(42, "nomatch.test");
+
+      const res = await sendMessageWithSender(
+        { type: "CHECK_PENDING_SAVE" },
+        { tab: { id: 42, url: "https://nomatch.test/dashboard" }, url },
+      );
+      expect(res).toEqual(expect.objectContaining({ type: "CHECK_PENDING_SAVE", action: "none" }));
+      expect(res).not.toHaveProperty("password");
+
+      const legit = await sendMessageWithSender(
+        { type: "CHECK_PENDING_SAVE" },
+        { tab: { id: 42, url: "https://nomatch.test/dashboard" }, url: "https://nomatch.test/dashboard" },
+      );
+      expect(legit).toEqual(expect.objectContaining({ action: "save", password: "pw" }));
+    });
+  }
 
   it("returns 'none' when sender frame has no URL", async () => {
     await createPendingSave(42, "nomatch.test");
@@ -5506,7 +5532,41 @@ describe("PASSKEY handlers suppress on own app", () => {
 
     it("refuses a sign request whose clientDataJSON claims the embedding site's origin", async () => {
       const res = await sendMessageWithSender(signFor("https://external.com"), evilFrame);
-      expect(res).toEqual(expect.objectContaining({ ok: false, error: "INVALID_CLIENT_DATA" }));
+      expect(res).toEqual(expect.objectContaining({ ok: false, error: "SENDER_ORIGIN_MISMATCH" }));
+    });
+
+    // A subframe's ceremony would need crossOrigin: true and a verified
+    // topOrigin, which the bridge cannot attest: subframes are left to the
+    // browser's own authenticator, even for their own origin.
+    it("refuses a subframe's sign request for its own origin", async () => {
+      const res = await sendMessageWithSender(signFor("https://evil.test"), evilFrame);
+      expect(res).toEqual(expect.objectContaining({ ok: false, error: "SENDER_ORIGIN_MISMATCH" }));
+    });
+
+    it("suppresses a subframe's passkey list for its own rpId", async () => {
+      const res = await sendMessageWithSender({ type: "PASSKEY_GET_MATCHES", rpId: "evil.test" }, evilFrame);
+      expect(res).toEqual(expect.objectContaining({ entries: [], suppressed: true }));
+    });
+
+    it("suppresses a subframe's duplicate check for its own rpId", async () => {
+      const res = await sendMessageWithSender(
+        { type: "PASSKEY_CHECK_DUPLICATE", rpId: "evil.test", userName: "user@evil.test" },
+        evilFrame,
+      );
+      expect(res).toEqual(expect.objectContaining({ entries: [], suppressed: true }));
+    });
+
+    it("suppresses a subframe's registration for its own rpId", async () => {
+      const res = await sendMessageWithSender(
+        { ...createFor("https://evil.test"), rpId: "evil.test" },
+        evilFrame,
+      );
+      expect(res).toEqual(expect.objectContaining({ ok: false, suppressed: true }));
+    });
+
+    it("positive control: the top frame's passkey list is not suppressed", async () => {
+      const res = await sendMessageWithSender({ type: "PASSKEY_GET_MATCHES", rpId: "external.com" }, topFrame);
+      expect(res).not.toHaveProperty("suppressed", true);
     });
 
     it("positive control: the top frame's identical sign request passes the origin check", async () => {
@@ -5517,7 +5577,7 @@ describe("PASSKEY handlers suppress on own app", () => {
 
     it("refuses to register a passkey for the embedding site's rpId", async () => {
       const res = await sendMessageWithSender(createFor("https://external.com"), evilFrame);
-      expect(res).toEqual(expect.objectContaining({ ok: false, error: "SENDER_ORIGIN_MISMATCH" }));
+      expect(res).toEqual(expect.objectContaining({ ok: false, suppressed: true }));
     });
 
     it("positive control: the top frame's identical create request passes the rpId check", async () => {
@@ -6405,6 +6465,38 @@ describe("C6 save-banner push pinned at delivery time", () => {
         { tab: { id: 77, url: "https://nomatch.test/dashboard" }, url: "https://nomatch.test/dashboard" },
       );
       expect(res).toEqual(expect.objectContaining({ type: "CHECK_PENDING_SAVE", action: "none" }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not push to a subdomain of the login host at complete time", async () => {
+    vi.useFakeTimers();
+    try {
+      await createPendingSave(77, "nomatch.test", "s3cret");
+      const handler = tabUpdatedHandlers[0];
+      handler(77, { status: "complete" }, { id: 77, url: "https://evil.nomatch.test/landing" });
+      probeUrls = { 0: "https://evil.nomatch.test/landing" };
+
+      await vi.advanceTimersByTimeAsync(500);
+
+      expect(pushCalls()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not push when the probed document is a subdomain of the login host", async () => {
+    vi.useFakeTimers();
+    try {
+      await createPendingSave(77, "nomatch.test", "s3cret");
+      const handler = tabUpdatedHandlers[0];
+      handler(77, { status: "complete" }, { id: 77, url: "https://nomatch.test/dashboard" });
+      probeUrls = { 0: "https://evil.nomatch.test/landing" };
+
+      await vi.advanceTimersByTimeAsync(500);
+
+      expect(pushCalls()).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
@@ -8449,7 +8541,7 @@ describe("vault epoch: an operation stops at the lock it straddles (#885)", () =
             origin: "https://example.com",
           }),
         },
-        { tab: { id: 9, url: "https://example.com/register" }, url: "https://example.com/register" },
+        { frameId: 0, tab: { id: 9, url: "https://example.com/register" }, url: "https://example.com/register" },
       );
 
     it("passkey-provider: PASSKEY_CREATE_CREDENTIAL straddling a lock POSTs nothing and answers VAULT_LOCKED", async () => {
