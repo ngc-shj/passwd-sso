@@ -299,7 +299,7 @@ describe("GET /api/share-links/mine", () => {
   });
 
   describe("team context", () => {
-    const TEAM_ID = "team-1";
+    const TEAM_ID = "5b9e7c14-2d3f-4a60-8c71-92a0b1c2d3e4";
 
     it("returns empty list when shareType=send in team context", async () => {
       mockRequireTeamMember.mockResolvedValue({ role: "MEMBER" });
@@ -361,6 +361,35 @@ describe("GET /api/share-links/mine", () => {
       );
       const { status } = await parseResponse(res);
       expect(status).toBe(403);
+    });
+
+    it("returns 404 and passes a well-formed team id to requireTeamMember for a non-member", async () => {
+      const { TeamAuthError } = await import("@/lib/auth/access/team-auth");
+      const { API_ERROR } = await import("@/lib/http/api-error-codes");
+      mockRequireTeamMember.mockRejectedValue(new TeamAuthError(API_ERROR.NOT_FOUND, 404));
+      const res = await GET(
+        createRequest("GET", "http://localhost/api/share-links/mine", {
+          searchParams: { team: TEAM_ID },
+        }),
+      );
+      const { status, json } = await parseResponse(res);
+      expect(status).toBe(404);
+      expect(json.error).toBe(API_ERROR.NOT_FOUND);
+      expect(mockRequireTeamMember).toHaveBeenCalledWith(USER_ID, TEAM_ID, expect.anything());
+    });
+
+    it("returns 404 without calling requireTeamMember or querying when team is not a uuid", async () => {
+      const { API_ERROR } = await import("@/lib/http/api-error-codes");
+      const res = await GET(
+        createRequest("GET", "http://localhost/api/share-links/mine", {
+          searchParams: { team: "not-a-uuid" },
+        }),
+      );
+      const { status, json } = await parseResponse(res);
+      expect(status).toBe(404);
+      expect(json.error).toBe(API_ERROR.NOT_FOUND);
+      expect(mockRequireTeamMember).not.toHaveBeenCalled();
+      expect(mockPasswordShareFindMany).not.toHaveBeenCalled();
     });
   });
 });

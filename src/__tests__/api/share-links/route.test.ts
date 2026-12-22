@@ -748,6 +748,45 @@ describe("GET /api/share-links", () => {
     expect(json.items[2].isActive).toBe(false); // maxViews reached
   });
 
+  it.each(["passwordEntryId", "teamPasswordEntryId"])(
+    "passes a well-formed nonexistent %s through and answers an empty list",
+    async (key) => {
+      mockAuth.mockResolvedValue(DEFAULT_SESSION);
+      mockFindMany.mockResolvedValue([]);
+
+      const res = await GET(
+        createRequest("GET", "http://localhost/api/share-links", {
+          searchParams: { [key]: VALID_ENTRY_ID },
+        }) as never,
+      );
+      const { status, json } = await parseResponse(res);
+
+      expect(status).toBe(200);
+      expect(json.items).toEqual([]);
+      expect(mockFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ [key]: VALID_ENTRY_ID }) }),
+      );
+    },
+  );
+
+  it.each(["passwordEntryId", "teamPasswordEntryId"])(
+    "answers an empty list without querying when %s is not a uuid",
+    async (key) => {
+      mockAuth.mockResolvedValue(DEFAULT_SESSION);
+
+      const res = await GET(
+        createRequest("GET", "http://localhost/api/share-links", {
+          searchParams: { [key]: "not-a-uuid" },
+        }) as never,
+      );
+      const { status, json } = await parseResponse(res);
+
+      expect(status).toBe(200);
+      expect(json.items).toEqual([]);
+      expect(mockFindMany).not.toHaveBeenCalled();
+    },
+  );
+
   it("reports creatorAdmitted per item", async () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     const future = new Date(Date.now() + 86400000);

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { API_ERROR } from "@/lib/http/api-error-codes";
 import { errorResponse, handleAuthError, unauthorized, validationError } from "@/lib/http/api-response";
 import { hasTeamPermission, requireTeamMember } from "@/lib/auth/access/team-auth";
+import { UUID_RE } from "@/lib/constants/app";
 import { TEAM_PERMISSION, TEAM_ROLE, SHARE_TYPE } from "@/lib/constants";
 import { withUserTenantRls } from "@/lib/tenant-context";
 import { withRequestLog } from "@/lib/http/with-request-log";
@@ -37,6 +38,8 @@ async function handleGET(req: NextRequest) {
   const where: Record<string, unknown> = {};
   let canRevokeTeamLinks = false;
   if (teamId) {
+    // A malformed id is no team the caller belongs to; answer as requireTeamMember does for a non-member.
+    if (!UUID_RE.test(teamId)) return errorResponse(API_ERROR.NOT_FOUND);
     let membershipRole: string | undefined;
     try {
       const membership = await requireTeamMember(session.user.id, teamId, req);

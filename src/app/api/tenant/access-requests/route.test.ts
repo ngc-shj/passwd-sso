@@ -185,6 +185,45 @@ describe("GET /api/tenant/access-requests", () => {
     );
   });
 
+  it("passes a well-formed serviceAccountId through to the query", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockAuthOrToken.mockResolvedValue({ type: "session", userId: DEFAULT_SESSION.user.id });
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+    mockAccessRequestFindMany.mockResolvedValue([]);
+
+    const res = await GET(
+      createRequest("GET", "http://localhost/api/tenant/access-requests", {
+        searchParams: { serviceAccountId: SA_ID },
+      }),
+    );
+    const { status, json } = await parseResponse(res);
+
+    expect(status).toBe(200);
+    expect(json).toEqual([]);
+    expect(mockAccessRequestFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ serviceAccountId: SA_ID }),
+      }),
+    );
+  });
+
+  it("returns an empty list without querying when serviceAccountId is not a uuid", async () => {
+    mockAuth.mockResolvedValue(DEFAULT_SESSION);
+    mockAuthOrToken.mockResolvedValue({ type: "session", userId: DEFAULT_SESSION.user.id });
+    mockRequireTenantPermission.mockResolvedValue(ACTOR);
+
+    const res = await GET(
+      createRequest("GET", "http://localhost/api/tenant/access-requests", {
+        searchParams: { serviceAccountId: "not-a-uuid" },
+      }),
+    );
+    const { status, json } = await parseResponse(res);
+
+    expect(status).toBe(200);
+    expect(json).toEqual([]);
+    expect(mockAccessRequestFindMany).not.toHaveBeenCalled();
+  });
+
   it("returns 401 for unauthenticated users", async () => {
     mockAuth.mockResolvedValue(null);
 

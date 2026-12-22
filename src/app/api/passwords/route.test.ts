@@ -135,6 +135,9 @@ const mockEntry = {
   deletedAt: null,
 };
 
+const TAG_ID = "3f0c1a52-7b1e-4c55-9d1a-0a1b2c3d4e5f";
+const FOLDER_ID = "8e2d4b76-1c3a-4f90-a2b5-6c7d8e9f0a1b";
+
 const VALID_CNF_JKT = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabb";
 
 describe("GET /api/passwords", () => {
@@ -366,12 +369,12 @@ describe("GET /api/passwords", () => {
   it("filters by tag when tag param is provided", async () => {
     mockPrismaPasswordEntry.findMany.mockResolvedValue([]);
     await GET(createRequest("GET", "http://localhost:3000/api/passwords", {
-      searchParams: { tag: "tag-123" },
+      searchParams: { tag: TAG_ID },
     }));
     expect(mockPrismaPasswordEntry.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          tags: { some: { id: "tag-123" } },
+          tags: { some: { id: TAG_ID } },
         }),
       })
     );
@@ -380,14 +383,26 @@ describe("GET /api/passwords", () => {
   it("filters by folder when folder query param is provided", async () => {
     mockPrismaPasswordEntry.findMany.mockResolvedValue([]);
     await GET(createRequest("GET", "http://localhost:3000/api/passwords", {
-      searchParams: { folder: "folder-123" },
+      searchParams: { folder: FOLDER_ID },
     }));
     expect(mockPrismaPasswordEntry.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ folderId: "folder-123" }),
+        where: expect.objectContaining({ folderId: FOLDER_ID }),
       })
     );
   });
+
+  it.each(["tag", "folder"])(
+    "returns an empty list without querying when %s is not a uuid",
+    async (key) => {
+      const res = await GET(createRequest("GET", "http://localhost:3000/api/passwords", {
+        searchParams: { [key]: "not-a-uuid" },
+      }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual([]);
+      expect(mockPrismaPasswordEntry.findMany).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("POST /api/passwords", () => {

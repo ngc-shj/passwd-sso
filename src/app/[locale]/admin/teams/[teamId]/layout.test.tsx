@@ -22,12 +22,14 @@ vi.mock("@/lib/auth/access/team-auth", async () => {
 
 import TeamAdminLayout from "@/app/[locale]/admin/teams/[teamId]/layout";
 
+const TEAM_ID = "7c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5";
+
 const child = <div data-testid="team-page" />;
 
-async function renderLayout(): Promise<ReactElement> {
+async function renderLayout(teamId: string = TEAM_ID): Promise<ReactElement> {
   return (await TeamAdminLayout({
     children: child,
-    params: Promise.resolve({ teamId: "team-9" }),
+    params: Promise.resolve({ teamId }),
   })) as ReactElement;
 }
 
@@ -51,7 +53,14 @@ describe("TeamAdminLayout", () => {
     mockGetTeamMembership.mockResolvedValue(null);
 
     await expect(renderLayout()).rejects.toThrow("NEXT_NOT_FOUND");
-    expect(mockGetTeamMembership).toHaveBeenCalledWith("user-1", "team-9");
+    expect(mockGetTeamMembership).toHaveBeenCalledWith("user-1", TEAM_ID);
+  });
+
+  it("returns 404 for a malformed team id without a membership lookup", async () => {
+    mockGetTeamMembership.mockResolvedValue({ role: "OWNER" });
+
+    await expect(renderLayout("not-a-uuid")).rejects.toThrow("NEXT_NOT_FOUND");
+    expect(mockGetTeamMembership).not.toHaveBeenCalled();
   });
 
   it("returns 404 for a team MEMBER", async () => {

@@ -71,6 +71,9 @@ import { ENTRY_TYPE, TEAM_ROLE } from "@/lib/constants";
 const TEAM_ID = "team-123";
 const now = new Date("2025-01-01T00:00:00Z");
 
+const TAG_ID = "3f0c1a52-7b1e-4c55-9d1a-0a1b2c3d4e5f";
+const FOLDER_ID = "8e2d4b76-1c3a-4f90-a2b5-6c7d8e9f0a1b";
+
 describe("GET /api/teams/[teamId]/passwords", () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -337,14 +340,14 @@ describe("GET /api/teams/[teamId]/passwords", () => {
 
     await GET(
       createRequest("GET", `http://localhost:3000/api/teams/${TEAM_ID}/passwords`, {
-        searchParams: { tag: "tag-456" },
+        searchParams: { tag: TAG_ID },
       }),
       createParams({ teamId: TEAM_ID }),
     );
     expect(mockPrismaTeamPasswordEntry.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          tags: { some: { id: "tag-456" } },
+          tags: { some: { id: TAG_ID } },
         }),
       })
     );
@@ -355,18 +358,33 @@ describe("GET /api/teams/[teamId]/passwords", () => {
 
     await GET(
       createRequest("GET", `http://localhost:3000/api/teams/${TEAM_ID}/passwords`, {
-        searchParams: { folder: "folder-789" },
+        searchParams: { folder: FOLDER_ID },
       }),
       createParams({ teamId: TEAM_ID }),
     );
     expect(mockPrismaTeamPasswordEntry.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          teamFolderId: "folder-789",
+          teamFolderId: FOLDER_ID,
         }),
       })
     );
   });
+
+  it.each(["tag", "folder"])(
+    "returns an empty list without querying when %s is not a uuid",
+    async (key) => {
+      const res = await GET(
+        createRequest("GET", `http://localhost:3000/api/teams/${TEAM_ID}/passwords`, {
+          searchParams: { [key]: "not-a-uuid" },
+        }),
+        createParams({ teamId: TEAM_ID }),
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual([]);
+      expect(mockPrismaTeamPasswordEntry.findMany).not.toHaveBeenCalled();
+    },
+  );
 
   it("returns requireReprompt and expiresAt in list response", async () => {
     const expiresDate = new Date("2026-12-31T00:00:00Z");

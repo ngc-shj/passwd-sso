@@ -18,6 +18,7 @@ import { dedupeTagIds, tagConnect } from "@/lib/services/tag-relation";
 import type { EntryType } from "@prisma/client";
 import { errorResponse, errorResponseWithMessage } from "@/lib/http/api-response";
 import { assertCurrentKeyVersion, KeyVersionMismatchError } from "@/lib/vault/key-version-guard";
+import { UUID_RE } from "@/lib/constants/app";
 
 const VALID_ENTRY_TYPES: Set<string> = new Set(ENTRY_TYPE_VALUES);
 
@@ -55,6 +56,12 @@ async function handleGET(req: NextRequest) {
   const trashOnly = searchParams.get("trash") === "true";
   const archivedOnly = searchParams.get("archived") === "true";
   const folderId = searchParams.get("folder");
+
+  // A malformed id matches no row; answer like a well-formed nonexistent id
+  // instead of letting Postgres reject it against a uuid column.
+  if ((tagId && !UUID_RE.test(tagId)) || (folderId && !UUID_RE.test(folderId))) {
+    return NextResponse.json([]);
+  }
 
   const passwords = await withTenantRls(prisma, tenantId, async (tx) =>
     tx.passwordEntry.findMany({

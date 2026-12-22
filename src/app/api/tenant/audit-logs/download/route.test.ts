@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createRequest } from "@/__tests__/helpers/request-builder";
 
+const TEAM_ID = "5b9e7c14-2d3f-4a60-8c71-92a0b1c2d3e4";
+const FOREIGN_TEAM_ID = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
+
 const {
   mockAuth,
   mockPrismaAuditLog,
@@ -358,19 +361,19 @@ describe("GET /api/tenant/audit-logs/download", () => {
     });
 
     it("honours scope and a tenant-owned teamId", async () => {
-      mockPrismaTeam.findFirst.mockResolvedValue({ id: "team-1" });
+      mockPrismaTeam.findFirst.mockResolvedValue({ id: TEAM_ID });
       const req = createRequest("GET", "http://localhost:3000/api/tenant/audit-logs/download", {
-        searchParams: { from: VALID_FROM, scope: "TEAM", teamId: "team-1" },
+        searchParams: { from: VALID_FROM, scope: "TEAM", teamId: TEAM_ID },
       });
       const res = await GET(req);
       await streamToString(res);
 
       expect(mockPrismaAuditLog.findMany.mock.calls[0][0].where).toMatchObject({
         scope: "TEAM",
-        teamId: "team-1",
+        teamId: TEAM_ID,
       });
       expect(mockLogAudit).toHaveBeenCalledWith(
-        expect.objectContaining({ metadata: { format: "jsonl", ...RANGE, scope: "TEAM", teamId: "team-1" } }),
+        expect.objectContaining({ metadata: { format: "jsonl", ...RANGE, scope: "TEAM", teamId: TEAM_ID } }),
       );
     });
 
@@ -411,9 +414,9 @@ describe("GET /api/tenant/audit-logs/download", () => {
     });
 
     it("records no teamId under TENANT scope, where the team is not applied", async () => {
-      mockPrismaTeam.findFirst.mockResolvedValue({ id: "team-1" });
+      mockPrismaTeam.findFirst.mockResolvedValue({ id: TEAM_ID });
       const req = createRequest("GET", "http://localhost:3000/api/tenant/audit-logs/download", {
-        searchParams: { from: VALID_FROM, scope: "TENANT", teamId: "team-1" },
+        searchParams: { from: VALID_FROM, scope: "TENANT", teamId: TEAM_ID },
       });
       const res = await GET(req);
       await streamToString(res);
@@ -424,14 +427,26 @@ describe("GET /api/tenant/audit-logs/download", () => {
       );
     });
 
-    it("returns 400 for another tenant's team with no query and no audit row", async () => {
+    it("returns 400 for a well-formed team id of another tenant with no query and no audit row", async () => {
       mockPrismaTeam.findFirst.mockResolvedValue(null);
       const req = createRequest("GET", "http://localhost:3000/api/tenant/audit-logs/download", {
-        searchParams: { from: VALID_FROM, teamId: "foreign" },
+        searchParams: { from: VALID_FROM, teamId: FOREIGN_TEAM_ID },
       });
       const res = await GET(req);
 
       expect(res.status).toBe(400);
+      expect(mockPrismaAuditLog.findMany).not.toHaveBeenCalled();
+      expect(mockLogAudit).not.toHaveBeenCalled();
+    });
+
+    it("returns 400 for a non-uuid teamId without a team lookup, log query or audit row", async () => {
+      const req = createRequest("GET", "http://localhost:3000/api/tenant/audit-logs/download", {
+        searchParams: { from: VALID_FROM, teamId: "not-a-uuid" },
+      });
+      const res = await GET(req);
+
+      expect(res.status).toBe(400);
+      expect(mockPrismaTeam.findFirst).not.toHaveBeenCalled();
       expect(mockPrismaAuditLog.findMany).not.toHaveBeenCalled();
       expect(mockLogAudit).not.toHaveBeenCalled();
     });

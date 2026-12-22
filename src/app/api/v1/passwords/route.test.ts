@@ -126,6 +126,9 @@ const mockEntry = {
   deletedAt: null,
 };
 
+const TAG_ID = "3f0c1a52-7b1e-4c55-9d1a-0a1b2c3d4e5f";
+const FOLDER_ID = "8e2d4b76-1c3a-4f90-a2b5-6c7d8e9f0a1b";
+
 describe("GET /api/v1/passwords", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -319,12 +322,12 @@ describe("GET /api/v1/passwords", () => {
     mockEntryFindMany.mockResolvedValue([]);
     await GET(
       createRequest("GET", "http://localhost/api/v1/passwords", {
-        searchParams: { tag: "tag-abc" },
+        searchParams: { tag: TAG_ID },
       }),
     );
     expect(mockEntryFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ tags: { some: { id: "tag-abc" } } }),
+        where: expect.objectContaining({ tags: { some: { id: TAG_ID } } }),
       }),
     );
   });
@@ -333,15 +336,30 @@ describe("GET /api/v1/passwords", () => {
     mockEntryFindMany.mockResolvedValue([]);
     await GET(
       createRequest("GET", "http://localhost/api/v1/passwords", {
-        searchParams: { folder: "folder-abc" },
+        searchParams: { folder: FOLDER_ID },
       }),
     );
     expect(mockEntryFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ folderId: "folder-abc" }),
+        where: expect.objectContaining({ folderId: FOLDER_ID }),
       }),
     );
   });
+
+  it.each(["tag", "folder"])(
+    "returns an empty list without querying when %s is not a uuid",
+    async (key) => {
+      const res = await GET(
+        createRequest("GET", "http://localhost/api/v1/passwords", {
+          searchParams: { [key]: "not-a-uuid" },
+        }),
+      );
+      const { status, json } = await parseResponse(res);
+      expect(status).toBe(200);
+      expect(json).toEqual([]);
+      expect(mockEntryFindMany).not.toHaveBeenCalled();
+    },
+  );
 
   it("returns empty array when no entries", async () => {
     mockEntryFindMany.mockResolvedValue([]);
