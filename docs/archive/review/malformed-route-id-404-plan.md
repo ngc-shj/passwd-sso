@@ -150,3 +150,14 @@ Member set: `grep -rlnE 'getTeamMembership|requireTeam|withTeamTenantRls|findUni
 | C3 | Query-param id filters Q1–Q8                         | locked  |
 | C4 | Structural guard for C1 reach                        | locked  |
 | C5 | Server pages by route param                          | locked  |
+
+## Implementation Checklist
+
+- C1: `src/lib/http/with-request-log.ts`, new `src/lib/http/route-params.ts`; tests `src/lib/http/with-request-log.test.ts`, new `src/lib/http/route-params.test.ts`; fixture fix in `src/__tests__/with-request-log.test.ts` (the third real-wrapper file `with-request-log.metric-filter.test.ts` passes no params).
+- C1 retirement: the 17 F4 route files and their unit tests in every test tree; `INVALID_SESSION` in `src/lib/http/api-error-codes.ts` (×3), `src/lib/http/api-error-codes.test.ts` (count pin), `messages/{en,ja}/ApiErrors.json`, `docs/api/error-handling.md`.
+- C2: `src/app/api/scim/v2/{Users,Groups}/[id]/route.ts`, `src/lib/services/scim-user-service.ts`, a shared NUL predicate under `src/lib/scim/`; tests `scim-user-service.test.ts`, both SCIM `[id]` route tests, `src/__tests__/db-integration/scim-cross-tenant-users.integration.test.ts`.
+- C3: Q1–Q8 files and the test files in the C3 table.
+- C4: new `src/__tests__/route-param-validation-reach.test.ts`.
+- C5: `src/app/[locale]/admin/teams/[teamId]/layout.tsx`, `src/app/[locale]/dashboard/teams/[teamId]/watchtower/page.tsx` and their tests.
+- T2: new `src/__tests__/db-integration/malformed-route-id.integration.test.ts`.
+- Reuse: `UUID_RE` (`src/lib/constants/app.ts`), `notFound` / `validationError` / `errorResponse` (`src/lib/http/api-response.ts`), `scimError` (`src/lib/scim/response.ts`); no new uuid regex.

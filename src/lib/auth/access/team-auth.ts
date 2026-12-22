@@ -88,17 +88,23 @@ export { isTeamAdminRole } from "@/lib/constants";
  * departure committing mid-request is caught by the in-transaction re-checks.
  */
 export async function getTeamMembership(userId: string, teamId: string) {
-  return withTeamTenantRls(teamId, async (tenantId, tx) => {
-    const membership = await tx.teamMember.findFirst({
-      where: { teamId, userId, deactivatedAt: null },
+  try {
+    return await withTeamTenantRls(teamId, async (tenantId, tx) => {
+      const membership = await tx.teamMember.findFirst({
+        where: { teamId, userId, deactivatedAt: null },
+      });
+      if (!membership) return null;
+      const rows = await readTenantRows(tx, tenantId, [userId]);
+      if (actorDepartedSinceAdmission(rows.get(userId), membership.admittedAt ?? membership.createdAt)) {
+        return null;
+      }
+      return membership;
     });
-    if (!membership) return null;
-    const rows = await readTenantRows(tx, tenantId, [userId]);
-    if (actorDepartedSinceAdmission(rows.get(userId), membership.admittedAt ?? membership.createdAt)) {
-      return null;
-    }
-    return membership;
-  });
+  } catch (e) {
+    // No team has this id: the caller is no member of it, like any non-member.
+    if (e instanceof Error && e.message === "TENANT_NOT_RESOLVED") return null;
+    throw e;
+  }
 }
 
 /**

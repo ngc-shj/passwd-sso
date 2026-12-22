@@ -128,4 +128,15 @@ describe("malformed route id — real-DB integration", () => {
     expect(res.status).toBe(404);
     expect(mockAuth).toHaveBeenCalled();
   });
+
+  it("teams/[teamId]/passwords GET answers a well-formed id that names no team as for a non-member", async () => {
+    const userId = await ctx.createUser(tenantId);
+    mockAuth.mockResolvedValue({ user: { id: userId } });
+
+    const res = await routes[1].call(randomUUID());
+
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe("NOT_FOUND");
+    expect(mockAuth).toHaveBeenCalled();
+  });
 });

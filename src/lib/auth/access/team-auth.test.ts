@@ -47,6 +47,7 @@ vi.mock("@/lib/team/team-policy", () => ({
 
 import { prisma } from "@/lib/prisma";
 import { withTeamIpRestriction } from "@/lib/team/team-policy";
+import { withTeamTenantRls } from "@/lib/tenant-context";
 import { TEAM_PERMISSION, TEAM_ROLE } from "@/lib/constants";
 import {
   canWriteTeamEntry,
@@ -191,6 +192,17 @@ describe("getTeamMembership", () => {
     expect(mockPrisma.teamMember.findFirst).toHaveBeenCalledWith({
       where: { teamId: "team-1", userId: "u-1", deactivatedAt: null },
     });
+  });
+
+  it("returns null when no team has the id", async () => {
+    vi.mocked(withTeamTenantRls).mockRejectedValueOnce(new Error("TENANT_NOT_RESOLVED"));
+    expect(await getTeamMembership("u-1", "team-1")).toBeNull();
+    expect(mockPrisma.teamMember.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("rethrows any other error from the tenant lookup", async () => {
+    vi.mocked(withTeamTenantRls).mockRejectedValueOnce(new Error("connection lost"));
+    await expect(getTeamMembership("u-1", "team-1")).rejects.toThrow("connection lost");
   });
 
   it("returns null when not found, without reading tenant rows", async () => {
