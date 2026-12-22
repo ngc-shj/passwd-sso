@@ -1559,6 +1559,10 @@ describe("Users/[id] with a NUL byte in the id", () => {
 
     expect(res.status).toBe(404);
     expect(mockTenantMember.findUnique).not.toHaveBeenCalled();
-    expect(mockScimExternalMapping.findFirst.mock.calls.length + mockGuardMapping.findFirst.mock.calls.length).toBeGreaterThan(0);
+    // PUT/PATCH resolve the id first inside the cross-tenant guard's own bypass.
+    const mapping = method === "PUT" || method === "PATCH" ? mockGuardMapping : mockScimExternalMapping;
+    expect(mapping.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ externalId: "ext-1" }) }),
+    );
   });
 });

@@ -71,6 +71,8 @@ vi.mock("@/lib/notification/notification-messages", () => ({
 
 import { POST } from "./route";
 
+const TEAM_ID = "3f2a9c4e-8b1d-4e6f-a2c3-5d7e9f0b1a2c";
+
 describe("POST /api/watchtower/alert", () => {
   const userId = "user-123";
 
@@ -173,9 +175,17 @@ describe("POST /api/watchtower/alert", () => {
     expect(mockCheck).toHaveBeenCalledWith(`rl:watchtower:alert:${userId}`);
   });
 
+  it("returns 400 for a teamId that is not a uuid, without a membership check", async () => {
+    const res = await POST(makeRequest({ newBreachCount: 1, teamId: "team-abc" }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("VALIDATION_ERROR");
+    expect(mockRequireTeamMember).not.toHaveBeenCalled();
+    expect(mockCreateNotification).not.toHaveBeenCalled();
+  });
+
   it("returns 404 when user is not a team member", async () => {
     mockRequireTeamMember.mockRejectedValue(new MockTeamAuthError("NOT_FOUND", 404));
-    const res = await POST(makeRequest({ newBreachCount: 1, teamId: "team-abc" }));
+    const res = await POST(makeRequest({ newBreachCount: 1, teamId: TEAM_ID }));
     expect(res.status).toBe(404);
     expect(mockCreateNotification).not.toHaveBeenCalled();
     expect(mockLogAudit).not.toHaveBeenCalled();
@@ -183,14 +193,14 @@ describe("POST /api/watchtower/alert", () => {
 
   it("uses team rate limit key when teamId is provided", async () => {
     mockWithUserTenantRls.mockResolvedValue({ email: null, locale: "en" });
-    const res = await POST(makeRequest({ newBreachCount: 1, teamId: "team-abc" }));
+    const res = await POST(makeRequest({ newBreachCount: 1, teamId: TEAM_ID }));
     expect(res.status).toBe(200);
-    expect(mockCheck).toHaveBeenCalledWith(`rl:watchtower:alert:team:team-abc:${userId}`);
+    expect(mockCheck).toHaveBeenCalledWith(`rl:watchtower:alert:team:${TEAM_ID}:${userId}`);
   });
 
   it("logs audit with TEAM scope when teamId is provided", async () => {
     mockWithUserTenantRls.mockResolvedValue({ email: null, locale: "en" });
-    const res = await POST(makeRequest({ newBreachCount: 5, teamId: "team-abc" }));
+    const res = await POST(makeRequest({ newBreachCount: 5, teamId: TEAM_ID }));
     expect(res.status).toBe(200);
 
     expect(mockLogAudit).toHaveBeenCalledWith(
@@ -198,8 +208,8 @@ describe("POST /api/watchtower/alert", () => {
         scope: "TEAM",
         action: "WATCHTOWER_ALERT_SENT",
         userId,
-        teamId: "team-abc",
-        metadata: { newBreachCount: 5, teamId: "team-abc" },
+        teamId: TEAM_ID,
+        metadata: { newBreachCount: 5, teamId: TEAM_ID },
       }),
     );
   });

@@ -12,7 +12,7 @@ import { withRequestLog } from "@/lib/http/with-request-log";
 import { FILENAME_MAX_LENGTH } from "@/lib/validations/common";
 
 const bodySchema = z.object({
-  teamId: z.string().optional(),
+  teamId: z.string().uuid().optional(),
   entryCount: z.number().int().min(0),
   format: z.enum(EXPORT_FORMAT_VALUES),
   filename: z.string().trim().min(1).max(FILENAME_MAX_LENGTH).optional(),

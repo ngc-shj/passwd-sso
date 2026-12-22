@@ -11,6 +11,7 @@
 import { prisma } from "@/lib/prisma";
 import { API_ERROR, type ApiErrorCode } from "@/lib/http/api-error-codes";
 import { TEAM_ROLE } from "@/lib/constants";
+import { UUID_RE } from "@/lib/constants/app";
 import { hasTeamPermission, type TeamPermission } from "@/lib/auth/access/team-permissions";
 import { resolveUserTenantIdFromClient, withTeamTenantRls } from "@/lib/tenant-context";
 import { withBypassRls } from "@/lib/tenant-rls";
@@ -88,6 +89,8 @@ export { isTeamAdminRole } from "@/lib/constants";
  * departure committing mid-request is caught by the in-transaction re-checks.
  */
 export async function getTeamMembership(userId: string, teamId: string) {
+  // A malformed id names no team; the uuid column would refuse it with a 500.
+  if (!UUID_RE.test(teamId)) return null;
   try {
     return await withTeamTenantRls(teamId, async (tenantId, tx) => {
       const membership = await tx.teamMember.findFirst({

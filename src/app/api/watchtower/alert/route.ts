@@ -29,7 +29,7 @@ const alertLimiter = createRateLimiter({
 
 const alertSchema = z.object({
   newBreachCount: z.number().int().nonnegative().max(BREACH_COUNT_MAX),
-  teamId: z.string().trim().min(1).optional(),
+  teamId: z.string().uuid().optional(),
 });
 
 // POST /api/watchtower/alert

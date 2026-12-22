@@ -131,7 +131,7 @@ Member set: `grep -rlnE 'getTeamMembership|requireTeam|withTeamTenantRls|findUni
 
 - SC1: Body-field ids — already Zod-validated; not touched.
 - SC2: Pages that call APIs client-side — the API answers 404 now; nothing to change in the page.
-- SC3: NUL bytes inside body text fields (any route) — a different class (content of free-text fields, not id lookup); owned by each route's Zod body schema. Anti-Deferral: worst case a 500 for a body no real client sends; fixing it means auditing every text schema app-wide, unrelated to this change's surface.
+- SC3: NUL bytes inside body text fields and SCIM filter text (any route) — a different class (content of free-text fields, not id lookup); owned by each route's Zod body schema. Anti-Deferral: worst case a 500 for a body no real client sends; fixing it means auditing every text schema app-wide, unrelated to this change's surface.
 
 ## User operation scenarios
 

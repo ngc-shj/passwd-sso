@@ -50,6 +50,8 @@ import { POST } from "./route";
 import { AUDIT_ACTION, AUDIT_SCOPE, TEAM_PERMISSION, TEAM_ROLE } from "@/lib/constants";
 
 const URL = "http://localhost:3000/api/audit-logs/export";
+const TEAM_ID = "3f2a9c4e-8b1d-4e6f-a2c3-5d7e9f0b1a2c";
+const OTHER_TEAM_ID = "7c1e5b2a-4d3f-4a6b-9e8c-1f0a2b3c4d5e";
 
 describe("POST /api/audit-logs/export", () => {
   beforeEach(() => {
@@ -137,28 +139,40 @@ describe("POST /api/audit-logs/export", () => {
   it("logs team export when teamId is provided and user is member", async () => {
     const res = await POST(
       createRequest("POST", URL, {
-        body: { teamId: "team-1", entryCount: 3, format: "json" },
+        body: { teamId: TEAM_ID, entryCount: 3, format: "json" },
       })
     );
     expect(res.status).toBe(200);
     expect(mockRequireTeamPermission).toHaveBeenCalledWith(
       "user-1",
-      "team-1",
+      TEAM_ID,
       TEAM_PERMISSION.TEAM_UPDATE
     );
     expect(mockLogAudit).toHaveBeenCalledWith(
       expect.objectContaining({
         scope: AUDIT_SCOPE.TEAM,
-        teamId: "team-1",
+        teamId: TEAM_ID,
       })
     );
+  });
+
+  it("returns 400 for a teamId that is not a uuid, without a permission check", async () => {
+    const res = await POST(
+      createRequest("POST", URL, {
+        body: { teamId: "team-1", entryCount: 1, format: "csv" },
+      })
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("VALIDATION_ERROR");
+    expect(mockRequireTeamPermission).not.toHaveBeenCalled();
+    expect(mockLogAudit).not.toHaveBeenCalled();
   });
 
   it("returns 403 when user lacks team:update permission", async () => {
     mockRequireTeamPermission.mockRejectedValue(new TeamAuthError("FORBIDDEN", 403));
     const res = await POST(
       createRequest("POST", URL, {
-        body: { teamId: "team-1", entryCount: 1, format: "csv" },
+        body: { teamId: TEAM_ID, entryCount: 1, format: "csv" },
       })
     );
     expect(res.status).toBe(403);
@@ -171,7 +185,7 @@ describe("POST /api/audit-logs/export", () => {
     mockRequireTeamPermission.mockRejectedValue(new TeamAuthError("NOT_FOUND", 404));
     const res = await POST(
       createRequest("POST", URL, {
-        body: { teamId: "team-other", entryCount: 1, format: "csv" },
+        body: { teamId: OTHER_TEAM_ID, entryCount: 1, format: "csv" },
       })
     );
     expect(res.status).toBe(404);
