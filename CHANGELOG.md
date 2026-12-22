@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.3](https://github.com/ngc-shj/passwd-sso/compare/passwd-sso-v0.6.2...passwd-sso-v0.6.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* answer 404, not 500, for malformed and unknown ids ([#1132](https://github.com/ngc-shj/passwd-sso/issues/1132)) ([4704118](https://github.com/ngc-shj/passwd-sso/commit/4704118d3559e9f8ea255c8f615e12c3c516d216))
+* **deps:** override mysql2, node-html-parser and audit-fix parse5, semver ([#1130](https://github.com/ngc-shj/passwd-sso/issues/1130)) ([58cd8ff](https://github.com/ngc-shj/passwd-sso/commit/58cd8ff0a5f54f490e44dd914770fb5c78533c85))
+
 ## [0.6.2](https://github.com/ngc-shj/passwd-sso/compare/passwd-sso-v0.6.1...passwd-sso-v0.6.2) (2026-12-20)
 
 
