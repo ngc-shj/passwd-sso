@@ -44,6 +44,8 @@ vi.mock("@sentry/nextjs", () => ({
 // Import the REAL withRequestLog (not the global passthrough mock).
 import { withRequestLog } from "@/lib/http/with-request-log";
 
+const VALID_ID = "3f2a9c4e-8b1d-4e6f-a2c3-5d7e9f0b1a2c";
+
 function makeRequest(
   method = "GET",
   url = "http://localhost/api/test",
@@ -74,7 +76,7 @@ describe("withRequestLog", () => {
     const handler = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     const wrapped = withRequestLog(handler);
     const req = makeRequest("POST", "http://localhost/api/test");
-    const context = { params: Promise.resolve({ id: "123" }) };
+    const context = { params: Promise.resolve({ id: VALID_ID }) };
     await wrapped(req, context);
     expect(handler).toHaveBeenCalledWith(req, context);
   });
@@ -232,5 +234,99 @@ describe("withRequestLog", () => {
     await new Promise((r) => setTimeout(r, 10));
 
     expect(mocks.captureException).not.toHaveBeenCalled();
+  });
+
+  describe("path-param validation", () => {
+    function ctx(params: Record<string, string | string[] | undefined>) {
+      return { params: Promise.resolve(params) };
+    }
+
+    it("answers 404 without calling the handler when a param is not a uuid", async () => {
+      const handler = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+      const wrapped = withRequestLog(handler);
+      const res = await wrapped(makeRequest(), ctx({ id: "not-a-uuid" }));
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual({ error: "NOT_FOUND" });
+      expect(handler).not.toHaveBeenCalled();
+    });
+
+    it("logs the 404 as request.end, not request.error, and sets X-Request-Id", async () => {
+      const handler = vi.fn();
+      const wrapped = withRequestLog(handler);
+      const res = await wrapped(
+        makeRequest("GET", "http://localhost/api/test", { "x-request-id": "rid-1" }),
+        ctx({ teamId: "team-1" }),
+      );
+      expect(mocks.reqLogger.info).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 404 }),
+        "request.end",
+      );
+      expect(mocks.reqLogger.error).not.toHaveBeenCalled();
+      expect(res.headers.get("X-Request-Id")).toBe("rid-1");
+    });
+
+    it("calls the handler with the same context when every param is a uuid", async () => {
+      const handler = vi.fn(async (_req: Request, c: { params: Promise<{ teamId: string; id: string }> }) => {
+        const { id } = await c.params;
+        return Response.json({ id });
+      });
+      const wrapped = withRequestLog(handler);
+      const req = makeRequest();
+      const context = { params: Promise.resolve({ teamId: VALID_ID, id: VALID_ID.toUpperCase() }) };
+      const res = await wrapped(req, context);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ id: VALID_ID.toUpperCase() });
+      expect(handler.mock.calls[0][1]).toBe(context);
+    });
+
+    it("answers 404 when any one of several params is malformed", async () => {
+      const handler = vi.fn();
+      const wrapped = withRequestLog(handler);
+      const res = await wrapped(makeRequest(), ctx({ teamId: VALID_ID, id: "pw-1" }));
+      expect(res.status).toBe(404);
+      expect(handler).not.toHaveBeenCalled();
+    });
+
+    it("passes a param named in nonUuidParams through", async () => {
+      const handler = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+      const wrapped = withRequestLog(handler, { nonUuidParams: ["id"] });
+      const res = await wrapped(makeRequest(), ctx({ id: "ext-123" }));
+      expect(res.status).toBe(200);
+      expect(handler).toHaveBeenCalledOnce();
+    });
+
+    it("still checks params not named in nonUuidParams", async () => {
+      const handler = vi.fn();
+      const wrapped = withRequestLog(handler, { nonUuidParams: ["id"] });
+      const res = await wrapped(makeRequest(), ctx({ id: "ext-123", other: "bad" }));
+      expect(res.status).toBe(404);
+      expect(handler).not.toHaveBeenCalled();
+    });
+
+    it("does not check catch-all params", async () => {
+      const handler = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+      const wrapped = withRequestLog(handler);
+      const res = await wrapped(makeRequest(), ctx({ nextauth: ["signin", "google"], rest: undefined }));
+      expect(res.status).toBe(200);
+      expect(handler).toHaveBeenCalledOnce();
+    });
+
+    it("calls the handler of a static route (no context)", async () => {
+      const handler = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+      const wrapped = withRequestLog(handler);
+      const res = await wrapped(makeRequest());
+      expect(res.status).toBe(200);
+      expect(handler).toHaveBeenCalledOnce();
+    });
+
+    it("logs request.error and rethrows when params rejects", async () => {
+      const handler = vi.fn();
+      const wrapped = withRequestLog(handler);
+      await expect(
+        wrapped(makeRequest(), { params: Promise.reject(new Error("params failure")) }),
+      ).rejects.toThrow("params failure");
+      expect(mocks.reqLogger.error).toHaveBeenCalledWith(expect.anything(), "request.error");
+      expect(handler).not.toHaveBeenCalled();
+    });
   });
 });

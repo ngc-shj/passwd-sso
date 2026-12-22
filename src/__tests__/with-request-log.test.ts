@@ -261,7 +261,8 @@ describe("withRequestLog", () => {
   it("preserves handler context argument for routes with params", async () => {
     const { withRequestLog } = await import("@/lib/http/with-request-log");
 
-    const paramsPromise = Promise.resolve({ id: "entry-123" });
+    const entryId = "3f2a9c4e-8b1d-4e6f-a2c3-5d7e9f0b1a2c";
+    const paramsPromise = Promise.resolve({ id: entryId });
     const handler = vi.fn().mockImplementation(
       async (_req: Request, ctx: { params: Promise<{ id: string }> }) => {
         const { id } = await ctx.params;
@@ -270,11 +271,11 @@ describe("withRequestLog", () => {
     );
     const wrapped = withRequestLog(handler);
 
-    const req = createRequest("GET", "http://localhost:3000/api/passwords/entry-123");
+    const req = createRequest("GET", `http://localhost:3000/api/passwords/${entryId}`);
     const response = await wrapped(req, { params: paramsPromise });
     const body = await response.json();
 
-    expect(body.id).toBe("entry-123");
+    expect(body.id).toBe(entryId);
     expect(handler).toHaveBeenCalledWith(req, { params: paramsPromise });
   });
 
