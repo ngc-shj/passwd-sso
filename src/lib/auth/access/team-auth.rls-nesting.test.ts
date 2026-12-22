@@ -16,7 +16,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const TENANT_ID = "11111111-1111-4111-8111-111111111111";
-const TEAM_ID = "team-1";
+const TEAM_ID = "3f2a9c4e-8b1d-4e6f-a2c3-5d7e9f0b1a2c";
 const USER_ID = "user-1";
 
 const { mockTx, mockTeamMemberFindFirst } = vi.hoisted(() => {

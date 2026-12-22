@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { approveMemberSchema } from "@/lib/validations";
@@ -61,10 +60,6 @@ async function handlePOST(req: NextRequest, { params }: Params) {
     userId: session.user.id,
   });
   if (blocked) return blocked;
-
-  if (!z.string().uuid().safeParse(memberId).success) {
-    return errorResponse(API_ERROR.MEMBER_NOT_FOUND);
-  }
 
   const result = await parseBody(req, approveMemberSchema);
   if (!result.ok) return result.response;

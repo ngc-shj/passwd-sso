@@ -154,17 +154,6 @@ describe("DELETE /api/teams/[teamId]/service-accounts/[saId]/tokens/[tokenId]", 
     expect(mockLogAuditInTx).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["saId", { saId: "not-a-uuid", tokenId: TOKEN_ID }],
-    ["tokenId", { saId: SA_ID, tokenId: "not-a-uuid" }],
-  ] as const)("answers 404 for a non-uuid %s, before any read or step-up", async (_l, ids) => {
-    const res = await DELETE(createRequest("DELETE", URL), createParams({ teamId: TEAM_ID, ...ids }));
-    expect(res.status).toBe(404);
-    expect(mockSaFindFirst).not.toHaveBeenCalled();
-    expect(mockTokenFindFirst).not.toHaveBeenCalled();
-    expect(mockRequireRecentSession).not.toHaveBeenCalled();
-  });
-
   it("answers 403 when the writer lock refuses the actor's team role", async () => {
     mockLockTeamWriter.mockRejectedValue(new TeamSaWriterRefused(TEAM_SA_WRITER_REFUSAL.TEAM_ROLE));
     const { status, json } = await parseResponse(await del());

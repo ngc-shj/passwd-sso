@@ -238,7 +238,6 @@ export const API_ERROR = {
 
   // ── Tenant / Session ────────────────────────────────────
   NO_TENANT: "NO_TENANT",
-  INVALID_SESSION: "INVALID_SESSION",
   SESSION_STEP_UP_REQUIRED: "SESSION_STEP_UP_REQUIRED",
   PASSKEY_REAUTH_UNAVAILABLE: "PASSKEY_REAUTH_UNAVAILABLE",
   PASSKEY_REAUTH_CREDENTIAL_MISMATCH: "PASSKEY_REAUTH_CREDENTIAL_MISMATCH",
@@ -574,7 +573,6 @@ export const API_ERROR_STATUS = {
 
   // ── Tenant / Session ──────────────────────────────────────
   NO_TENANT: 403,
-  INVALID_SESSION: 400,
   SESSION_STEP_UP_REQUIRED: 403,
   PASSKEY_REAUTH_UNAVAILABLE: 403,
   PASSKEY_REAUTH_CREDENTIAL_MISMATCH: 403,
@@ -806,7 +804,6 @@ const API_ERROR_I18N: Record<ApiErrorCode, string> = {
   DELEGATION_STORE_FAILED: "delegationStoreFailed",
   DELEGATION_ENTRIES_NOT_FOUND: "delegationEntriesNotFound",
   NO_TENANT: "noTenant",
-  INVALID_SESSION: "invalidSession",
   SESSION_STEP_UP_REQUIRED: "sessionStepUpRequired",
   PASSKEY_REAUTH_UNAVAILABLE: "passkeyReauthUnavailable",
   PASSKEY_REAUTH_CREDENTIAL_MISMATCH: "passkeyReauthCredentialMismatch",

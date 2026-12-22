@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { WatchtowerPage } from "@/components/watchtower/watchtower-page";
 import { requireTeamPermission, TeamAuthError } from "@/lib/auth/access/team-auth";
 import { TEAM_PERMISSION } from "@/lib/constants";
+import { UUID_RE } from "@/lib/constants/app";
 
 export default async function TeamWatchtowerPage({
   params,
@@ -10,6 +11,7 @@ export default async function TeamWatchtowerPage({
   params: Promise<{ teamId: string }>;
 }) {
   const { teamId } = await params;
+  if (!UUID_RE.test(teamId)) notFound();
 
   const session = await auth();
   if (!session?.user?.id) {

@@ -47,6 +47,7 @@ vi.mock("@/lib/team/team-policy", () => ({
 
 import { prisma } from "@/lib/prisma";
 import { withTeamIpRestriction } from "@/lib/team/team-policy";
+import { withTeamTenantRls } from "@/lib/tenant-context";
 import { TEAM_PERMISSION, TEAM_ROLE } from "@/lib/constants";
 import {
   canWriteTeamEntry,
@@ -61,6 +62,7 @@ import {
 } from "./team-auth";
 
 const mockPrisma = prisma as unknown as MockPrisma;
+const TEAM_ID = "3f2a9c4e-8b1d-4e6f-a2c3-5d7e9f0b1a2c";
 
 describe("canWriteTeamEntry", () => {
   it("lets a MEMBER write only an entry they created", () => {
@@ -174,7 +176,7 @@ function seedTenantRows(opts: { row?: { deactivatedAt: Date | null }; departedAt
 
 describe("getTeamMembership", () => {
   const membership = {
-    id: "m-1", teamId: "team-1", userId: "u-1", role: TEAM_ROLE.MEMBER,
+    id: "m-1", teamId: TEAM_ID, userId: "u-1", role: TEAM_ROLE.MEMBER,
     admittedAt: ADMITTED, createdAt: BEFORE,
   };
 
@@ -186,16 +188,32 @@ describe("getTeamMembership", () => {
   it("returns membership when found (active member)", async () => {
     mockPrisma.teamMember.findFirst.mockResolvedValue(membership);
 
-    const result = await getTeamMembership("u-1", "team-1");
+    const result = await getTeamMembership("u-1", TEAM_ID);
     expect(result).toEqual(membership);
     expect(mockPrisma.teamMember.findFirst).toHaveBeenCalledWith({
-      where: { teamId: "team-1", userId: "u-1", deactivatedAt: null },
+      where: { teamId: TEAM_ID, userId: "u-1", deactivatedAt: null },
     });
+  });
+
+  it("returns null for an id that is not a uuid, without a lookup", async () => {
+    expect(await getTeamMembership("u-1", "team-1")).toBeNull();
+    expect(withTeamTenantRls).not.toHaveBeenCalled();
+  });
+
+  it("returns null when no team has the id", async () => {
+    vi.mocked(withTeamTenantRls).mockRejectedValueOnce(new Error("TENANT_NOT_RESOLVED"));
+    expect(await getTeamMembership("u-1", TEAM_ID)).toBeNull();
+    expect(mockPrisma.teamMember.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("rethrows any other error from the tenant lookup", async () => {
+    vi.mocked(withTeamTenantRls).mockRejectedValueOnce(new Error("connection lost"));
+    await expect(getTeamMembership("u-1", TEAM_ID)).rejects.toThrow("connection lost");
   });
 
   it("returns null when not found, without reading tenant rows", async () => {
     mockPrisma.teamMember.findFirst.mockResolvedValue(null);
-    const result = await getTeamMembership("u-1", "team-1");
+    const result = await getTeamMembership("u-1", TEAM_ID);
     expect(result).toBeNull();
     expect(mockPrisma.tenantMember.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.tenantMemberDeparture.findMany).not.toHaveBeenCalled();
@@ -203,7 +221,7 @@ describe("getTeamMembership", () => {
 
   it("reads the actor's tenant rows in the team's tenant", async () => {
     mockPrisma.teamMember.findFirst.mockResolvedValue(membership);
-    await getTeamMembership("u-1", "team-1");
+    await getTeamMembership("u-1", TEAM_ID);
     expect(mockPrisma.tenantMember.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { tenantId: "tenant-1", userId: { in: ["u-1"] } } }),
     );
@@ -215,57 +233,57 @@ describe("getTeamMembership", () => {
   it("returns null for a leftover whose tenant row is deactivated after admission", async () => {
     mockPrisma.teamMember.findFirst.mockResolvedValue(membership);
     seedTenantRows({ row: { deactivatedAt: AFTER } });
-    expect(await getTeamMembership("u-1", "team-1")).toBeNull();
+    expect(await getTeamMembership("u-1", TEAM_ID)).toBeNull();
   });
 
   it("returns null for a leftover known only by its departure record (tenant row active)", async () => {
     mockPrisma.teamMember.findFirst.mockResolvedValue(membership);
     seedTenantRows({ row: { deactivatedAt: null }, departedAt: AFTER });
-    expect(await getTeamMembership("u-1", "team-1")).toBeNull();
+    expect(await getTeamMembership("u-1", TEAM_ID)).toBeNull();
   });
 
   it("returns null for a leftover known only by its departure record (tenant row absent)", async () => {
     mockPrisma.teamMember.findFirst.mockResolvedValue(membership);
     seedTenantRows({ departedAt: AFTER });
-    expect(await getTeamMembership("u-1", "team-1")).toBeNull();
+    expect(await getTeamMembership("u-1", TEAM_ID)).toBeNull();
   });
 
   it("returns null when the departure equals the admission instant", async () => {
     mockPrisma.teamMember.findFirst.mockResolvedValue(membership);
     seedTenantRows({ departedAt: ADMITTED });
-    expect(await getTeamMembership("u-1", "team-1")).toBeNull();
+    expect(await getTeamMembership("u-1", TEAM_ID)).toBeNull();
   });
 
   it("returns the membership of a guest (no tenant row, no departure record)", async () => {
     mockPrisma.teamMember.findFirst.mockResolvedValue(membership);
     seedTenantRows();
-    expect(await getTeamMembership("u-1", "team-1")).toEqual(membership);
+    expect(await getTeamMembership("u-1", TEAM_ID)).toEqual(membership);
   });
 
   it("returns the membership of a member re-admitted after the departure", async () => {
     mockPrisma.teamMember.findFirst.mockResolvedValue(membership);
     // created_at < departure < admitted_at
     seedTenantRows({ row: { deactivatedAt: new Date("2026-01-05T00:00:00Z") } });
-    expect(await getTeamMembership("u-1", "team-1")).toEqual(membership);
+    expect(await getTeamMembership("u-1", TEAM_ID)).toEqual(membership);
   });
 
   it("returns the membership of a re-provisioned user (active tenant row, older departure record)", async () => {
     mockPrisma.teamMember.findFirst.mockResolvedValue(membership);
     seedTenantRows({ row: { deactivatedAt: null }, departedAt: new Date("2026-01-05T00:00:00Z") });
-    expect(await getTeamMembership("u-1", "team-1")).toEqual(membership);
+    expect(await getTeamMembership("u-1", TEAM_ID)).toEqual(membership);
   });
 
   it("anchors a row without admittedAt to createdAt: refused when the departure follows it", async () => {
     // The #1043-C2 residual: re-admitted before admitted_at existed.
     mockPrisma.teamMember.findFirst.mockResolvedValue({ ...membership, admittedAt: null, createdAt: BEFORE });
     seedTenantRows({ row: { deactivatedAt: new Date("2026-01-05T00:00:00Z") } });
-    expect(await getTeamMembership("u-1", "team-1")).toBeNull();
+    expect(await getTeamMembership("u-1", TEAM_ID)).toBeNull();
   });
 });
 
 describe("requireTeamMember", () => {
   const membership = {
-    id: "m-1", teamId: "team-1", userId: "u-1", role: TEAM_ROLE.OWNER,
+    id: "m-1", teamId: TEAM_ID, userId: "u-1", role: TEAM_ROLE.OWNER,
     admittedAt: ADMITTED, createdAt: BEFORE,
   };
 
@@ -277,16 +295,16 @@ describe("requireTeamMember", () => {
   it("returns membership when found", async () => {
     mockPrisma.teamMember.findFirst.mockResolvedValue(membership);
 
-    const result = await requireTeamMember("u-1", "team-1");
+    const result = await requireTeamMember("u-1", TEAM_ID);
     expect(result).toEqual(membership);
   });
 
   it("throws TeamAuthError(404) when not found", async () => {
     mockPrisma.teamMember.findFirst.mockResolvedValue(null);
 
-    await expect(requireTeamMember("u-1", "team-1")).rejects.toThrow(TeamAuthError);
+    await expect(requireTeamMember("u-1", TEAM_ID)).rejects.toThrow(TeamAuthError);
     try {
-      await requireTeamMember("u-1", "team-1");
+      await requireTeamMember("u-1", TEAM_ID);
     } catch (err) {
       expect(err).toBeInstanceOf(TeamAuthError);
       expect((err as TeamAuthError).status).toBe(404);
@@ -297,7 +315,7 @@ describe("requireTeamMember", () => {
     mockPrisma.teamMember.findFirst.mockResolvedValue(membership);
     seedTenantRows({ row: { deactivatedAt: AFTER } });
 
-    const err = await requireTeamMember("u-1", "team-1", {} as NextRequest).catch((e) => e);
+    const err = await requireTeamMember("u-1", TEAM_ID, {} as NextRequest).catch((e) => e);
     expect(err).toBeInstanceOf(TeamAuthError);
     expect((err as TeamAuthError).status).toBe(404);
     expect(withTeamIpRestriction).not.toHaveBeenCalled();
@@ -311,23 +329,23 @@ describe("requireTeamPermission", () => {
   });
 
   it("returns membership when permission is granted", async () => {
-    const membership = { id: "m-1", teamId: "team-1", userId: "u-1", role: TEAM_ROLE.OWNER };
+    const membership = { id: "m-1", teamId: TEAM_ID, userId: "u-1", role: TEAM_ROLE.OWNER };
     mockPrisma.teamMember.findFirst.mockResolvedValue(membership);
 
-    const result = await requireTeamPermission("u-1", "team-1", TEAM_PERMISSION.TEAM_DELETE);
+    const result = await requireTeamPermission("u-1", TEAM_ID, TEAM_PERMISSION.TEAM_DELETE);
     expect(result).toEqual(membership);
   });
 
   it("throws TeamAuthError(403) when permission is denied", async () => {
-    const membership = { id: "m-1", teamId: "team-1", userId: "u-1", role: TEAM_ROLE.VIEWER };
+    const membership = { id: "m-1", teamId: TEAM_ID, userId: "u-1", role: TEAM_ROLE.VIEWER };
     mockPrisma.teamMember.findFirst.mockResolvedValue(membership);
 
     await expect(
-      requireTeamPermission("u-1", "team-1", TEAM_PERMISSION.PASSWORD_CREATE)
+      requireTeamPermission("u-1", TEAM_ID, TEAM_PERMISSION.PASSWORD_CREATE)
     ).rejects.toThrow(TeamAuthError);
 
     try {
-      await requireTeamPermission("u-1", "team-1", TEAM_PERMISSION.PASSWORD_CREATE);
+      await requireTeamPermission("u-1", TEAM_ID, TEAM_PERMISSION.PASSWORD_CREATE);
     } catch (err) {
       expect((err as TeamAuthError).status).toBe(403);
     }
@@ -337,7 +355,7 @@ describe("requireTeamPermission", () => {
     mockPrisma.teamMember.findFirst.mockResolvedValue(null);
 
     try {
-      await requireTeamPermission("u-1", "team-1", TEAM_PERMISSION.PASSWORD_READ);
+      await requireTeamPermission("u-1", TEAM_ID, TEAM_PERMISSION.PASSWORD_READ);
     } catch (err) {
       expect((err as TeamAuthError).status).toBe(404);
     }
@@ -375,7 +393,7 @@ describe("getAdminTeamMemberships", () => {
         createdAt: created,
         role: TEAM_ROLE.OWNER,
         team: {
-          id: "team-1",
+          id: TEAM_ID,
           name: "Acme Team",
           slug: "acme",
           tenant: { id: "home-tenant", name: "Acme Corp" },
@@ -387,7 +405,7 @@ describe("getAdminTeamMemberships", () => {
 
     expect(result).toHaveLength(1);
     expect(result[0].team).toEqual({
-      id: "team-1",
+      id: TEAM_ID,
       name: "Acme Team",
       slug: "acme",
       tenantName: "Acme Corp",

@@ -60,8 +60,6 @@ async function handleGET(req: NextRequest, { params }: RouteContext) {
   const rl = await saGrantReadLimiter.check(`rl:team_sa_grant_read:${teamId}:${userId}`);
   if (!rl.allowed) return rateLimited(rl.retryAfterMs);
 
-  if (!uuidSchema.safeParse(entryId).success) return notFound();
-
   const found = await withTeamTenantRls(teamId, async (tenantId, tx) => {
     const entry = await tx.teamPasswordEntry.findUnique({
       where: { id: entryId },
@@ -146,8 +144,6 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
 
   const rl = await saGrantWriteLimiter.check(`rl:team_sa_grant_write:${teamId}:${userId}`);
   if (!rl.allowed) return rateLimited(rl.retryAfterMs);
-
-  if (!uuidSchema.safeParse(entryId).success) return notFound();
 
   const parsed = await parseBody(req, createGrantSchema);
   if (!parsed.ok) return parsed.response;

@@ -18,6 +18,7 @@ import { isMembershipLockConflict, membershipConflictMessage } from "@/lib/team/
 import type { DepartureAuditActor, DepartureRevocation } from "@/lib/team/team-departure";
 import { TEAM_MEMBERSHIP_TX_TIMEOUT_MS } from "@/lib/constants/team/rotate-key";
 import { authorizeScim } from "@/lib/scim/with-scim-auth";
+import { hasNulByte } from "@/lib/scim/path-id";
 import {
   resolveUserId,
   loadScimUserSnapshot,
@@ -117,6 +118,7 @@ async function handleGET(req: NextRequest, { params }: Params) {
   const { tenantId } = auth.data;
 
   const { id } = await params;
+  if (hasNulByte(id)) return scimError(404, "User not found");
   const snapshot = await withTenantRls(prisma, tenantId, async (tx) => {
     const userId = await resolveUserId(tenantId, id, tx);
     return userId ? loadScimUserSnapshot(tenantId, userId) : null;
@@ -141,6 +143,7 @@ async function handlePUT(req: NextRequest, { params }: Params): Promise<Response
   const { active, externalId, name } = bodyResult.data;
 
   const { id } = await params;
+  if (hasNulByte(id)) return scimError(404, "User not found");
 
   // The ownership refusal. It must run BETWEEN two tenant contexts, not inside
   // one: another tenant's membership and users row are what RLS hides inside a
@@ -236,6 +239,7 @@ async function handlePATCH(req: NextRequest, { params }: Params): Promise<Respon
   }
 
   const { id } = await params;
+  if (hasNulByte(id)) return scimError(404, "User not found");
 
   // The ownership refusal. It must run BETWEEN two tenant contexts, not inside
   // one: another tenant's membership and users row are what RLS hides inside a
@@ -319,6 +323,7 @@ async function handleDELETE(req: NextRequest, { params }: Params): Promise<Respo
   const { tenantId, auditUserId, actorType: deleteActorType } = auth.data;
 
   const { id } = await params;
+  if (hasNulByte(id)) return scimError(404, "User not found");
 
   let serviceResult;
   try {
@@ -383,7 +388,7 @@ function departureActor(req: NextRequest, userId: string, actorType: DepartureAu
   return { userId, actorType, ip, userAgent };
 }
 
-export const GET = withRequestLog(handleGET);
-export const PUT = withRequestLog(handlePUT);
-export const PATCH = withRequestLog(handlePATCH);
-export const DELETE = withRequestLog(handleDELETE);
+export const GET = withRequestLog(handleGET, { nonUuidParams: ["id"] });
+export const PUT = withRequestLog(handlePUT, { nonUuidParams: ["id"] });
+export const PATCH = withRequestLog(handlePATCH, { nonUuidParams: ["id"] });
+export const DELETE = withRequestLog(handleDELETE, { nonUuidParams: ["id"] });

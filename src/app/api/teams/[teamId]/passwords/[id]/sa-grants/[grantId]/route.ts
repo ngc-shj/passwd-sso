@@ -1,5 +1,4 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { auth } from "@/auth";
 import {
   activeTeamRole,
@@ -22,8 +21,6 @@ import {
 import { saGrantWriteLimiter } from "@/lib/security/rate-limiters";
 
 type RouteContext = { params: Promise<{ teamId: string; id: string; grantId: string }> };
-
-const uuidSchema = z.string().uuid();
 
 // DELETE /api/teams/[teamId]/passwords/[id]/sa-grants/[grantId]
 // Revoking stops the server serving the grant; an SA that already unwrapped the
@@ -48,10 +45,6 @@ async function handleDELETE(req: NextRequest, { params }: RouteContext) {
 
   const rl = await saGrantWriteLimiter.check(`rl:team_sa_grant_write:${teamId}:${userId}`);
   if (!rl.allowed) return rateLimited(rl.retryAfterMs);
-
-  if (!uuidSchema.safeParse(entryId).success || !uuidSchema.safeParse(grantId).success) {
-    return notFound();
-  }
 
   const result = await withTeamTenantRls(teamId, async (tenantId, tx) => {
     // The actor's authority at the time of the write, not only at the gate.

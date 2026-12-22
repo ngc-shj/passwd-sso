@@ -228,27 +228,3 @@ describe("DELETE /api/tenant/service-accounts/[id]/tokens/[tokenId]", () => {
     expect(mockServiceAccountTokenUpdateMany).not.toHaveBeenCalled();
   });
 });
-
-describe("DELETE /api/tenant/service-accounts/[id]/tokens/[tokenId]: a non-uuid id", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockAuth.mockResolvedValue(DEFAULT_SESSION);
-    mockRequireTenantPermission.mockResolvedValue(ACTOR);
-  });
-
-  it.each([
-    ["id", { id: "not-a-uuid", tokenId: TOKEN_ID }],
-    ["tokenId", { id: SA_ID, tokenId: "not-a-uuid" }],
-  ])("a non-uuid %s answers 404 with no read, step-up or write", async (_param, ids) => {
-    const res = await DELETE(
-      createRequest("DELETE", `http://localhost/api/tenant/service-accounts/${ids.id}/tokens/${ids.tokenId}`),
-      createParams(ids),
-    );
-    expect(res.status).toBe(404);
-    expect(mockServiceAccountFindUnique).not.toHaveBeenCalled();
-    expect(mockServiceAccountTokenFindUnique).not.toHaveBeenCalled();
-    expect(mockRequireRecentSession).not.toHaveBeenCalled();
-    expect(mockServiceAccountTokenUpdateMany).not.toHaveBeenCalled();
-    expect(mockLogAudit).not.toHaveBeenCalled();
-  });
-});

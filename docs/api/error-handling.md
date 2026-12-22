@@ -138,7 +138,7 @@ the broad class; the `error` code is the specific reason.
 | HTTP | When | Example codes |
 |------|------|---------------|
 | 400 | Malformed input — request cannot be parsed or fails Zod validation | `INVALID_JSON`, `VALIDATION_ERROR`, `INVALID_CURSOR`, `INVALID_PREFIX`, `INVALID_BODY` |
-| 401 | No identity — caller did not authenticate, or session/token is invalid/expired | `UNAUTHORIZED`, `INVALID_SESSION`, `API_KEY_INVALID`, all `MOBILE_*` |
+| 401 | No identity — caller did not authenticate, or session/token is invalid/expired | `UNAUTHORIZED`, `API_KEY_INVALID`, all `MOBILE_*` |
 | 403 | Identity OK, permission insufficient — role, scope, tenancy, recency, or origin restriction denies access | `FORBIDDEN`, `FORBIDDEN_INSUFFICIENT_ROLE`, `ACCESS_DENIED`, `SESSION_STEP_UP_REQUIRED`, `*_SCOPE_INSUFFICIENT`, `OWNER_ONLY`, `ONLY_OWN_ENTRIES`, `NOT_AUTHORIZED_FOR_GRANT`, `ACCOUNT_LOCKED` |
 | 404 | Resource does not exist in this caller's scope | `NOT_FOUND`, `USER_NOT_FOUND`, `TEAM_NOT_FOUND`, `*_NOT_FOUND` family |
 | 409 | Request conflicts with current resource state | `CONFLICT`, `VAULT_ALREADY_SETUP`, `*_ALREADY_EXISTS`, `*_ALREADY_REVOKED`, `ALREADY_A_MEMBER`, `SLUG_ALREADY_TAKEN`, `TEAM_BUSY` (team-row lock wait ran out; carries `Retry-After`), `SESSION_CHANGED` (see below) |

@@ -17,7 +17,6 @@ import { withRequestLog } from "@/lib/http/with-request-log";
 import {
   errorResponseWithMessage,
   handleAuthError,
-  notFound,
   rateLimited,
   unauthorized,
 } from "@/lib/http/api-response";
@@ -52,8 +51,6 @@ async function handlePUT(req: NextRequest, { params }: Params) {
   }
 
   const { id } = await params;
-  if (!z.string().uuid().safeParse(id).success) return notFound();
-
   // @stepup id:service-account-public-key-put method:PUT
   const stepUpError = await requireRecentCurrentAuthMethod(req, userId);
   if (stepUpError) return stepUpError;
@@ -111,8 +108,6 @@ async function handleDELETE(req: NextRequest, { params }: Params) {
   }
 
   const { id } = await params;
-  if (!z.string().uuid().safeParse(id).success) return notFound();
-
   // @stepup id:service-account-public-key-delete method:DELETE
   const stepUpError = await requireRecentCurrentAuthMethod(req, userId);
   if (stepUpError) return stepUpError;

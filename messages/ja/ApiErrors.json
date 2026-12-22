@@ -166,7 +166,6 @@
   "delegationStoreFailed": "委任エントリの保存に失敗しました。",
   "delegationEntriesNotFound": "一部のエントリが見つからないか、アクセスできません。",
   "noTenant": "テナントに所属していません。",
-  "invalidSession": "セッションIDが無効です。",
   "internalError": "内部エラーが発生しました。",
   "authenticationFailed": "認証に失敗しました。もう一度サインインしてください。",
   "syncFailed": "ディレクトリ同期に失敗しました。ログを確認して再試行してください。",

@@ -68,6 +68,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import {
+  resolveUserId,
   patchScimUser,
   deactivateScimUser,
   ScimUserNotFoundError,
@@ -121,6 +122,50 @@ function mockSnapshotRead() {
   mockTenantMemberFindUnique.mockResolvedValueOnce({ userId: USER_ID, deactivatedAt: null });
   mockScimExternalMappingFindFirst.mockResolvedValueOnce(null);
 }
+
+describe("resolveUserId", () => {
+  const MEMBER_UUID = "11111111-1111-4111-8111-111111111111";
+
+  beforeEach(() => {
+    mockTenantMemberFindUnique.mockReset();
+    mockScimExternalMappingFindFirst.mockReset();
+  });
+
+  it("resolves a non-uuid id through the external mapping without reading the membership", async () => {
+    mockScimExternalMappingFindFirst.mockResolvedValue({ internalId: USER_ID });
+
+    await expect(resolveUserId(TENANT_ID, "ext-1")).resolves.toBe(USER_ID);
+
+    expect(mockTenantMemberFindUnique).not.toHaveBeenCalled();
+    expect(mockScimExternalMappingFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { tenantId: TENANT_ID, externalId: "ext-1", resourceType: "User" } }),
+    );
+  });
+
+  it("returns null for an unmapped non-uuid id", async () => {
+    mockScimExternalMappingFindFirst.mockResolvedValue(null);
+
+    await expect(resolveUserId(TENANT_ID, "ext-1")).resolves.toBeNull();
+  });
+
+  it("reads the membership first for a uuid id", async () => {
+    mockTenantMemberFindUnique.mockResolvedValue({ userId: MEMBER_UUID });
+
+    await expect(resolveUserId(TENANT_ID, MEMBER_UUID)).resolves.toBe(MEMBER_UUID);
+
+    expect(mockTenantMemberFindUnique).toHaveBeenCalledOnce();
+    expect(mockScimExternalMappingFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the external mapping for a uuid id that names no member", async () => {
+    mockTenantMemberFindUnique.mockResolvedValue(null);
+    mockScimExternalMappingFindFirst.mockResolvedValue({ internalId: USER_ID });
+
+    await expect(resolveUserId(TENANT_ID, MEMBER_UUID)).resolves.toBe(USER_ID);
+
+    expect(mockTenantMemberFindUnique).toHaveBeenCalledOnce();
+  });
+});
 
 describe("patchScimUser", () => {
   beforeEach(() => {

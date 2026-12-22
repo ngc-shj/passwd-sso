@@ -161,23 +161,6 @@ describe("team SA routes: scope resolution", () => {
   });
 });
 
-describe("team SA routes: a non-uuid saId", () => {
-  const bad = () => createParams({ teamId: TEAM_ID, saId: "not-a-uuid" });
-  it.each([
-    ["GET", () => GET(createRequest("GET", URL), bad())],
-    ["PUT", () => PUT(createRequest("PUT", URL, { body: { isActive: false } }), bad())],
-    ["DELETE", () => DELETE(createRequest("DELETE", URL), bad())],
-  ])("%s answers 404 before any read, step-up or write", async (_m, call) => {
-    expect((await call()).status).toBe(404);
-    expect(mockSaFindFirst).not.toHaveBeenCalled();
-    expect(mockReadLimiterCheck).not.toHaveBeenCalled();
-    expect(mockRequireRecentSession).not.toHaveBeenCalled();
-    expect(mockLockTeamWriter).not.toHaveBeenCalled();
-    expect(mockSaUpdate).not.toHaveBeenCalled();
-    expect(mockSaDelete).not.toHaveBeenCalled();
-  });
-});
-
 describe("GET /api/teams/[teamId]/service-accounts/[saId]", () => {
   it("reads the SA in the team scope and returns the C6 view", async () => {
     mockSaFindFirst.mockResolvedValue(saRow({ footprint: 1, isActive: false, deactivatedVia: "TEAM" }));

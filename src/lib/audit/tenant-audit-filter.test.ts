@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { appliedTenantAuditFilters, buildTenantAuditWhere, validateTenantAuditTeam } from "./tenant-audit-filter";
 
 const TENANT = "tenant-1";
-const TEAM = "team-1";
+const TEAM = "5b9e7c14-2d3f-4a60-8c71-92a0b1c2d3e4";
 const fakeTx = (findFirst: unknown) =>
   ({ team: { findFirst } }) as unknown as Prisma.TransactionClient;
 const USER = "123e4567-e89b-42d3-a456-426614174000";
@@ -89,5 +89,11 @@ describe("validateTenantAuditTeam", () => {
   it("is false when no such team exists in the tenant", async () => {
     const findFirst = vi.fn().mockResolvedValue(null);
     expect(await validateTenantAuditTeam(fakeTx(findFirst), TENANT, TEAM)).toBe(false);
+  });
+
+  it("is false for a non-uuid team id and does not query", async () => {
+    const findFirst = vi.fn();
+    expect(await validateTenantAuditTeam(fakeTx(findFirst), TENANT, "not-a-uuid")).toBe(false);
+    expect(findFirst).not.toHaveBeenCalled();
   });
 });

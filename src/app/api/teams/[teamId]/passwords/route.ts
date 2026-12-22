@@ -16,6 +16,7 @@ import { errorResponse, handleAuthError, teamBusy, unauthorized } from "@/lib/ht
 import * as teamPasswordService from "@/lib/services/team-password-service";
 import { TeamPasswordServiceError } from "@/lib/services/team-password-service";
 import { BYPASS_GRANT } from "@/lib/tenant-rls-grants";
+import { UUID_RE } from "@/lib/constants/app";
 
 type Params = { params: Promise<{ teamId: string }> };
 
@@ -44,6 +45,12 @@ async function handleGET(req: NextRequest, { params }: Params) {
   const favoritesOnly = searchParams.get("favorites") === "true";
   const trashOnly = searchParams.get("trash") === "true";
   const archivedOnly = searchParams.get("archived") === "true";
+
+  // A malformed id matches no row; answer like a well-formed nonexistent id
+  // instead of letting Postgres reject it against a uuid column.
+  if ((tagId && !UUID_RE.test(tagId)) || (folderId && !UUID_RE.test(folderId))) {
+    return NextResponse.json([]);
+  }
 
   const entries = await withTeamTenantRls(teamId, () =>
     teamPasswordService.listTeamPasswords(teamId, {

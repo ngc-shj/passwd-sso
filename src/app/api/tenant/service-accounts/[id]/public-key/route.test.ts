@@ -189,12 +189,6 @@ describe("service account public key routes", () => {
       expect(res.status).toBe(429);
       expect(mockWithTenantRls).not.toHaveBeenCalled();
     });
-
-    it("returns 404 for a non-uuid id without a lookup", async () => {
-      const res = await PUT(createRequest("PUT", URL_, { body: {} }), createParams({ id: "not-a-uuid" }));
-      expect(res.status).toBe(404);
-      expect(mockWithTenantRls).not.toHaveBeenCalled();
-    });
   });
 
   describe("PUT", () => {

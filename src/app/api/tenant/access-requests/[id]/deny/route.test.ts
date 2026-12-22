@@ -202,24 +202,7 @@ describe("POST /api/tenant/access-requests/[id]/deny", () => {
     expect(status).toBe(404);
   });
 
-  it("returns 404 for a non-uuid id, with no step-up, limiter, read, write or audit", async () => {
-    mockAuth.mockResolvedValue(DEFAULT_SESSION);
-    mockRequireTenantPermission.mockResolvedValue(ACTOR);
-
-    const req = createRequest("POST", "http://localhost/api/tenant/access-requests/not-a-uuid/deny");
-    const res = await POST(req, createParams({ id: "not-a-uuid" }));
-    const { status } = await parseResponse(res);
-
-    expect(status).toBe(404);
-    expect(mockRequireTenantPermission).toHaveBeenCalled();
-    expect(mockRequireRecentSession).not.toHaveBeenCalled();
-    expect(mockRateLimiterCheck).not.toHaveBeenCalled();
-    expect(mockAccessRequestFindUnique).not.toHaveBeenCalled();
-    expect(mockAccessRequestUpdateMany).not.toHaveBeenCalled();
-    expect(mockLogAudit).not.toHaveBeenCalled();
-  });
-
-  it("reads a valid uuid that matches no request, then returns 404 (allow pair of the non-uuid cell)", async () => {
+  it("reads a valid uuid that matches no request, then returns 404", async () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockRequireTenantPermission.mockResolvedValue(ACTOR);
     mockAccessRequestFindUnique.mockResolvedValue(null);

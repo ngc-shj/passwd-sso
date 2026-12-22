@@ -5,7 +5,7 @@ import { logAuditAsync, tenantAuditBase, resolveActorType } from "@/lib/audit/au
 import { requireTenantPermission } from "@/lib/auth/access/tenant-auth";
 import { authOrToken } from "@/lib/auth/session/auth-or-token";
 import { enforceAccessRestriction } from "@/lib/auth/policy/access-restriction";
-import { SYSTEM_ACTOR_ID } from "@/lib/constants/app";
+import { SYSTEM_ACTOR_ID, UUID_RE } from "@/lib/constants/app";
 import { API_ERROR } from "@/lib/http/api-error-codes";
 import { parseBody } from "@/lib/http/parse-body";
 import { TENANT_PERMISSION } from "@/lib/constants/auth/tenant-permission";
@@ -76,6 +76,10 @@ async function handleGET(req: NextRequest) {
     ? (rawStatus as (typeof VALID_ACCESS_REQUEST_STATUSES)[number])
     : undefined;
   const serviceAccountId = searchParams.get("serviceAccountId") ?? undefined;
+  // A malformed id matches no row; answer like a well-formed nonexistent id.
+  if (serviceAccountId !== undefined && !UUID_RE.test(serviceAccountId)) {
+    return NextResponse.json([]);
+  }
 
   const accessRequests = await withTenantRls(prisma, actor.tenantId, async (tx) =>
     tx.accessRequest.findMany({

@@ -25,6 +25,7 @@ import {
   applySharePermissions,
 } from "@/lib/constants";
 import type { EntryTypeValue } from "@/lib/constants";
+import { UUID_RE } from "@/lib/constants/app";
 import { withUserTenantRls } from "@/lib/tenant-context";
 import { withBypassRls } from "@/lib/tenant-rls";
 import { BYPASS_GRANT } from "@/lib/tenant-rls-grants";
@@ -260,6 +261,14 @@ async function handleGET(req: NextRequest) {
 
   if (!passwordEntryId && !teamPasswordEntryId) {
     return validationError();
+  }
+
+  // A malformed id matches no row; answer like a well-formed nonexistent id.
+  if (
+    (passwordEntryId && !UUID_RE.test(passwordEntryId)) ||
+    (teamPasswordEntryId && !UUID_RE.test(teamPasswordEntryId))
+  ) {
+    return NextResponse.json({ items: [] });
   }
 
   const where: Record<string, unknown> = {

@@ -180,7 +180,8 @@ describe("API_ERROR structural invariants", () => {
     // 215 = 210 + SA_TEAM_MANAGEMENT_DISABLED + SA_TEAM_KEY_REQUIRED +
     // SA_TENANT_FOOTPRINT + SA_TENANT_DEACTIVATED + SA_STATE_CHANGED
     // (team-admin-service-accounts C3/C5/C6).
-    expect(Object.keys(API_ERROR).length).toBe(215);
+    // 214 = 215 - INVALID_SESSION (malformed route ids answer 404 from withRequestLog).
+    expect(Object.keys(API_ERROR).length).toBe(214);
   });
 });
 

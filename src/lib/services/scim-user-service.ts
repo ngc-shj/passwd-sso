@@ -25,6 +25,7 @@ import { endCreatorFootholdsInTx } from "@/lib/tenant/departure-footholds";
 import { withMemberDepartureMark } from "@/lib/team/member-departure-mark";
 import type { AuditAction } from "@prisma/client";
 import { AUDIT_ACTION } from "@/lib/constants";
+import { UUID_RE } from "@/lib/constants/app";
 import { userToScimUser, type ScimUserInput, type ScimUserResource } from "@/lib/scim/serializers";
 import { isScimExternalMappingUniqueViolation } from "@/lib/scim/prisma-error";
 import type { UserPatchResult } from "@/lib/scim/patch-parser";
@@ -137,11 +138,14 @@ export async function resolveUserId(
 ): Promise<string | null> {
   if (scimId.length > 255) return null;
 
-  const member = await db.tenantMember.findUnique({
-    where: { tenantId_userId: { tenantId, userId: scimId } },
-    select: { userId: true },
-  });
-  if (member) return member.userId;
+  // userId is a uuid column: a non-uuid value can only be an externalId.
+  if (UUID_RE.test(scimId)) {
+    const member = await db.tenantMember.findUnique({
+      where: { tenantId_userId: { tenantId, userId: scimId } },
+      select: { userId: true },
+    });
+    if (member) return member.userId;
+  }
 
   const mapping = await db.scimExternalMapping.findFirst({
     where: {

@@ -111,11 +111,6 @@ describe("DELETE /api/teams/[teamId]/passwords/[id]/sa-grants/[grantId]", () => 
     expect(mockWithTeamTenantRls).not.toHaveBeenCalled();
   });
 
-  it("returns 404 for non-uuid ids without a lookup", async () => {
-    expect((await del("nope")).status).toBe(404);
-    expect(mockWithTeamTenantRls).not.toHaveBeenCalled();
-  });
-
   it("returns 404 and writes nothing for a grant that is not this entry's, this team's or this tenant's", async () => {
     txMock.serviceAccountEntryGrant.findFirst.mockResolvedValue(null);
     expect((await del()).status).toBe(404);

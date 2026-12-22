@@ -160,17 +160,6 @@ describe("POST /api/teams/[teamId]/members/[memberId]/approve", () => {
     expect(tx.teamMember.updateMany).not.toHaveBeenCalled();
   });
 
-  it("returns 404 for a malformed memberId (not a uuid)", async () => {
-    const res = await POST(
-      createRequest("POST", `http://localhost:3000/api/teams/${TEAM_ID}/members/not-a-uuid/approve`, {
-        body: { expectedRole: TEAM_ROLE.MEMBER },
-      }),
-      createParams({ teamId: TEAM_ID, memberId: "not-a-uuid" }),
-    );
-    expect(res.status).toBe(404);
-    expect(mockPrismaTeamMember.findUnique).not.toHaveBeenCalled();
-  });
-
   it("returns 400 for an invalid body (expectedRole: OWNER)", async () => {
     const res = await approve({ expectedRole: TEAM_ROLE.OWNER });
     expect(res.status).toBe(400);

@@ -8,7 +8,7 @@ import { withTenantRls } from "@/lib/tenant-rls";
 import { withRequestLog } from "@/lib/http/with-request-log";
 import { parseBody } from "@/lib/http/parse-body";
 import { API_ERROR } from "@/lib/http/api-error-codes";
-import { errorResponseWithMessage, handleAuthError, notFound, rateLimited, unauthorized } from "@/lib/http/api-response";
+import { errorResponseWithMessage, handleAuthError, rateLimited, unauthorized } from "@/lib/http/api-response";
 import { requireRecentCurrentAuthMethod } from "@/lib/auth/session/recent-current-auth-method";
 import { saPublicKeyLimiter } from "@/lib/security/rate-limiters";
 import {
@@ -45,8 +45,6 @@ async function handlePUT(req: NextRequest, { params }: RouteContext) {
   const resolved = await resolveTeamServiceAccountScope(session.user.id, teamId);
   if (resolved instanceof NextResponse) return resolved;
   const { actorUserId, scope } = resolved;
-
-  if (!z.string().uuid().safeParse(saId).success) return notFound();
 
   // @stepup id:team-sa-public-key-put method:PUT
   const stepUpError = await requireRecentCurrentAuthMethod(req, actorUserId);
@@ -101,8 +99,6 @@ async function handleDELETE(req: NextRequest, { params }: RouteContext) {
   const resolved = await resolveTeamServiceAccountScope(session.user.id, teamId);
   if (resolved instanceof NextResponse) return resolved;
   const { actorUserId, scope } = resolved;
-
-  if (!z.string().uuid().safeParse(saId).success) return notFound();
 
   // @stepup id:team-sa-public-key-delete method:DELETE
   const stepUpError = await requireRecentCurrentAuthMethod(req, actorUserId);

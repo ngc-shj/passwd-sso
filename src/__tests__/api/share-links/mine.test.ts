@@ -57,6 +57,8 @@ vi.mock("@/lib/tenant-rls", async (importOriginal) => ({
 
 import { GET } from "@/app/api/share-links/mine/route";
 
+const TEAM_ID = "5b9e7c14-2d3f-4a60-8c71-92a0b1c2d3e4";
+
 function makeShare(overrides: Record<string, unknown> = {}) {
   return {
     id: "share-1",
@@ -302,15 +304,15 @@ describe("GET /api/share-links/mine", () => {
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockFindMany.mockResolvedValue([]);
 
-    const req = createRequest("GET", "http://localhost/api/share-links/mine?team=team-1");
+    const req = createRequest("GET", `http://localhost/api/share-links/mine?team=${TEAM_ID}`);
     await GET(req as never);
 
     // With the request, so the team's IP restriction applies.
-    expect(mockRequireTeamMember).toHaveBeenCalledWith(DEFAULT_SESSION.user.id, "team-1", expect.anything());
+    expect(mockRequireTeamMember).toHaveBeenCalledWith(DEFAULT_SESSION.user.id, TEAM_ID, expect.anything());
     expect(mockFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          teamPasswordEntry: { teamId: "team-1" },
+          teamPasswordEntry: { teamId: TEAM_ID },
         }),
       })
     );
@@ -328,7 +330,7 @@ describe("GET /api/share-links/mine", () => {
     const { TeamAuthError } = await import("@/lib/auth/access/team-auth");
     mockRequireTeamMember.mockRejectedValue(new TeamAuthError("FORBIDDEN", 403));
 
-    const req = createRequest("GET", "http://localhost/api/share-links/mine?team=team-1");
+    const req = createRequest("GET", `http://localhost/api/share-links/mine?team=${TEAM_ID}`);
     const res = await GET(req as never);
     const { status, json } = await parseResponse(res);
 
@@ -342,13 +344,13 @@ describe("GET /api/share-links/mine", () => {
     mockRequireTeamMember.mockResolvedValue({ id: "member-1", role: TEAM_ROLE.VIEWER });
     mockFindMany.mockResolvedValue([]);
 
-    const req = createRequest("GET", "http://localhost/api/share-links/mine?team=team-1");
+    const req = createRequest("GET", `http://localhost/api/share-links/mine?team=${TEAM_ID}`);
     await GET(req as never);
 
     expect(mockFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          teamPasswordEntry: { teamId: "team-1" },
+          teamPasswordEntry: { teamId: TEAM_ID },
           createdById: DEFAULT_SESSION.user.id,
         }),
       })
@@ -360,13 +362,13 @@ describe("GET /api/share-links/mine", () => {
     mockRequireTeamMember.mockResolvedValue({ id: "member-1", role: TEAM_ROLE.MEMBER });
     mockFindMany.mockResolvedValue([]);
 
-    const req = createRequest("GET", "http://localhost/api/share-links/mine?team=team-1");
+    const req = createRequest("GET", `http://localhost/api/share-links/mine?team=${TEAM_ID}`);
     await GET(req as never);
 
     expect(mockFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          teamPasswordEntry: { teamId: "team-1" },
+          teamPasswordEntry: { teamId: TEAM_ID },
         }),
       })
     );
@@ -384,13 +386,13 @@ describe("GET /api/share-links/mine", () => {
     mockRequireTeamMember.mockResolvedValue({ id: "member-1", role: TEAM_ROLE.OWNER });
     mockFindMany.mockResolvedValue([]);
 
-    const req = createRequest("GET", "http://localhost/api/share-links/mine?team=team-1");
+    const req = createRequest("GET", `http://localhost/api/share-links/mine?team=${TEAM_ID}`);
     await GET(req as never);
 
     expect(mockFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          teamPasswordEntry: { teamId: "team-1" },
+          teamPasswordEntry: { teamId: TEAM_ID },
         }),
       })
     );
@@ -448,7 +450,7 @@ describe("GET /api/share-links/mine", () => {
 
     const req = createRequest(
       "GET",
-      "http://localhost/api/share-links/mine?team=team-1&shareType=send"
+      `http://localhost/api/share-links/mine?team=${TEAM_ID}&shareType=send`
     );
     const res = await GET(req as never);
     const { status, json } = await parseResponse(res);

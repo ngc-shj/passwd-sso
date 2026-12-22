@@ -68,6 +68,9 @@ import { GET as GET_DOWNLOAD } from "@/app/api/tenant/audit-logs/download/route"
 import { TenantAuthError } from "@/lib/auth/access/tenant-auth";
 import { parseLocalDate } from "@/lib/format/format-datetime";
 
+const TEAM_ID = "5b9e7c14-2d3f-4a60-8c71-92a0b1c2d3e4";
+const FOREIGN_TEAM_ID = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
+
 function makeLog(overrides: Record<string, unknown> = {}) {
   return {
     id: "log-1",
@@ -186,6 +189,55 @@ describe("GET /api/tenant/audit-logs", () => {
         }),
       }),
     );
+  });
+
+  describe("teamId filter", () => {
+    beforeEach(() => {
+      mockAuth.mockResolvedValue(DEFAULT_SESSION);
+      mockRequireTenantPermission.mockResolvedValue({ tenantId: "tenant1" });
+      mockAuditLogFindMany.mockResolvedValue([]);
+    });
+
+    it("passes a well-formed team id through to the tenant-scoped team lookup", async () => {
+      mockTeamFindFirst.mockResolvedValue({ id: TEAM_ID });
+      const res = await GET(
+        createRequest("GET", "http://localhost/api/tenant/audit-logs", {
+          searchParams: { scope: "TEAM", teamId: TEAM_ID },
+        }),
+      );
+
+      expect(res.status).toBe(200);
+      expect(mockTeamFindFirst).toHaveBeenCalledWith({
+        where: { id: TEAM_ID, tenantId: "tenant1" },
+        select: { id: true },
+      });
+    });
+
+    it("returns 400 for a well-formed team id outside the tenant without a log query", async () => {
+      mockTeamFindFirst.mockResolvedValue(null);
+      const res = await GET(
+        createRequest("GET", "http://localhost/api/tenant/audit-logs", {
+          searchParams: { teamId: FOREIGN_TEAM_ID },
+        }),
+      );
+
+      expect(res.status).toBe(400);
+      expect(mockAuditLogFindMany).not.toHaveBeenCalled();
+    });
+
+    it("returns 400 for a non-uuid teamId without a team lookup or log query", async () => {
+      const res = await GET(
+        createRequest("GET", "http://localhost/api/tenant/audit-logs", {
+          searchParams: { teamId: "not-a-uuid" },
+        }),
+      );
+      const { status, json } = await parseResponse(res);
+
+      expect(status).toBe(400);
+      expect(json.details).toEqual(expect.objectContaining({ teamId: expect.anything() }));
+      expect(mockTeamFindFirst).not.toHaveBeenCalled();
+      expect(mockAuditLogFindMany).not.toHaveBeenCalled();
+    });
   });
 
   describe("userId actor filter", () => {
@@ -437,9 +489,9 @@ describe("GET /api/tenant/audit-logs/download", () => {
     });
 
     it("records no teamId under TENANT scope, where the team is not applied", async () => {
-      mockTeamFindFirst.mockResolvedValue({ id: "team-1" });
+      mockTeamFindFirst.mockResolvedValue({ id: TEAM_ID });
 
-      await download({ scope: "TENANT", teamId: "team-1" });
+      await download({ scope: "TENANT", teamId: TEAM_ID });
 
       expect(mockAuditLogFindMany.mock.calls[0][0].where.teamId).toBeUndefined();
       expect(mockLogAudit).toHaveBeenCalledWith(
@@ -456,32 +508,41 @@ describe("GET /api/tenant/audit-logs/download", () => {
     });
 
     it("honours scope and teamId and records them", async () => {
-      mockTeamFindFirst.mockResolvedValue({ id: "team-1" });
+      mockTeamFindFirst.mockResolvedValue({ id: TEAM_ID });
 
-      const res = await download({ scope: "TEAM", teamId: "team-1" });
+      const res = await download({ scope: "TEAM", teamId: TEAM_ID });
 
       expect(res.status).toBe(200);
       expect(mockTeamFindFirst).toHaveBeenCalledWith({
-        where: { id: "team-1", tenantId: "tenant1" },
+        where: { id: TEAM_ID, tenantId: "tenant1" },
         select: { id: true },
       });
       expect(mockAuditLogFindMany.mock.calls[0][0].where).toMatchObject({
         scope: "TEAM",
-        teamId: "team-1",
+        teamId: TEAM_ID,
       });
       expect(mockLogAudit).toHaveBeenCalledWith(
         expect.objectContaining({
-          metadata: { format: "jsonl", ...RANGE, scope: "TEAM", teamId: "team-1" },
+          metadata: { format: "jsonl", ...RANGE, scope: "TEAM", teamId: TEAM_ID },
         }),
       );
     });
 
-    it("returns 400 for a team outside the tenant with no log query and no audit row", async () => {
+    it("returns 400 for a well-formed team id outside the tenant with no log query and no audit row", async () => {
       mockTeamFindFirst.mockResolvedValue(null);
 
-      const res = await download({ teamId: "foreign-team" });
+      const res = await download({ teamId: FOREIGN_TEAM_ID });
 
       expect(res.status).toBe(400);
+      expect(mockAuditLogFindMany).not.toHaveBeenCalled();
+      expect(mockLogAudit).not.toHaveBeenCalled();
+    });
+
+    it("returns 400 for a non-uuid teamId with no team lookup, log query or audit row", async () => {
+      const res = await download({ teamId: "not-a-uuid" });
+
+      expect(res.status).toBe(400);
+      expect(mockTeamFindFirst).not.toHaveBeenCalled();
       expect(mockAuditLogFindMany).not.toHaveBeenCalled();
       expect(mockLogAudit).not.toHaveBeenCalled();
     });

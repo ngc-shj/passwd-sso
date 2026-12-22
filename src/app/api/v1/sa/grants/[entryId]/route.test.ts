@@ -149,13 +149,6 @@ describe("GET /api/v1/sa/grants/[entryId]", () => {
       expectNoStore(res);
       expectNothingTouched();
     });
-
-    it("answers 404 for a non-uuid entry id without a lookup", async () => {
-      const res = await get("nope");
-      expect(res.status).toBe(404);
-      expectNoStore(res);
-      expectNothingTouched();
-    });
   });
 
   describe("live grant", () => {

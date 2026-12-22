@@ -2,6 +2,7 @@
 // cannot drift apart on what a filter selects.
 
 import { AUDIT_SCOPE } from "@/lib/constants";
+import { UUID_RE } from "@/lib/constants/app";
 import type { ACTOR_TYPE } from "@/lib/constants/audit/audit";
 import type { Prisma } from "@prisma/client";
 
@@ -63,6 +64,8 @@ export async function validateTenantAuditTeam(
   teamId: string | null,
 ): Promise<boolean> {
   if (!teamId) return true;
+  // A malformed id is no team of this tenant; skip the lookup a uuid column would reject.
+  if (!UUID_RE.test(teamId)) return false;
   const team = await tx.team.findFirst({
     where: { id: teamId, tenantId },
     select: { id: true },
