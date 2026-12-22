@@ -167,6 +167,9 @@ const SCIM_TOKEN_DATA = {
   data: { tokenId: "t1", tenantId: "tenant-1", createdById: "u1", auditUserId: "u1", actorType: "HUMAN" as const },
 };
 
+// A SCIM path id naming a member is a uuid: resolveUserId reads the membership only for one.
+const USER_PATH_ID = "11111111-1111-4111-8111-111111111111";
+
 function makeParams(id: string) {
   return { params: Promise.resolve({ id }) };
 }
@@ -226,7 +229,7 @@ describe("GET /api/scim/v2/Users/[id]", () => {
       });
     mockScimExternalMapping.findFirst.mockResolvedValue(null);
 
-    const res = await GET(makeReq(), makeParams("user-1"));
+    const res = await GET(makeReq(), makeParams(USER_PATH_ID));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.userName).toBe("u@example.com");
@@ -240,7 +243,7 @@ describe("GET /api/scim/v2/Users/[id]", () => {
     mockScimExternalMapping.findFirst.mockResolvedValue(null);
     mockGuardUser.findMany.mockResolvedValue([{ id: "user-1", email: "moved@example.com", name: "Moved", image: null }]);
 
-    const res = await GET(makeReq(), makeParams("user-1"));
+    const res = await GET(makeReq(), makeParams(USER_PATH_ID));
     expect(res.status).toBe(200);
     expect((await res.json()).userName).toBe("moved@example.com");
     const snapshotRead = mockTenantMember.findUnique.mock.calls[1][0];
@@ -269,19 +272,19 @@ describe("GET /api/scim/v2/Users/[id]", () => {
         deactivatedAt: null,
       });
 
-    const res = await GET(makeReq(), makeParams("user-1"));
+    const res = await GET(makeReq(), makeParams(USER_PATH_ID));
     expect(res.status).toBe(404);
   });
 
   it("returns 401 when SCIM token validation fails", async () => {
     mockValidateScimToken.mockResolvedValue({ ok: false, error: "SCIM_TOKEN_INVALID" });
-    const res = await GET(makeReq(), makeParams("user-1"));
+    const res = await GET(makeReq(), makeParams(USER_PATH_ID));
     expect(res.status).toBe(401);
   });
 
   it("returns 429 when GET is rate limited", async () => {
     mockCheckScimRateLimit.mockResolvedValue({ allowed: false, retryAfterMs: 1000 });
-    const res = await GET(makeReq(), makeParams("user-1"));
+    const res = await GET(makeReq(), makeParams(USER_PATH_ID));
     expect(res.status).toBe(429);
   });
 });
@@ -344,7 +347,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
           active: false,
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(200);
@@ -375,7 +378,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
           active: true,
         },
       }) as never,
-      { params: Promise.resolve({ id: "user-1" }) },
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(409);
@@ -403,7 +406,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
         method: "PUT",
         body: { schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"], userName: "u@example.com", active: true },
       }) as never,
-      { params: Promise.resolve({ id: "user-1" }) },
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(409);
@@ -453,7 +456,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
           active: true,
         },
       }) as never,
-      { params: Promise.resolve({ id: "user-1" }) },
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(200);
@@ -491,7 +494,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
           active: true,
         },
       }) as never,
-      { params: Promise.resolve({ id: "user-1" }) },
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(200);
@@ -535,7 +538,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
           active: false,
         },
       }) as never,
-      { params: Promise.resolve({ id: "user-1" }) },
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(200);
@@ -556,7 +559,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
           active: false,
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(403);
@@ -596,7 +599,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
           externalId: "ext-1",
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(409);
@@ -638,7 +641,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
           externalId: "ext-new",
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(200);
@@ -657,7 +660,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
       headers: { "content-type": "application/json" },
     });
 
-    const res = await PUT(req, makeParams("user-1"));
+    const res = await PUT(req, makeParams(USER_PATH_ID));
     expect(res!.status).toBe(400);
   });
 
@@ -695,7 +698,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
           active: true,
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(200);
@@ -723,7 +726,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
           schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
     expect(res!.status).toBe(400);
   });
@@ -755,7 +758,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
           userName: "u@example.com",
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
     expect(res!.status).toBe(429);
   });
@@ -793,7 +796,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
           externalId: "ext-1",
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(409);
@@ -814,7 +817,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
 
     const res = await PUT(
       makeReq({ method: "PUT", body: { schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"], userName: "u@example.com", active: false } }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(200);
@@ -839,7 +842,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
 
     const res = await PUT(
       makeReq({ method: "PUT", body: { schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"], userName: "u@example.com", active: false } }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(409);
@@ -870,7 +873,7 @@ describe("PUT /api/scim/v2/Users/[id]", () => {
         method: "PUT",
         body: { schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"], userName: "u@example.com", active },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
   }
 
@@ -988,7 +991,7 @@ describe("PATCH /api/scim/v2/Users/[id]", () => {
           Operations: [{ op: "remove", path: "active" }],
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
     expect(res!.status).toBe(400);
   });
@@ -1006,7 +1009,7 @@ describe("PATCH /api/scim/v2/Users/[id]", () => {
           Operations: [{ op: "replace", path: "active", value: false }],
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(403);
@@ -1032,7 +1035,7 @@ describe("PATCH /api/scim/v2/Users/[id]", () => {
           Operations: [{ op: "replace", path: "active", value: false }],
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(200);
@@ -1052,7 +1055,7 @@ describe("PATCH /api/scim/v2/Users/[id]", () => {
       headers: { "content-type": "application/json" },
     });
 
-    const res = await PATCH(req, makeParams("user-1"));
+    const res = await PATCH(req, makeParams(USER_PATH_ID));
     expect(res!.status).toBe(400);
   });
 
@@ -1090,7 +1093,7 @@ describe("PATCH /api/scim/v2/Users/[id]", () => {
           Operations: [{ op: "replace", path: "active", value: true }],
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(409);
@@ -1118,7 +1121,7 @@ describe("PATCH /api/scim/v2/Users/[id]", () => {
           Operations: [{ op: "replace", path: "active", value: true }],
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(409);
@@ -1160,7 +1163,7 @@ describe("PATCH /api/scim/v2/Users/[id]", () => {
           Operations: [{ op: "replace", path: "name.formatted", value: "Renamed" }],
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(200);
@@ -1187,7 +1190,7 @@ describe("PATCH /api/scim/v2/Users/[id]", () => {
           Operations: [{ op: "replace", path: "active", value: true }],
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
 
     expect(res!.status).toBe(200);
@@ -1205,7 +1208,7 @@ describe("PATCH /api/scim/v2/Users/[id]", () => {
         method: "PATCH",
         body: { schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"] },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
     expect(res!.status).toBe(400);
   });
@@ -1220,7 +1223,7 @@ describe("PATCH /api/scim/v2/Users/[id]", () => {
           Operations: [{ op: "replace", path: "active", value: false }],
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
     expect(res!.status).toBe(429);
   });
@@ -1245,7 +1248,7 @@ describe("PATCH /api/scim/v2/Users/[id]", () => {
           Operations: [{ op: "replace", path: "active", value: active }],
         },
       }),
-      makeParams("user-1"),
+      makeParams(USER_PATH_ID),
     );
   }
 
@@ -1335,7 +1338,7 @@ describe("DELETE /api/scim/v2/Users/[id]", () => {
       .mockResolvedValueOnce({ id: "tm1", role: "MEMBER" });
     mockTransaction.mockResolvedValue(revokedFor(["user-1"]));
 
-    const res = await DELETE(makeReq({ method: "DELETE" }), makeParams("user-1"));
+    const res = await DELETE(makeReq({ method: "DELETE" }), makeParams(USER_PATH_ID));
     expect(res!.status).toBe(204);
     // Interactive: the team lock against key rotation runs first inside it
     // (pinned in scim-user-service.test.ts).
@@ -1347,7 +1350,7 @@ describe("DELETE /api/scim/v2/Users/[id]", () => {
       .mockResolvedValueOnce({ userId: "user-1" })
       .mockResolvedValueOnce({ id: "tm1", role: "OWNER" });
 
-    const res = await DELETE(makeReq({ method: "DELETE" }), makeParams("user-1"));
+    const res = await DELETE(makeReq({ method: "DELETE" }), makeParams(USER_PATH_ID));
     expect(res!.status).toBe(403);
     expect(mockTransaction).not.toHaveBeenCalled();
   });
@@ -1363,7 +1366,7 @@ describe("DELETE /api/scim/v2/Users/[id]", () => {
       }),
     );
 
-    const res = await DELETE(makeReq({ method: "DELETE" }), makeParams("user-1"));
+    const res = await DELETE(makeReq({ method: "DELETE" }), makeParams(USER_PATH_ID));
     expect(res!.status).toBe(409);
   });
 
@@ -1377,7 +1380,7 @@ describe("DELETE /api/scim/v2/Users/[id]", () => {
 
   it("returns 429 when DELETE is rate limited", async () => {
     mockCheckScimRateLimit.mockResolvedValue({ allowed: false, retryAfterMs: 1000 });
-    const res = await DELETE(makeReq({ method: "DELETE" }), makeParams("user-1"));
+    const res = await DELETE(makeReq({ method: "DELETE" }), makeParams(USER_PATH_ID));
     expect(res!.status).toBe(429);
   });
 
@@ -1401,7 +1404,7 @@ describe("DELETE /api/scim/v2/Users/[id]", () => {
       .mockResolvedValueOnce({ id: "tm1", role: "MEMBER" });
     runDeleteTransaction();
 
-    const res = await DELETE(makeReq({ method: "DELETE" }), makeParams("user-1"));
+    const res = await DELETE(makeReq({ method: "DELETE" }), makeParams(USER_PATH_ID));
 
     expect(res!.status).toBe(204);
     expect(mockRevokeUserAuthArtifactsInTx).toHaveBeenCalledWith(expect.anything(), "user-1", {
@@ -1439,7 +1442,7 @@ describe("DELETE /api/scim/v2/Users/[id]", () => {
     runDeleteTransaction();
     mockRevokeUserAuthArtifactsInTx.mockRejectedValueOnce(new Error("revocation failed"));
 
-    await expect(DELETE(makeReq({ method: "DELETE" }), makeParams("user-1"))).rejects.toThrow("revocation failed");
+    await expect(DELETE(makeReq({ method: "DELETE" }), makeParams(USER_PATH_ID))).rejects.toThrow("revocation failed");
     expect(mockTenantMember.delete).toHaveBeenCalled();
     expect(mockLogAudit).not.toHaveBeenCalled();
     expect(mockTombstoneRevokedSessions).not.toHaveBeenCalled();
@@ -1453,7 +1456,7 @@ describe("DELETE /api/scim/v2/Users/[id]", () => {
     runDeleteTransaction();
     mockRevokeUserAuthArtifactsInTx.mockRejectedValueOnce(new UserAuthLockTimeoutError());
 
-    const res = await DELETE(makeReq({ method: "DELETE" }), makeParams("user-1"));
+    const res = await DELETE(makeReq({ method: "DELETE" }), makeParams(USER_PATH_ID));
 
     expect(res!.status).toBe(409);
     expect((await res!.json()).detail).toBe("The user's sign-in state is being changed; retry later");
@@ -1468,7 +1471,7 @@ describe("DELETE /api/scim/v2/Users/[id]", () => {
     mockTransaction.mockResolvedValue(revokedFor(["user-1"]));
     mockGuardUser.findUnique.mockResolvedValue({ email: "moved@example.com", name: "Moved", locale: null });
 
-    await DELETE(makeReq({ method: "DELETE" }), makeParams("user-1"));
+    await DELETE(makeReq({ method: "DELETE" }), makeParams(USER_PATH_ID));
 
     expect(mockTenantMember.findUnique.mock.calls[1][0].select).toEqual({ id: true, role: true });
     expect(mockLogAudit).toHaveBeenCalledWith(
@@ -1486,7 +1489,7 @@ describe("DELETE /api/scim/v2/Users/[id]", () => {
     mockTransaction.mockResolvedValue(revokedFor(["user-1"]));
     mockGuardUser.findUnique.mockRejectedValue(new Error("bypass unavailable"));
 
-    const res = await DELETE(makeReq({ method: "DELETE" }), makeParams("user-1"));
+    const res = await DELETE(makeReq({ method: "DELETE" }), makeParams(USER_PATH_ID));
 
     expect(res!.status).toBe(204);
     expect(mockLogAudit).toHaveBeenCalledWith(
@@ -1499,5 +1502,63 @@ describe("DELETE /api/scim/v2/Users/[id]", () => {
       expect.objectContaining({ tenantId: "tenant-1", userId: "user-1" }),
       "scim.delete-contact-read-failed",
     );
+  });
+});
+
+// The wrapper is mocked in unit tests, so these exercise the route's own check:
+// Postgres refuses a NUL byte in a text parameter, which would answer 500.
+describe("Users/[id] with a NUL byte in the id", () => {
+  const NUL_ID = "a\u0000b";
+  const writeBody = { schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"], userName: "u@example.com", active: true };
+  const patchBody = {
+    schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+    Operations: [{ op: "replace", path: "active", value: false }],
+  };
+  const handlers = [
+    ["GET", GET, undefined],
+    ["PUT", PUT, writeBody],
+    ["PATCH", PATCH, patchBody],
+    ["DELETE", DELETE, undefined],
+  ] as const;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockTenantMember.findUnique.mockReset();
+    mockScimExternalMapping.findFirst.mockReset();
+    vi.stubEnv("AUTH_URL", "http://localhost:3000");
+    mockValidateScimToken.mockResolvedValue(SCIM_TOKEN_DATA);
+    mockCheckScimRateLimit.mockResolvedValue({ allowed: true });
+    mockScimExternalMapping.findFirst.mockResolvedValue(null);
+    mockGuardMapping.findFirst.mockResolvedValue(null);
+  });
+
+  it.each(handlers)("answers SCIM 404 on %s without any lookup", async (method, handler, body) => {
+    const res = await handler(makeReq({ method, body }) as never, makeParams(NUL_ID));
+
+    expect(res.status).toBe(404);
+    expect((await res.json()).schemas).toEqual(["urn:ietf:params:scim:api:messages:2.0:Error"]);
+    expect(mockTenantMember.findUnique).not.toHaveBeenCalled();
+    expect(mockScimExternalMapping.findFirst).not.toHaveBeenCalled();
+    expect(mockGuardMember.findUnique).not.toHaveBeenCalled();
+    expect(mockGuardMapping.findFirst).not.toHaveBeenCalled();
+    expect(mockWithTenantRls).not.toHaveBeenCalled();
+    expect(mockWithBypassRls).not.toHaveBeenCalled();
+    expect(mockLogAudit).not.toHaveBeenCalled();
+  });
+
+  it.each(handlers)("answers 401 on %s when the token is invalid", async (method, handler, body) => {
+    mockValidateScimToken.mockResolvedValue({ ok: false, error: "SCIM_TOKEN_INVALID" });
+
+    const res = await handler(makeReq({ method, body }) as never, makeParams(NUL_ID));
+
+    expect(res.status).toBe(401);
+  });
+
+  it.each(handlers)("lets a non-NUL non-uuid id on %s reach the mapping lookup", async (method, handler, body) => {
+    const res = await handler(makeReq({ method, body }) as never, makeParams("ext-1"));
+
+    expect(res.status).toBe(404);
+    expect(mockTenantMember.findUnique).not.toHaveBeenCalled();
+    expect(mockScimExternalMapping.findFirst.mock.calls.length + mockGuardMapping.findFirst.mock.calls.length).toBeGreaterThan(0);
   });
 });

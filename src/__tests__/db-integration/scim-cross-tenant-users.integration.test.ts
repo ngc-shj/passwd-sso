@@ -46,7 +46,7 @@ vi.mock("@/lib/scim/with-scim-auth", async () => {
 });
 
 import { GET, POST } from "@/app/api/scim/v2/Users/route";
-import { PATCH } from "@/app/api/scim/v2/Users/[id]/route";
+import { GET as getScimUser, PATCH } from "@/app/api/scim/v2/Users/[id]/route";
 import { GET as getScimGroup } from "@/app/api/scim/v2/Groups/[id]/route";
 import { prisma } from "@/lib/prisma";
 
@@ -99,6 +99,12 @@ describe("SCIM — users filed under another tenant (real DB)", () => {
         body: JSON.stringify({ schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"], userName }),
       }),
     );
+  }
+
+  function scimGetUser(id: string) {
+    return getScimUser(new NextRequest(`${BASE_URL}/Users/${encodeURIComponent(id)}`), {
+      params: Promise.resolve({ id }),
+    });
   }
 
   function scimReactivate(userId: string) {
@@ -312,5 +318,59 @@ describe("SCIM — users filed under another tenant (real DB)", () => {
     // The allow side: the address in another case, and a literal prefix, still match.
     expect(await total(`userName eq "${email.toUpperCase()}"`)).toBe(1);
     expect(await total(`userName sw "${email.slice(0, 3)}"`)).toBe(1);
+  });
+
+  // The wrapper is not mocked here: a non-uuid id reaches the handler only
+  // because the route names `id` in nonUuidParams. Red on the previous
+  // resolveUserId: the member lookup cast the id to a uuid and answered 500.
+  describe("a non-uuid SCIM id", () => {
+    async function mapUser(externalId: string, internalId: string) {
+      await asSuperuser((tx) =>
+        tx.$executeRawUnsafe(
+          `INSERT INTO scim_external_mappings (id, tenant_id, external_id, resource_type, internal_id, created_at, updated_at)
+           VALUES ($1::uuid, $2::uuid, $3, 'User', $4, now(), now())`,
+          randomUUID(),
+          here,
+          externalId,
+          internalId,
+        ),
+      );
+    }
+
+    it("resolves through the external mapping to the mapped user", async () => {
+      const member = await ctx.createUser(here);
+      const externalId = `ext-${randomUUID().slice(0, 8)}`;
+      await mapUser(externalId, member);
+
+      const res = await scimGetUser(externalId);
+
+      expect(res.status).toBe(200);
+      expect((await res.json()).id).toBe(member);
+    });
+
+    it("answers SCIM 404 when nothing is mapped to it", async () => {
+      const res = await scimGetUser(`ext-${randomUUID().slice(0, 8)}`);
+
+      expect(res.status).toBe(404);
+      expect((await res.json()).schemas).toEqual(["urn:ietf:params:scim:api:messages:2.0:Error"]);
+    });
+
+    it("still resolves a uuid-shaped id to the member", async () => {
+      const member = await ctx.createUser(here);
+
+      const res = await scimGetUser(member);
+
+      expect(res.status).toBe(200);
+      expect((await res.json()).id).toBe(member);
+    });
+
+    it("answers SCIM 404 for a Groups id holding a NUL byte", async () => {
+      const res = await getScimGroup(new NextRequest(`${BASE_URL}/Groups/a%00b`), {
+        params: Promise.resolve({ id: "a\u0000b" }),
+      });
+
+      expect(res.status).toBe(404);
+      expect((await res.json()).schemas).toEqual(["urn:ietf:params:scim:api:messages:2.0:Error"]);
+    });
   });
 });

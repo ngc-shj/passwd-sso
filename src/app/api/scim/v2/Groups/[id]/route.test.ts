@@ -1076,3 +1076,59 @@ describe("DELETE /api/scim/v2/Groups/[id]", () => {
     expect(res.status).toBe(429);
   });
 });
+
+// The wrapper is mocked in unit tests, so these exercise the route's own check:
+// Postgres refuses a NUL byte in a text parameter, which would answer 500.
+describe("Groups/[id] with a NUL byte in the id", () => {
+  const NUL_ID = "a\u0000b";
+  const putBody = {
+    schemas: ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+    displayName: "core:ADMIN",
+    members: [{ value: USER_1 }],
+  };
+  const patchBody = {
+    schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+    Operations: [{ op: "add", path: "members", value: [{ value: USER_1 }] }],
+  };
+  const handlers = [
+    ["GET", GET, undefined],
+    ["PUT", PUT, putBody],
+    ["PATCH", PATCH, patchBody],
+  ] as const;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockScimGroupMapping.findUnique.mockReset();
+    mockTenantMember.findUnique.mockReset();
+    vi.stubEnv("AUTH_URL", "http://localhost:3000");
+    mockValidateScimToken.mockResolvedValue(SCIM_TOKEN_DATA);
+    mockCheckScimRateLimit.mockResolvedValue({ allowed: true });
+    mockScimGroupMapping.findUnique.mockResolvedValue(null);
+  });
+
+  it.each(handlers)("answers SCIM 404 on %s without any lookup", async (method, handler, body) => {
+    const res = await handler(makeReq({ method, body }) as never, makeParams(NUL_ID));
+
+    expect(res.status).toBe(404);
+    expect((await res.json()).schemas).toEqual(["urn:ietf:params:scim:api:messages:2.0:Error"]);
+    expect(mockScimGroupMapping.findUnique).not.toHaveBeenCalled();
+    expect(mockTenantMember.findUnique).not.toHaveBeenCalled();
+    expect(mockWithTenantRls).not.toHaveBeenCalled();
+    expect(mockLogAudit).not.toHaveBeenCalled();
+  });
+
+  it.each(handlers)("answers 401 on %s when the token is invalid", async (method, handler, body) => {
+    mockValidateScimToken.mockResolvedValue({ ok: false, error: "SCIM_TOKEN_INVALID" });
+
+    const res = await handler(makeReq({ method, body }) as never, makeParams(NUL_ID));
+
+    expect(res.status).toBe(401);
+  });
+
+  it.each(handlers)("lets a non-NUL non-uuid id on %s reach the mapping lookup", async (method, handler, body) => {
+    const res = await handler(makeReq({ method, body }) as never, makeParams("grp-1"));
+
+    expect(res.status).toBe(404);
+    expect(mockScimGroupMapping.findUnique).toHaveBeenCalled();
+  });
+});

@@ -13,6 +13,7 @@ import { withTenantRls } from "@/lib/tenant-rls";
 import { withRequestLog } from "@/lib/http/with-request-log";
 import { scimParseBody } from "@/lib/scim/parse-body";
 import { authorizeScim } from "@/lib/scim/with-scim-auth";
+import { hasNulByte } from "@/lib/scim/path-id";
 import {
   fetchScimGroup,
   replaceScimGroup,
@@ -139,6 +140,7 @@ async function handleGET(req: NextRequest, { params }: Params) {
   const { tenantId } = auth.data;
 
   const { id } = await params;
+  if (hasNulByte(id)) return scimError(404, "Group not found");
 
   return withTenantRls(prisma, tenantId, async (tx) => {
     const resource = await fetchScimGroup(tenantId, id, getScimBaseUrl(), tx);
@@ -159,6 +161,7 @@ async function handlePUT(req: NextRequest, { params }: Params): Promise<Response
   if (!bodyResult.ok) return bodyResult.response;
 
   const { id } = await params;
+  if (hasNulByte(id)) return scimError(404, "Group not found");
 
   let serviceResult: Awaited<ReturnType<typeof replaceScimGroup>>;
   try {
@@ -240,6 +243,7 @@ async function handlePATCH(req: NextRequest, { params }: Params): Promise<Respon
   }
 
   const { id } = await params;
+  if (hasNulByte(id)) return scimError(404, "Group not found");
 
   let serviceResult: Awaited<ReturnType<typeof patchScimGroup>>;
   try {
@@ -303,7 +307,7 @@ async function handleDELETE(req: NextRequest, { params }: Params): Promise<Respo
   return scimError(405, "Role-based groups cannot be deleted");
 }
 
-export const GET = withRequestLog(handleGET);
-export const PUT = withRequestLog(handlePUT);
-export const PATCH = withRequestLog(handlePATCH);
-export const DELETE = withRequestLog(handleDELETE);
+export const GET = withRequestLog(handleGET, { nonUuidParams: ["id"] });
+export const PUT = withRequestLog(handlePUT, { nonUuidParams: ["id"] });
+export const PATCH = withRequestLog(handlePATCH, { nonUuidParams: ["id"] });
+export const DELETE = withRequestLog(handleDELETE, { nonUuidParams: ["id"] });
