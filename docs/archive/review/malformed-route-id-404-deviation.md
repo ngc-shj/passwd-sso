@@ -23,3 +23,7 @@
 - Found by T2's allow pair: `withTeamTenantRls` throws `TENANT_NOT_RESOLVED` when no team has the id, and only `teams/[teamId]` and `teams/[teamId]/policy` mapped it to 404; every other team route answered 500. This is the issue's class (an id that names nothing → 500) for the well-formed half.
 - Fix: `getTeamMembership` (`src/lib/auth/access/team-auth.ts`) answers null — "no member" — when the team does not exist, so `requireTeamMember`/`requireTeamPermission` throw their usual 404 and the C5 pages their `notFound()`. The two routes' own handlers stay: they also cover a team deleted after the membership check.
 - Tests: two `getTeamMembership` unit cases (null on `TENANT_NOT_RESOLVED`, rethrow otherwise); T2 integration case "a well-formed id that names no team" → 404. Red on base (scratch runner aliasing base `team-auth.ts`): `Error: TENANT_NOT_RESOLVED`.
+
+## Verification notes
+- Full integration suite (twice, before and after review(1)): 185/188 files pass; the 3 failing files are the audit-anchor publisher suites, failing with `28P01` because the local cluster's `passwd_anchor_publisher` password is not the tests' default `passwd_anchor_publisher_pass` (CI sets it in `ci-integration.yml`; `.env` has no `PASSWD_ANCHOR_PUBLISHER_PASSWORD`). Environment, not this branch — the branch does not touch the anchor publisher.
+- R35 Tier-1: the admin layout change requires `malformed-route-id-404-manual-test.md`; API steps executed on the dev server, browser steps left for the reviewer.

@@ -1,6 +1,6 @@
 # Code Review: malformed-route-id-404
 Date: 2026-12-22
-Review round: 1
+Review rounds: 2
 
 ## Changes from Previous Round
 Initial review (incremental on the Phase 2 self-R-check, which was clean for all three experts). Base: `origin/main` (local `main` was stale). Ollama seeds and merge unavailable; manual dedup.
@@ -47,6 +47,34 @@ N/A — no environment constraints declared in Phase 1 (VE1: none blocking). Int
 ### S1 [Minor] NUL in SCIM filter/body text values — Accepted (SC3)
 - **Anti-Deferral check**: out of scope (SC3, body/filter free text, not id lookup).
 - **Justification**: Worst case — a 500 for a SCIM request; no data exposure, no state change. Likelihood — low: only a holder of a valid SCIM token can send it, and no IdP sends NUL in identifiers. Cost to fix — rejecting NUL across every SCIM text input (filter tokenizer, user/group schemas) is a separate input-validation change across the SCIM surface, unrelated to the id-lookup class this PR closes.
-- **Orchestrator sign-off**: Recorded as SC3; filter text joins the same entry.
+- **Orchestrator sign-off**: Recorded as SC3; filter text joins the same entry. Owner: the plan's scope contract SC3 (each route's Zod body schema and the SCIM filter tokenizer); routed to the Security expert's scope.
 
 ### F2 [Minor] — no action (verified).
+
+---
+
+# Round 2
+Date: 2026-12-22
+
+## Changes from Previous Round
+review(1) commit: body `teamId` schemas require a uuid; `getTeamMembership` returns null for a non-uuid id before any lookup; SCIM per-verb mapping assertion. Status: F1 resolved, T1 resolved, S1 accepted (SC3), F2 no action.
+
+## Functionality Findings
+No findings. Every caller of `getTeamMembership` / `requireTeamMember` / `requireTeamPermission` passes a team uuid (route param, Zod-validated body, or DB row); no client sends `""` or a slug; F1 re-derivation re-run, remaining hits are text sinks; no `.passthrough()` in non-test source.
+
+## Security Findings
+No findings. R43: nothing security-relevant newly skipped (IP restriction runs only after membership; the export audit row was never written for a malformed id); every null caller denies. S1 entry format sound (owner line added).
+
+## Testing Findings
+No findings. New 400 cases and the `getTeamMembership` guard case fail without the fix (RT7) and assert no mutation (RT8); R19 sweep: no test passes a non-uuid teamId to the real team-auth module (252 unit files / 6156 tests run green).
+
+## Recurring Issue Check
+### Functionality expert
+R42 done (guard at the shared helper, body-id set re-derived) | others clean
+### Security expert
+R42 OK | R43 clean | R44/R57 OK | RS1–RS7 clean
+### Testing expert
+RT1 OK | RT7 OK | RT8 OK | RT9 OK | R19 OK
+
+## Termination
+All three experts returned No findings in Round 2. R42 class "client-supplied id → uuid column": member set expanded twice (path params → +query/pages in planning; +body teamIds in Round 1). Closed by mutation-verified guards: `src/__tests__/route-param-validation-reach.test.ts` (path params; red-proven by seven in-memory mutations, each reddening its own clause; runs in the unit suite in CI) and the `getTeamMembership` guard (team-id class at its single uuid-reading entry point; red-proven by the "not a uuid, without a lookup" case). Query filters and body ids remain per-site (C3 control class: best-effort, declared).
