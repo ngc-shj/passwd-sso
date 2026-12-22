@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { validateV1Auth } from "@/lib/auth/session/v1-auth";
 import { withRequestLog } from "@/lib/http/with-request-log";
@@ -49,8 +48,6 @@ async function handleGET(req: NextRequest, { params }: RouteContext) {
   if (blocked) return withNoStore(blocked);
 
   const { entryId } = await params;
-  if (!z.string().uuid().safeParse(entryId).success) return withNoStore(notFound());
-
   const meta = extractRequestMeta(req);
 
   let result;

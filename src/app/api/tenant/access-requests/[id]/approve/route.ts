@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { hashToken } from "@/lib/crypto/crypto-server";
@@ -55,8 +54,6 @@ async function handlePOST(req: NextRequest, { params }: Params) {
   }
 
   const { id: requestId } = await params;
-  if (!z.string().uuid().safeParse(requestId).success) return notFound();
-
   // @stepup id:access-request-approve method:POST
   const stepUpError = await requireRecentCurrentAuthMethod(req, session.user.id);
   if (stepUpError) return stepUpError;

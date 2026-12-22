@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { requireTeamPermission } from "@/lib/auth/access/team-auth";
@@ -59,10 +58,6 @@ async function handlePOST(req: NextRequest, { params }: Params) {
     userId: session.user.id,
   });
   if (blocked) return blocked;
-
-  if (!z.string().uuid().safeParse(memberId).success) {
-    return errorResponse(API_ERROR.MEMBER_NOT_FOUND);
-  }
 
   // Unlocked pre-read, just for the row's userId — the lock below needs it
   // to serialise with the target's tenant membership.

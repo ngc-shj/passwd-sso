@@ -4,7 +4,6 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { auth } from "@/auth";
 import { withRequestLog } from "@/lib/http/with-request-log";
 import { resolveUserTenantId } from "@/lib/tenant-context";
@@ -30,10 +29,6 @@ async function handleDELETE(
   }
 
   const { id: sessionId } = await params;
-  if (!z.string().uuid().safeParse(sessionId).success) {
-    return errorResponse(API_ERROR.INVALID_SESSION);
-  }
-
   const revoked = await revokeDelegationSession(userId, sessionId, tenantId);
   if (!revoked) {
     return errorResponse(API_ERROR.SESSION_NOT_FOUND);

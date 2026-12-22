@@ -654,31 +654,6 @@ describe("DELETE /api/tenant/service-accounts/[id]", () => {
   });
 });
 
-describe("tenant service account [id]: a non-uuid id", () => {
-  const BAD_ID = "not-a-uuid";
-  const url = `http://localhost/api/tenant/service-accounts/${BAD_ID}`;
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockAuth.mockResolvedValue(DEFAULT_SESSION);
-    mockRequireTenantPermission.mockResolvedValue(ACTOR);
-  });
-
-  it.each([
-    ["GET", () => GET(createRequest("GET", url), createParams({ id: BAD_ID }))],
-    ["PUT", () => PUT(createRequest("PUT", url, { body: { name: "x" } }), createParams({ id: BAD_ID }))],
-    ["DELETE", () => DELETE(createRequest("DELETE", url), createParams({ id: BAD_ID }))],
-  ])("%s answers 404 with no read, step-up or write", async (_method, call) => {
-    expect((await call()).status).toBe(404);
-    expect(mockServiceAccountFindUnique).not.toHaveBeenCalled();
-    expect(mockServiceAccountFindFirst).not.toHaveBeenCalled();
-    expect(mockRequireRecentSession).not.toHaveBeenCalled();
-    expect(mockServiceAccountUpdate).not.toHaveBeenCalled();
-    expect(mockServiceAccountDelete).not.toHaveBeenCalled();
-    expect(mockLogAudit).not.toHaveBeenCalled();
-  });
-});
-
 describe("PUT /api/tenant/service-accounts/[id]: an empty body", () => {
   beforeEach(() => {
     vi.clearAllMocks();

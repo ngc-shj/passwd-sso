@@ -62,13 +62,6 @@ describe("DELETE /api/vault/delegation/[id]", () => {
     expect(json.error).toBe("NO_TENANT");
   });
 
-  it("returns 400 for invalid UUID", async () => {
-    const res = await DELETE(makeDeleteRequest("not-a-uuid"), params("not-a-uuid"));
-    expect(res.status).toBe(400);
-    const json = await res.json();
-    expect(json.error).toBe("INVALID_SESSION");
-  });
-
   it("returns 404 when session not found or already revoked", async () => {
     mockRevokeDelegationSession.mockResolvedValue(false);
     const res = await DELETE(makeDeleteRequest(SESSION_ID), params(SESSION_ID));

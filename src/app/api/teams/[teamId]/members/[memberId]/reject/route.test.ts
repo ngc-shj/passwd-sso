@@ -151,15 +151,6 @@ describe("POST /api/teams/[teamId]/members/[memberId]/reject", () => {
     expect(tx.teamMember.deleteMany).not.toHaveBeenCalled();
   });
 
-  it("returns 404 for a malformed memberId (not a uuid)", async () => {
-    const res = await POST(
-      createRequest("POST", `http://localhost:3000/api/teams/${TEAM_ID}/members/not-a-uuid/reject`),
-      createParams({ teamId: TEAM_ID, memberId: "not-a-uuid" }),
-    );
-    expect(res.status).toBe(404);
-    expect(mockPrismaTeamMember.findUnique).not.toHaveBeenCalled();
-  });
-
   it("returns 404 when the pre-read target is absent", async () => {
     mockPrismaTeamMember.findUnique.mockResolvedValue(null);
     expect((await reject()).status).toBe(404);

@@ -166,7 +166,6 @@
   "delegationStoreFailed": "Failed to store delegation entries.",
   "delegationEntriesNotFound": "Some entries not found or not accessible.",
   "noTenant": "No tenant membership found.",
-  "invalidSession": "Invalid session ID.",
   "internalError": "An internal error occurred.",
   "authenticationFailed": "Authentication failed. Please try signing in again.",
   "syncFailed": "Directory sync failed. Please check the logs and retry.",

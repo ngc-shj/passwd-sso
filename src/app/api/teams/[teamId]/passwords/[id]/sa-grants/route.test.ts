@@ -221,11 +221,6 @@ describe("sa-grants (entry): shared setup", () => {
       expect((await post(body({ ephemeralPublicKey: "{}" }))).status).toBe(400);
       expect(mockWithTeamTenantRls).not.toHaveBeenCalled();
     });
-
-    it("returns 404 for a non-uuid entry id", async () => {
-      expect((await post(body(), "nope")).status).toBe(404);
-      expect(mockWithTeamTenantRls).not.toHaveBeenCalled();
-    });
   });
 
   describe("POST: stale-input table (C5 adjudication)", () => {

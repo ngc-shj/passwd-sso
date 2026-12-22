@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { logAuditAsync, tenantAuditBase } from "@/lib/audit/audit";
@@ -47,8 +46,6 @@ async function handleGET(req: NextRequest, { params }: Params) {
   }
 
   const { id } = await params;
-  if (!z.string().uuid().safeParse(id).success) return notFound();
-
   const result = await withTenantRls(prisma, actor.tenantId, async (tx) => {
     const account = await tx.serviceAccount.findUnique({
       where: { id },
@@ -118,8 +115,6 @@ async function handlePUT(req: NextRequest, { params }: Params) {
   }
 
   const { id } = await params;
-  if (!z.string().uuid().safeParse(id).success) return notFound();
-
   const scope = { kind: "tenant", tenantId: actor.tenantId } as const;
   const existing = await withTenantRls(prisma, actor.tenantId, async (tx) =>
     findServiceAccountInScope(tx, scope, id),
@@ -180,8 +175,6 @@ async function handleDELETE(req: NextRequest, { params }: Params) {
   }
 
   const { id } = await params;
-  if (!z.string().uuid().safeParse(id).success) return notFound();
-
   const scope = { kind: "tenant", tenantId: actor.tenantId } as const;
   const sa = await withTenantRls(prisma, actor.tenantId, async (tx) =>
     findServiceAccountInScope(tx, scope, id),

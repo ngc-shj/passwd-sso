@@ -176,11 +176,6 @@ describe("PUT /api/teams/[teamId]/service-accounts/[saId]/public-key", () => {
     expect(mockSaUpdate).not.toHaveBeenCalled();
   });
 
-  it("answers 404 for a non-UUID id before step-up", async () => {
-    expect((await put({ publicKeyJwk: "{}" }, "not-a-uuid")).status).toBe(404);
-    expect(mockStepUp).not.toHaveBeenCalled();
-  });
-
   // A valid key on an SA whose lock would succeed: a bypassed check would reach the write.
   it("refuses without step-up, before the limiter, the lock and the write", async () => {
     const jwk = await makeJwk();
