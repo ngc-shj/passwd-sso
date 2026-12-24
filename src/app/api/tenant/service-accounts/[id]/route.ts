@@ -20,6 +20,7 @@ import {
   tenantDeleteServiceAccount,
   tenantUpdateServiceAccount,
 } from "@/lib/services/service-account-service";
+import { parseUuidParam } from "@/lib/http/uuid-param";
 import { serviceAccountWriteErrorResponse } from "@/lib/http/service-account-response";
 
 type Params = { params: Promise<{ id: string }> };
@@ -45,7 +46,9 @@ async function handleGET(req: NextRequest, { params }: Params) {
     return handleAuthError(err);
   }
 
-  const { id } = await params;
+  const idParam = parseUuidParam((await params).id);
+  if (!idParam.ok) return idParam.response;
+  const { id } = idParam;
   const result = await withTenantRls(prisma, actor.tenantId, async (tx) => {
     const account = await tx.serviceAccount.findUnique({
       where: { id },
@@ -114,7 +117,9 @@ async function handlePUT(req: NextRequest, { params }: Params) {
     return handleAuthError(err);
   }
 
-  const { id } = await params;
+  const idParam = parseUuidParam((await params).id);
+  if (!idParam.ok) return idParam.response;
+  const { id } = idParam;
   const scope = { kind: "tenant", tenantId: actor.tenantId } as const;
   const existing = await withTenantRls(prisma, actor.tenantId, async (tx) =>
     findServiceAccountInScope(tx, scope, id),
@@ -174,7 +179,9 @@ async function handleDELETE(req: NextRequest, { params }: Params) {
     return handleAuthError(err);
   }
 
-  const { id } = await params;
+  const idParam = parseUuidParam((await params).id);
+  if (!idParam.ok) return idParam.response;
+  const { id } = idParam;
   const scope = { kind: "tenant", tenantId: actor.tenantId } as const;
   const sa = await withTenantRls(prisma, actor.tenantId, async (tx) =>
     findServiceAccountInScope(tx, scope, id),
