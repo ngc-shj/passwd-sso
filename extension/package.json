@@ -15,7 +15,7 @@
     "otpauth": "^9.6.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tldts": "7.6.9"
+    "tldts": "7.6.10"
   },
   "overrides": {
     "rollup": "$rollup",
@@ -35,13 +35,13 @@
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "fake-indexeddb": "^6.2.9",
     "jsdom": "^29.1.1",
-    "rollup": "^5.0.4",
+    "rollup": "^5.2.1",
     "tailwindcss": "^4.1.0",
     "typescript": "^5.9.3",
-    "vite": "^8.4.4",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   }
 }
