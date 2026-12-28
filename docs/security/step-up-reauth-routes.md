@@ -71,6 +71,11 @@ recoverable soft-delete/trash path is friction-free.
 | `/api/tenant/policy` | PATCH | security policy |
 | `/api/tenant/members/[userId]` | PUT | identity (role change, ownership transfer) |
 | `/api/tenant/members/[userId]/reset-vault` | POST | key custody (vault reset) |
+| `/api/tenant/members/[userId]/reset-vault/[resetId]/approve` | POST | key custody (second-admin approval of a vault reset) |
+| `/api/tenant/members/[userId]/clear-lockout` | POST | identity (clears a member's vault-unlock lockout) |
+| `/api/tenant/members/[userId]/passkeys` | DELETE | identity (revokes all of a member's passkeys) |
+| `/api/tenant/members/[userId]/passkeys/[credentialId]` | DELETE | identity (revokes one of a member's passkeys) |
+| `/api/tenant/teams/[teamId]/owner` | POST | identity (assigns the OWNER of a team that has none) |
 | `/api/tenant/audit-delivery-targets` | POST | external sink |
 | `/api/tenant/audit-delivery-targets/[id]` | PATCH | external sink |
 | `/api/tenant/breakglass` | POST | high-privilege grant |
@@ -79,7 +84,11 @@ recoverable soft-delete/trash path is friction-free.
 | `/api/tenant/mcp-clients/[id]` | PUT, DELETE | integration config |
 | `/api/tenant/scim-tokens` | POST | secret mint |
 | `/api/tenant/scim-tokens/[tokenId]` | DELETE | token lifecycle |
+| `/api/directory-sync` | POST | integration config |
+| `/api/directory-sync/[id]` | PUT, DELETE | integration config |
+| `/api/tenant/service-accounts` | POST | identity |
 | `/api/tenant/service-accounts/[id]` | PUT, DELETE | identity |
+| `/api/tenant/service-accounts/[id]/public-key` | PUT, DELETE | key custody (the public key entry keys are wrapped to) |
 | `/api/tenant/service-accounts/[id]/tokens` | POST | secret mint |
 | `/api/tenant/service-accounts/[id]/tokens/[tokenId]` | DELETE | token lifecycle |
 | `/api/tenant/operator-tokens` | POST | secret mint |
@@ -104,7 +113,33 @@ recoverable soft-delete/trash path is friction-free.
 | `/api/teams/[teamId]/rotate-key` | POST | key custody (key rotation) |
 | `/api/teams/[teamId]/passwords/[id]/attachments/[attachmentId]/migrate` | PUT | key custody (re-wraps a legacy attachment under the entry ItemKey; rewrites its ciphertext) |
 | `/api/teams/[teamId]/passwords/[id]/rekey` | POST | key custody (replaces the entry ItemKey; rewrites the entry, its history and its attachment CEK wraps) |
+| `/api/teams/[teamId]/passwords/[id]/sa-grants` | POST | key custody (gives a service account the entry ItemKey) |
+| `/api/teams/[teamId]/passwords/[id]/sa-grants/[grantId]` | DELETE | key custody (revokes a service account's grant) |
+| `/api/teams/[teamId]/service-accounts/manage` | POST | identity |
+| `/api/teams/[teamId]/service-accounts/[saId]` | PUT, DELETE | identity |
+| `/api/teams/[teamId]/service-accounts/[saId]/public-key` | PUT, DELETE | key custody (the public key entry keys are wrapped to) |
+| `/api/teams/[teamId]/service-accounts/[saId]/tokens` | POST | secret mint |
+| `/api/teams/[teamId]/service-accounts/[saId]/tokens/[tokenId]` | DELETE | token lifecycle |
 | `/api/teams/[teamId]` | DELETE | lifecycle destruction (deletes team = all vault data + key material) |
+
+## Personal credential and authorization routes (gated)
+
+Routes that act on the caller's own account. Each one issues or revokes something
+that outlives the session (an API key, a passkey) or lets another client act for the
+user (a bridge code, an OAuth grant), so a stolen session cookie alone must not be
+enough.
+
+| Route | Method(s) | Class |
+|-------|-----------|-------|
+| `/api/api-keys` | POST | secret mint |
+| `/api/api-keys/[id]` | DELETE | token lifecycle |
+| `/api/webauthn/register/options` | POST | identity (starts passkey registration) |
+| `/api/webauthn/register/verify` | POST | identity (registers a passkey) |
+| `/api/webauthn/credentials/[id]` | DELETE | identity (deletes a passkey) |
+| `/api/extension/bridge-code` | POST | secret mint (browser extension sign-in) |
+| `/api/mobile/authorize` | GET | secret mint (iOS app sign-in); a stale session is redirected to sign-in, not answered 403 |
+| `/api/mcp/authorize` | GET | high-privilege grant (entry to the MCP consent page); a stale session is redirected to sign-in, not answered 403 |
+| `/api/mcp/authorize/consent` | POST | high-privilege grant (MCP client consent); a stale session is redirected back to `/api/mcp/authorize`, not answered 403 |
 
 ## Vault-data permanent-delete routes (gated — class 7)
 
