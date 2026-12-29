@@ -44,7 +44,7 @@ A mutation is in scope when it touches one of these:
 5. **Container lifecycle destruction** — deleting a team (destroys all team vault
    data + key material).
 6. **Secret minting / high-privilege token issuance** — operator tokens, SCIM
-   tokens, service-account tokens, JIT approval, vault admin-reset.
+   tokens, service-account tokens, JIT approval.
 7. **Irreversible vault-data destruction** — permanent (hard) delete of password
    entries: single permanent delete, empty-trash, bulk-purge, full self-reset,
    AND team deletion (which cascades to all team password entries). A leaked
@@ -63,6 +63,9 @@ Note: **permanent** (hard) delete of passwords IS gated (class 7) — only the
 recoverable soft-delete/trash path is friction-free.
 
 ## Tenant routes (gated)
+
+This table is machine-readable: one row per route, with the gated methods in the
+second column. Keep it in step with the route handlers.
 
 | Route | Method(s) | Class |
 |-------|-----------|-------|
@@ -85,9 +88,11 @@ recoverable soft-delete/trash path is friction-free.
 | `/api/tenant/operator-tokens` | POST | secret mint |
 | `/api/tenant/access-requests/[id]/approve` | POST | high-privilege grant (JIT) |
 | `/api/tenant/access-requests/[id]/deny` | POST | high-privilege grant (JIT) |
-| `/api/vault/admin-reset` | POST | key custody |
 
 ## Team routes (gated)
+
+This table is machine-readable: one row per route, with the gated methods in the
+second column. Keep it in step with the route handlers.
 
 | Route | Method(s) | Class |
 |-------|-----------|-------|
