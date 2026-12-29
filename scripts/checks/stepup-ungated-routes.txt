@@ -1,0 +1,33 @@
+# Step-up ungated mutations (check-stepup-route-table.mjs)
+#
+# Mutating routes (POST/PUT/PATCH/DELETE) under src/app/api/tenant and
+# src/app/api/teams that are INTENTIONALLY not in the gated tables of
+# docs/security/step-up-reauth-routes.md. A route absent from both the tables
+# and this file fails the check, so a new mutation cannot ship unclassified.
+#
+# One `METHOD /api/route` per line, with a trailing `# reason` saying why
+# step-up does not apply. The default answer for a new governance, identity,
+# key or token mutation is "gate it and add a table row", NOT "add it here".
+
+POST /api/tenant/access-requests  # creates a JIT request only; nothing is granted until the approve route, which is gated; also reachable by an sa_ token with no session
+POST /api/tenant/members/[userId]/reset-vault/[resetId]/revoke  # safe-side revocation of a pending vault reset (prevents data deletion); deliberately usable by any OWNER/ADMIN
+DELETE /api/tenant/operator-tokens/[id]  # revocation sweeps during incident response must not be blocked by a stale session (rate-limited 30/min)
+POST /api/teams/invitations/accept  # the invitee accepts, not an admin (doc: NOT gated)
+PUT /api/teams/[teamId]  # team rename/description only; security settings live in the gated policy PUT (doc: NOT gated)
+POST /api/teams/[teamId]/passwords  # ordinary team entry content CRUD, recoverable or non-destructive (doc: NOT gated)
+PUT /api/teams/[teamId]/passwords/[id]  # ordinary team entry content CRUD, recoverable or non-destructive (doc: NOT gated)
+POST /api/teams/[teamId]/passwords/bulk-archive  # ordinary team entry content CRUD, recoverable or non-destructive (doc: NOT gated)
+POST /api/teams/[teamId]/passwords/bulk-import  # ordinary team entry content CRUD, recoverable or non-destructive (doc: NOT gated)
+POST /api/teams/[teamId]/passwords/bulk-restore  # ordinary team entry content CRUD, recoverable or non-destructive (doc: NOT gated)
+POST /api/teams/[teamId]/passwords/bulk-trash  # ordinary team entry content CRUD, recoverable or non-destructive (doc: NOT gated)
+POST /api/teams/[teamId]/passwords/[id]/favorite  # ordinary team entry content CRUD, recoverable or non-destructive (doc: NOT gated)
+POST /api/teams/[teamId]/passwords/[id]/restore  # ordinary team entry content CRUD, recoverable or non-destructive (doc: NOT gated)
+POST /api/teams/[teamId]/passwords/[id]/history/[historyId]/restore  # ordinary team entry content CRUD, recoverable or non-destructive (doc: NOT gated)
+POST /api/teams/[teamId]/passwords/[id]/attachments  # ordinary team entry content CRUD, recoverable or non-destructive (doc: NOT gated)
+DELETE /api/teams/[teamId]/passwords/[id]/attachments/[attachmentId]  # ordinary team entry content CRUD, recoverable or non-destructive (doc: NOT gated)
+POST /api/teams/[teamId]/folders  # folders and tags organise entries and carry no key or access consequence (doc: NOT gated)
+PUT /api/teams/[teamId]/folders/[id]  # folders and tags organise entries and carry no key or access consequence (doc: NOT gated)
+DELETE /api/teams/[teamId]/folders/[id]  # folders and tags organise entries and carry no key or access consequence (doc: NOT gated)
+POST /api/teams/[teamId]/tags  # folders and tags organise entries and carry no key or access consequence (doc: NOT gated)
+PUT /api/teams/[teamId]/tags/[id]  # folders and tags organise entries and carry no key or access consequence (doc: NOT gated)
+DELETE /api/teams/[teamId]/tags/[id]  # folders and tags organise entries and carry no key or access consequence (doc: NOT gated)

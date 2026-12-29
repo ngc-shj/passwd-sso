@@ -189,7 +189,9 @@ ceremony is stronger. Recorded in `scripts/checks/stepup-delete-exempt.txt`.
   machine-enforced: **class 7 (irreversible vault-data delete)** is checked by
   `scripts/checks/check-permanent-delete-stepup.sh` (wired into `pre-pr.sh` and CI).
   A new route that hard-deletes password entries without step-up — and is not in
-  `scripts/checks/stepup-delete-exempt.txt` — fails CI. The other gated classes
-  (identity/key/sink/policy/mint) are not yet machine-enforced; for those this table
-  remains the audit surface, conformance-checkable with
-  `grep -rL requireRecentCurrentAuthMethod <each gated route file>`.
+  `scripts/checks/stepup-delete-exempt.txt` — fails CI. The Tenant and Team tables are
+  checked method by method by `scripts/checks/check-stepup-route-table.mjs`: a row whose
+  handler does not call the helper, a row also listed as Deferred or exempt, and a
+  mutating method under `src/app/api/tenant` or `src/app/api/teams` that is in no table,
+  no Deferred row, no exempt entry and not in `scripts/checks/stepup-ungated-routes.txt`
+  (reason required) all fail it.
