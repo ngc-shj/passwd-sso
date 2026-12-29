@@ -195,7 +195,7 @@ function analyse() {
   const routes = collectRouteMethods();
 
   const gapList = [];
-  const contradictionList = [];
+  const contradictionRoutes = new Map(); // one entry per route, however many methods clash
   const unlistedList = [];
   const staleList = [];
 
@@ -214,14 +214,14 @@ function analyse() {
         : exempt.has(route) ? "stepup-delete-exempt.txt"
         : ungated.has(`${method} ${route}`) ? "stepup-ungated-routes.txt"
         : null;
-      if (clash) contradictionList.push(`${method} ${route} (gated and in ${clash})`);
+      if (clash) contradictionRoutes.set(route, `${route} (gated and in ${clash})`);
     }
   }
 
   for (const { route, methods } of classSeven) for (const m of methods) gatedKeys.add(`${m} ${route}`);
   const deferredKeys = new Set(deferred.flatMap((d) => d.methods.map((m) => `${m} ${d.route}`)));
   for (const [route, methods] of routes) {
-    if (!SCAN_ROOTS.some((d) => route.startsWith(`/api/${d}/`))) continue;
+    if (!SCAN_ROOTS.some((d) => route === `/api/${d}` || route.startsWith(`/api/${d}/`))) continue;
     for (const method of methods.keys()) {
       if (!MUTATING.includes(method)) continue;
       const key = `${method} ${route}`;
@@ -243,7 +243,7 @@ function analyse() {
       staleList.push(`${route} (exempt, no such route)`);
     }
   }
-  return { gaps: gapList, contradictions: contradictionList, unlisted: unlistedList, stale: staleList };
+  return { gaps: gapList, contradictions: [...contradictionRoutes.values()], unlisted: unlistedList, stale: staleList };
 }
 
 const result = analyse();

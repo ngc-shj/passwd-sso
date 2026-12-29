@@ -12,6 +12,7 @@
 POST /api/tenant/access-requests  # creates a JIT request only; nothing is granted until the approve route, which is gated; also reachable by an sa_ token with no session
 POST /api/tenant/members/[userId]/reset-vault/[resetId]/revoke  # safe-side revocation of a pending vault reset (prevents data deletion); deliberately usable by any OWNER/ADMIN
 DELETE /api/tenant/operator-tokens/[id]  # revocation sweeps during incident response must not be blocked by a stale session (rate-limited 30/min)
+POST /api/teams  # creates a new team the caller then owns; no existing team, key or access is changed (doc: NOT gated)
 POST /api/teams/invitations/accept  # the invitee accepts, not an admin (doc: NOT gated)
 PUT /api/teams/[teamId]  # team rename/description only; security settings live in the gated policy PUT (doc: NOT gated)
 POST /api/teams/[teamId]/passwords  # ordinary team entry content CRUD, recoverable or non-destructive (doc: NOT gated)

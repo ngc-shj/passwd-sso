@@ -99,6 +99,32 @@ describe("check-stepup-route-table", () => {
     assert.equal(count("gaps"), "1");
   });
 
+  it("accepts a call made through a same-file helper the handler calls", () => {
+    write(
+      "src/app/api/tenant/webhooks/route.ts",
+      `async function guard(req) { ${STEPUP} return null; }
+async function handlePOST(req) { const g = await guard(req); if (g) return g; return null; }
+async function handleDELETE(req) { const g = await guard(req); if (g) return g; return null; }
+export const POST = withRequestLog(handlePOST);
+export const DELETE = withRequestLog(handleDELETE);`,
+    );
+    assert.equal(count("gaps"), "0");
+  });
+
+  it("fails when the helper a handler calls does not call step-up", () => {
+    write(
+      "src/app/api/tenant/webhooks/route.ts",
+      route({ POST: true }) +
+        "\nasync function noop() { return null; }\nasync function handleDELETE(req) { return noop(); }\nexport const DELETE = withRequestLog(handleDELETE);",
+    );
+    assert.equal(count("gaps"), "1");
+  });
+
+  it("counts a mutating route at the scan root itself as unlisted", () => {
+    write("src/app/api/teams/route.ts", route({ POST: false }));
+    assert.equal(count("unlisted"), "1");
+  });
+
   it("fails when a table row is deleted but the route still mutates", () => {
     write("docs/security/step-up-reauth-routes.md", doc({ tenantRows: "| `/api/tenant/webhooks` | POST | external sink |\n" }));
     assert.equal(count("unlisted"), "1");
@@ -119,7 +145,7 @@ describe("check-stepup-route-table", () => {
 
   it("counts a gated route that is also in the exempt file as a contradiction and not as a gap", () => {
     write("scripts/checks/stepup-delete-exempt.txt", "src/app/api/tenant/webhooks/route.ts  # dual-admin token ceremony\n");
-    assert.equal(count("contradictions"), "2");
+    assert.equal(count("contradictions"), "1");
     assert.equal(count("gaps"), "0");
   });
 
