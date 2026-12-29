@@ -149,6 +149,18 @@ export const DELETE = withRequestLog(handleDELETE);`,
     assert.equal(count("gaps"), "0");
   });
 
+  it("counts an exempt route with no step-up call as a contradiction only", () => {
+    write("src/app/api/tenant/webhooks/route.ts", route({ POST: false, DELETE: false }));
+    write("scripts/checks/stepup-delete-exempt.txt", "src/app/api/tenant/webhooks/route.ts  # dual-admin token ceremony\n");
+    assert.equal(count("contradictions"), "1");
+    assert.equal(count("gaps"), "0");
+  });
+
+  it("sees a route.tsx file as a route", () => {
+    write("src/app/api/teams/[teamId]/tsx-route/route.tsx", route({ POST: false }));
+    assert.equal(count("unlisted"), "1");
+  });
+
   it("does not count a Deferred route as a gap or unlisted", () => {
     write("src/app/api/teams/[teamId]/invitations/route.ts", route({ POST: false }));
     write("docs/security/step-up-reauth-routes.md", doc({ tenantRows: CLEAN_ROWS, deferredRows: "| `/api/teams/[teamId]/invitations` | POST | precursor |\n" }));

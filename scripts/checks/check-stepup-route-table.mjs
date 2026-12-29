@@ -71,14 +71,14 @@ function parseTable(markdown, headingPrefix, { allowEmpty = false } = {}) {
 
 function routeOfFile(absPath) {
   const rel = relative(REPO_ROOT, absPath).split(sep).join("/");
-  return "/" + rel.replace(/^src\/app\//, "").replace(/\/route\.ts$/, "");
+  return "/" + rel.replace(/^src\/app\//, "").replace(/\/route\.tsx?$/, "");
 }
 
 function exemptRoutes(path) {
   if (!existsSync(path)) return new Set();
   const { entries, errors } = parseReasonedAllowlist(readFileSync(path, "utf8"));
   if (errors.length > 0) throw new Error(errors.join("\n"));
-  return new Set([...entries.keys()].map((p) => "/" + p.replace(/^src\/app\//, "").replace(/\/route\.ts$/, "")));
+  return new Set([...entries.keys()].map((p) => "/" + p.replace(/^src\/app\//, "").replace(/\/route\.tsx?$/, "")));
 }
 
 /** `METHOD /api/route` keys of the ungated list. */
@@ -167,7 +167,7 @@ function collectRouteMethods() {
   // Gated tables also name routes outside tenant/teams (/api/directory-sync).
   files.push(...walkSourceFiles(join(API_DIR, "directory-sync")));
   for (const file of files) {
-    if (!file.endsWith(`${sep}route.ts`)) continue;
+    if (!/[\\/]route\.tsx?$/.test(file)) continue;
     const sf = project.createSourceFile(file, readFileSync(file, "utf8"), { overwrite: true });
     const fns = localFunctions(sf);
     const methods = new Map();
@@ -204,17 +204,22 @@ function analyse() {
     const file = routes.get(route);
     for (const method of methods) {
       gatedKeys.add(`${method} ${route}`);
-      const state = file?.get(method);
-      if (state !== true) {
-        const why = !file ? "no route file" : state === undefined ? "method not exported" : state === null ? "handler not resolved" : "no step-up call";
-        gapList.push(`${method} ${route} (${why})`);
-      }
       const clash =
         deferred.some((d) => d.route === route && d.methods.includes(method)) ? "Deferred table"
         : exempt.has(route) ? "stepup-delete-exempt.txt"
         : ungated.has(`${method} ${route}`) ? "stepup-ungated-routes.txt"
         : null;
-      if (clash) contradictionRoutes.set(route, `${route} (gated and in ${clash})`);
+      if (clash) {
+        // A contradiction, not a gap: the route is declared exempt, so its
+        // handler is not required to call the helper.
+        contradictionRoutes.set(route, `${route} (gated and in ${clash})`);
+        continue;
+      }
+      const state = file?.get(method);
+      if (state !== true) {
+        const why = !file ? "no route file" : state === undefined ? "method not exported" : state === null ? "handler not resolved" : "no step-up call";
+        gapList.push(`${method} ${route} (${why})`);
+      }
     }
   }
 
