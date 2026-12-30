@@ -102,11 +102,47 @@ function localFunctions(sf) {
   return fns;
 }
 
+const FUNCTION_KINDS = [SyntaxKind.ArrowFunction, SyntaxKind.FunctionExpression];
+
+/**
+ * Names called from `node`. A function declared by name inside `node` counts
+ * only when something calls it; anonymous callbacks are walked in place.
+ */
 function calledNames(node) {
   const names = new Set();
-  for (const call of node.getDescendantsOfKind(SyntaxKind.CallExpression)) {
-    const callee = call.getExpression();
-    if (callee.getKind() === SyntaxKind.Identifier) names.add(callee.getText());
+  const nested = new Map();
+  const walk = (n) => {
+    if (n.getKind() === SyntaxKind.FunctionDeclaration && n.getName()) {
+      nested.set(n.getName(), n);
+      return;
+    }
+    if (n.getKind() === SyntaxKind.VariableDeclaration) {
+      const init = n.getInitializer();
+      if (init && FUNCTION_KINDS.includes(init.getKind())) {
+        nested.set(n.getName(), init);
+        return;
+      }
+    }
+    if (n.getKind() === SyntaxKind.CallExpression) {
+      const callee = n.getExpression();
+      if (callee.getKind() === SyntaxKind.Identifier) names.add(callee.getText());
+    }
+    n.forEachChild(walk);
+  };
+  node.forEachChild(walk);
+  const followed = new Set();
+  const queue = [...names];
+  while (queue.length > 0) {
+    const name = queue.pop();
+    const fn = nested.get(name);
+    if (!fn || followed.has(name)) continue;
+    followed.add(name);
+    for (const inner of calledNames(fn)) {
+      if (!names.has(inner)) {
+        names.add(inner);
+        queue.push(inner);
+      }
+    }
   }
   return names;
 }
@@ -244,7 +280,8 @@ function analyse() {
     if (!known(key)) staleList.push(`${key} (no such route method)`);
   }
   for (const route of exempt) {
-    if (!routes.has(route) && !existsSync(join(API_DIR, route.replace(/^\/api\//, ""), "route.ts"))) {
+    const dir = join(API_DIR, route.replace(/^\/api\//, ""));
+    if (!routes.has(route) && !existsSync(join(dir, "route.ts")) && !existsSync(join(dir, "route.tsx"))) {
       staleList.push(`${route} (exempt, no such route)`);
     }
   }

@@ -120,6 +120,24 @@ export const DELETE = withRequestLog(handleDELETE);`,
     assert.equal(count("gaps"), "1");
   });
 
+  it("does not count a step-up call inside a nested function nobody calls", () => {
+    write(
+      "src/app/api/tenant/webhooks/route.ts",
+      route({ POST: true }) +
+        `\nasync function handleDELETE(req) { async function guard() { ${STEPUP} } return null; }\nexport const DELETE = withRequestLog(handleDELETE);`,
+    );
+    assert.equal(count("gaps"), "1");
+  });
+
+  it("accepts a step-up call inside a nested function the handler calls", () => {
+    write(
+      "src/app/api/tenant/webhooks/route.ts",
+      route({ POST: true }) +
+        `\nasync function handleDELETE(req) { async function guard() { ${STEPUP} } await guard(); return null; }\nexport const DELETE = withRequestLog(handleDELETE);`,
+    );
+    assert.equal(count("gaps"), "0");
+  });
+
   it("counts a mutating route at the scan root itself as unlisted", () => {
     write("src/app/api/teams/route.ts", route({ POST: false }));
     assert.equal(count("unlisted"), "1");
