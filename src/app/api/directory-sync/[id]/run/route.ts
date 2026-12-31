@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
+import { requireRecentCurrentAuthMethod } from "@/lib/auth/session/recent-current-auth-method";
 import { prisma } from "@/lib/prisma";
 import { readJsonWithCap } from "@/lib/http/parse-body";
 import { MAX_JSON_BODY_BYTES, RATE_WINDOW_MS } from "@/lib/validations/common.server";
@@ -45,6 +46,11 @@ async function handlePOST(req: NextRequest, ctx: RouteContext) {
     return handleAuthError(e);
   }
   const tenantId = member.tenantId;
+
+  // Before the limiter, so a refusal does not spend the one run the retry needs.
+  // @stepup id:directory-sync-run-post method:POST
+  const stepUpError = await requireRecentCurrentAuthMethod(req, session.user.id);
+  if (stepUpError) return stepUpError;
 
   const rl = await dirSyncRunLimiter.check(`rl:dirsync_run:${id}`);
   if (!rl.allowed) return rateLimited(rl.retryAfterMs);

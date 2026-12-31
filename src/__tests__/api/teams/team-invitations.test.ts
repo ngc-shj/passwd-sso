@@ -57,6 +57,10 @@ vi.mock("@/lib/team/tenant-row-lock", async (importOriginal) => ({
 }));
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
+const { mockRequireRecentSession } = vi.hoisted(() => ({ mockRequireRecentSession: vi.fn() }));
+vi.mock("@/lib/auth/session/recent-current-auth-method", () => ({
+  requireRecentCurrentAuthMethod: mockRequireRecentSession,
+}));
 vi.mock("@/lib/auth/access/team-auth", async () => {
   const actual = await vi.importActual<typeof import("@/lib/auth/access/team-auth")>("@/lib/auth/access/team-auth");
   class TeamAuthError extends Error {
@@ -157,6 +161,7 @@ const ACTOR_ADMITTED_AT = new Date("2026-03-01T00:00:00.000Z");
 describe("POST /api/teams/[teamId]/invitations", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRequireRecentSession.mockResolvedValue(null);
     mockPrismaTeam.findUnique.mockResolvedValue({ tenantId: "tenant-1" });
     // The invitee lookup is case-insensitive (findMany); the pending check
     // runs inside the issuing transaction (findMany), under the tenant rows.

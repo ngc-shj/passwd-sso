@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import type { ReactNode } from "react";
 import "@testing-library/jest-dom/vitest";
 
@@ -20,6 +20,21 @@ const { mockFetch, mockToast, mockUseVault, mockDecryptData } = vi.hoisted(
     mockDecryptData: vi.fn(),
   }),
 );
+
+const { mockCanUsePasskeyRecovery, mockReauthenticateWithPasskey } = vi.hoisted(() => ({
+  mockCanUsePasskeyRecovery: vi.fn(),
+  mockReauthenticateWithPasskey: vi.fn(),
+}));
+
+import "@/__tests__/helpers/passkey-reauth-mocks";
+
+vi.mock("@/lib/auth/webauthn/can-use-passkey-recovery", () => ({
+  canUsePasskeyRecovery: mockCanUsePasskeyRecovery,
+}));
+
+vi.mock("@/lib/auth/webauthn/passkey-reauth-client", () => ({
+  reauthenticateWithPasskey: mockReauthenticateWithPasskey,
+}));
 
 vi.mock("next-intl", () => ({
   useTranslations: () =>
@@ -487,4 +502,77 @@ describe("CreateDelegationDialog token expiry", () => {
     expect(option).toHaveTextContent("expired");
     expect(option).toBeDisabled();
   });
+});
+
+function staleResponse(): Response {
+  return new Response(JSON.stringify({ error: "SESSION_STEP_UP_REQUIRED" }), { status: 403 });
+}
+
+describe("CreateDelegationDialog step-up", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFetch.mockReset();
+    mockUseVault.mockReturnValue({ encryptionKey: new Uint8Array(32), userId: "user-1" });
+    mockReauthenticateWithPasskey.mockResolvedValue({ ok: true });
+  });
+
+  async function submitStale() {
+    decryptFrom(ENTRIES);
+    mockFetch
+      .mockResolvedValueOnce(listResponse(ENTRIES))
+      .mockResolvedValueOnce(staleResponse())
+      .mockResolvedValueOnce(new Response("{}", { status: 201 }));
+    const utils = renderDialog();
+    pickToken();
+    await screen.findByText("Alpha");
+    fireEvent.click(entryCheckbox("Alpha"));
+    fireEvent.click(screen.getByRole("button", { name: /^confirm$/ }));
+    return utils;
+  }
+
+  it("posts the same delegation after a passkey reauth", async () => {
+    mockCanUsePasskeyRecovery.mockResolvedValue(true);
+    const { props } = await submitStale();
+    fireEvent.click(await screen.findByTestId("passkey-reauth-action"));
+
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalledTimes(1));
+    const posts = delegationPosts();
+    expect(posts).toHaveLength(2);
+    expect(posts[1]).toEqual(posts[0]);
+    expect(mockToast.error).not.toHaveBeenCalled();
+  });
+
+  it("asks for a fresh sign-in, and posts nothing again, when no passkey is available", async () => {
+    mockCanUsePasskeyRecovery.mockResolvedValue(false);
+    await submitStale();
+
+    expect(await screen.findByTestId("recent-session-dialog")).toBeInTheDocument();
+    expect(delegationPosts()).toHaveLength(1);
+    expect(mockToast.error).not.toHaveBeenCalled();
+  });
+
+  it.each(["unmounts", "clears the key"])(
+    "posts no delegation when a vault lock %s during the passkey prompt",
+    async (effect) => {
+      mockCanUsePasskeyRecovery.mockResolvedValue(true);
+      let finish: (result: { ok: true }) => void = () => {};
+      mockReauthenticateWithPasskey.mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      const { unmount, rerender, props } = await submitStale();
+      fireEvent.click(await screen.findByTestId("passkey-reauth-action"));
+
+      if (effect === "unmounts") {
+        unmount();
+      } else {
+        mockUseVault.mockReturnValue({ encryptionKey: null, userId: "user-1" });
+        rerender(<CreateDelegationDialog open={true} {...props} />);
+      }
+      await act(async () => finish({ ok: true }));
+
+      expect(delegationPosts()).toHaveLength(1);
+    },
+  );
 });

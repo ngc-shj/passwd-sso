@@ -1,12 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { useVault, VaultUnlockError } from "@/lib/vault/vault-context";
 import { VAULT_SETUP_OUTCOME_UNKNOWN } from "@/lib/vault/vault-unlock-codes";
 import { resolveUnlockError } from "./vault-lock-screen";
 import { SessionExpiredCard } from "./session-expired-card";
 import { preventIMESubmit } from "@/lib/ui/ime-guard";
+import { isStepUpRequiredError } from "@/lib/http/handle-step-up-error";
+import { useInlineReauth } from "@/hooks/auth/use-inline-reauth";
+import { RecentSessionRequiredDialog } from "@/components/auth/recent-session-required-dialog";
+import { PasskeyReauthDialog } from "@/components/auth/passkey-reauth-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -28,6 +32,7 @@ interface VaultSetupWizardProps {
 export function VaultSetupWizard({ contextMessage }: VaultSetupWizardProps) {
   const t = useTranslations("Vault");
   const tApi = useTranslations("ApiErrors");
+  const tCommon = useTranslations("Common");
   const { setup } = useVault();
 
   const [passphrase, setPassphrase] = useState("");
@@ -41,15 +46,19 @@ export function VaultSetupWizard({ contextMessage }: VaultSetupWizardProps) {
     passphrase.length >= PASSPHRASE_MIN_LENGTH &&
     passphrase === confirm;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isValid) return;
+  const setupRetryRef = useRef<() => Promise<void>>(async () => {});
+  const inlineReauth = useInlineReauth(() => setupRetryRef.current());
 
+  const submitSetup = async () => {
     setLoading(true);
     setError("");
     try {
       await setup(passphrase);
     } catch (err) {
+      if (isStepUpRequiredError(err)) {
+        await inlineReauth.triggerOnStaleError();
+        return;
+      }
       // The vault may now exist with this passphrase: a retry with another one
       // would leave this one in effect, so the user is told to unlock with it.
       if (err instanceof VaultUnlockError && err.code === VAULT_SETUP_OUTCOME_UNKNOWN) {
@@ -75,6 +84,16 @@ export function VaultSetupWizard({ contextMessage }: VaultSetupWizardProps) {
     } finally {
       setLoading(false);
     }
+  };
+
+  useEffect(() => {
+    setupRetryRef.current = () => submitSetup();
+  });
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isValid) return;
+    await submitSetup();
   };
 
   const strength = getStrength(passphrase);
@@ -190,6 +209,14 @@ export function VaultSetupWizard({ contextMessage }: VaultSetupWizardProps) {
         </CardContent>
       </Card>
       </div>
+      <RecentSessionRequiredDialog
+        {...inlineReauth.recentSessionDialogProps}
+        cancelLabel={tCommon("cancel")}
+      />
+      <PasskeyReauthDialog
+        {...inlineReauth.reauthDialogProps}
+        cancelLabel={tCommon("cancel")}
+      />
     </div>
   );
 }

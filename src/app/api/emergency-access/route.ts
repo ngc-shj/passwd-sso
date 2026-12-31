@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
+import { requireRecentCurrentAuthMethod } from "@/lib/auth/session/recent-current-auth-method";
 import { prisma } from "@/lib/prisma";
 import { createEmergencyGrantSchema } from "@/lib/validations";
 import { generateShareToken, hashToken } from "@/lib/crypto/crypto-server";
@@ -31,6 +32,11 @@ async function handlePOST(req: NextRequest) {
     return unauthorized();
   }
   const sessionEmail = session.user.email;
+
+  // Before the limiter, so a refusal does not spend the quota the retry needs.
+  // @stepup id:emergency-access-post method:POST
+  const stepUpError = await requireRecentCurrentAuthMethod(req, session.user.id);
+  if (stepUpError) return stepUpError;
 
   const rl = await createLimiter.check(`rl:ea_create:${session.user.id}`);
   if (!rl.allowed) {

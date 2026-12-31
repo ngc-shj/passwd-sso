@@ -18,6 +18,21 @@ const { mockFetchApi, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
   mockToastError: vi.fn(),
 }));
 
+const { mockCanUsePasskeyRecovery, mockReauthenticateWithPasskey } = vi.hoisted(() => ({
+  mockCanUsePasskeyRecovery: vi.fn(),
+  mockReauthenticateWithPasskey: vi.fn(),
+}));
+
+import "@/__tests__/helpers/passkey-reauth-mocks";
+
+vi.mock("@/lib/auth/webauthn/can-use-passkey-recovery", () => ({
+  canUsePasskeyRecovery: mockCanUsePasskeyRecovery,
+}));
+
+vi.mock("@/lib/auth/webauthn/passkey-reauth-client", () => ({
+  reauthenticateWithPasskey: mockReauthenticateWithPasskey,
+}));
+
 vi.mock("next-intl", () => ({
   useTranslations: () => (key: string) => key,
 }));
@@ -27,7 +42,8 @@ vi.mock("@/lib/url-helpers", () => ({
   appUrl: (path: string) => `https://example.test${path}`,
 }));
 
-vi.mock("@/lib/http/api-error-codes", () => ({
+vi.mock("@/lib/http/api-error-codes", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/http/api-error-codes")>()),
   eaErrorToI18nKey: (e: unknown) => `ea:${String(e ?? "unknown")}`,
 }));
 
@@ -364,5 +380,51 @@ describe("CreateGrantDialog", () => {
       expect(mockToastError).toHaveBeenCalledWith("networkError");
     });
     expect(onCreated).not.toHaveBeenCalled();
+  });
+});
+
+function staleResponse(): Response {
+  return new Response(JSON.stringify({ error: "SESSION_STEP_UP_REQUIRED" }), { status: 403 });
+}
+
+describe("CreateGrantDialog step-up", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFetchApi.mockReset();
+    installClipboard();
+    mockReauthenticateWithPasskey.mockResolvedValue({ ok: true });
+  });
+
+  afterEach(() => {
+    uninstallClipboard();
+  });
+
+  it("creates the same grant after a passkey reauth", async () => {
+    mockCanUsePasskeyRecovery.mockResolvedValue(true);
+    mockFetchApi
+      .mockResolvedValueOnce(staleResponse())
+      .mockResolvedValueOnce(okResponse(async () => ({ token: "tok-123" })));
+    const onCreated = vi.fn();
+    render(<CreateGrantDialog onCreated={onCreated} />);
+    await createGrant();
+    expect(onCreated).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByTestId("passkey-reauth-action"));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(mockFetchApi).toHaveBeenCalledTimes(2);
+    expect(mockFetchApi.mock.calls[1]).toEqual(mockFetchApi.mock.calls[0]);
+    expect(mockToastError).not.toHaveBeenCalled();
+  });
+
+  it("asks for a fresh sign-in, and sends nothing again, when no passkey is available", async () => {
+    mockCanUsePasskeyRecovery.mockResolvedValue(false);
+    mockFetchApi.mockResolvedValueOnce(staleResponse());
+    render(<CreateGrantDialog onCreated={vi.fn()} />);
+    await createGrant();
+
+    expect(await screen.findByTestId("recent-session-dialog")).toBeInTheDocument();
+    expect(mockFetchApi).toHaveBeenCalledTimes(1);
+    expect(mockToastError).not.toHaveBeenCalled();
   });
 });

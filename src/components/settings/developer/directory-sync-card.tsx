@@ -55,6 +55,7 @@ import { FormDirtyBadge } from "@/components/settings/account/form-dirty-badge";
 import { RecentSessionRequiredDialog } from "@/components/auth/recent-session-required-dialog";
 import { PasskeyReauthDialog } from "@/components/auth/passkey-reauth-dialog";
 import { useInlineReauth } from "@/hooks/auth/use-inline-reauth";
+import { handleStepUpError } from "@/lib/http/handle-step-up-error";
 
 // ─── Types ───────────────────────────────────────────────────
 
@@ -146,13 +147,17 @@ export function DirectorySyncCard() {
   // Running sync
   const [runningSyncId, setRunningSyncId] = useState<string | null>(null);
 
-  // Inline step-up reauth — create/update/delete are server-side step-up-gated.
+  // Inline step-up reauth — create/update/delete/run are server-side step-up-gated.
   // The retry arg (owned by the hook) records which mutation the operator was
   // attempting so the post-reauth retry replays the same one.
-  type ReauthRetry = { type: "save" } | { type: "delete"; id: string };
+  type ReauthRetry =
+    | { type: "save" }
+    | { type: "delete"; id: string }
+    | { type: "run"; id: string; dryRun: boolean; force: boolean };
   const inlineReauth = useInlineReauth<ReauthRetry>(async (retry) => {
     if (retry.type === "save") await handleSave();
     else if (retry.type === "delete") await handleDelete(retry.id);
+    else if (retry.type === "run") await handleRunSync(retry.id, retry.dryRun, retry.force);
   });
 
   // ─── Fetch configs ──────────────────────────────────────────
@@ -315,6 +320,7 @@ export function DirectorySyncCard() {
   async function handleRunSync(configId: string, dryRun: boolean, force = false) {
     setRunningSyncId(configId);
     try {
+      // @stepup id:directory-sync-run-post
       const res = await fetchApi(apiPath.directorySyncRun(configId), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -325,7 +331,14 @@ export function DirectorySyncCard() {
         fetchConfigs();
       } else if (res.status === 409) {
         toast.error(t("syncConflict"));
-      } else {
+      } else if (
+        !(await handleStepUpError(res, inlineReauth.triggerOnStaleError, {
+          type: "run",
+          id: configId,
+          dryRun,
+          force,
+        }))
+      ) {
         // SyncResult is wrapped under `details` (C4 closed list). The
         // `getApiErrorDetail` helper walks the typed envelope safely.
         const body = await readApiErrorBody(res);

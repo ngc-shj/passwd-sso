@@ -21,6 +21,10 @@ const { mockLockFootholdWriter } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
+const { mockRequireRecentSession } = vi.hoisted(() => ({ mockRequireRecentSession: vi.fn() }));
+vi.mock("@/lib/auth/session/recent-current-auth-method", () => ({
+  requireRecentCurrentAuthMethod: mockRequireRecentSession,
+}));
 vi.mock("@/lib/tenant/foothold-write-gate", () => ({ lockFootholdWriter: mockLockFootholdWriter }));
 vi.mock("@/lib/prisma", () => ({
   prisma: { emergencyAccessGrant: mockPrismaGrant, user: mockPrismaUser, $executeRaw: mockExecuteRaw },
@@ -52,6 +56,7 @@ import { footholdGateCells } from "@/__tests__/helpers/foothold-gate-cells";
 describe("POST /api/emergency-access", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRequireRecentSession.mockResolvedValue(null);
     mockAuth.mockResolvedValue({ user: { id: "owner-1", email: "owner@test.com" } });
     mockPrismaGrant.findFirst.mockResolvedValue(null);
     mockPrismaGrant.create.mockResolvedValue({
@@ -87,6 +92,20 @@ describe("POST /api/emergency-access", () => {
     expect(mockLockFootholdWriter.mock.invocationCallOrder[0]).toBeLessThan(
       mockExecuteRaw.mock.invocationCallOrder[0],
     );
+  });
+
+  it("refuses a stale session with 403 and creates no grant", async () => {
+    mockRequireRecentSession.mockResolvedValue(
+      Response.json({ error: "SESSION_STEP_UP_REQUIRED" }, { status: 403 }),
+    );
+    const res = await POST(createRequest("POST", "http://localhost/api/emergency-access", {
+      body: { granteeEmail: "grantee@test.com", waitDays: 7 },
+    }));
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("SESSION_STEP_UP_REQUIRED");
+    expect(mockCheck).not.toHaveBeenCalled();
+    expect(mockPrismaGrant.create).not.toHaveBeenCalled();
+    expect(mockSendEmail).not.toHaveBeenCalled();
   });
 
   it("returns 401 when unauthenticated", async () => {

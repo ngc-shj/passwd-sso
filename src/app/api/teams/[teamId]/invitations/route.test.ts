@@ -41,6 +41,10 @@ const { mockAuth, mockPrismaTeamInvitation, mockPrismaUser, mockPrismaTeam, mock
 });
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
+const { mockRequireRecentSession } = vi.hoisted(() => ({ mockRequireRecentSession: vi.fn() }));
+vi.mock("@/lib/auth/session/recent-current-auth-method", () => ({
+  requireRecentCurrentAuthMethod: mockRequireRecentSession,
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     teamInvitation: mockPrismaTeamInvitation,
@@ -179,6 +183,7 @@ const ACTOR_ADMITTED_AT = new Date("2026-03-01T00:00:00.000Z");
 describe("POST /api/teams/[teamId]/invitations", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRequireRecentSession.mockResolvedValue(null);
     mockAuth.mockResolvedValue({ user: { id: "test-user-id" } });
     mockRequireTeamPermission.mockResolvedValue({ role: TEAM_ROLE.ADMIN });
     mockPrismaUser.findMany.mockResolvedValue([]);
@@ -191,6 +196,32 @@ describe("POST /api/teams/[teamId]/invitations", () => {
     mockPrismaTeamMember.findFirst.mockResolvedValue({ role: TEAM_ROLE.ADMIN, admittedAt: ACTOR_ADMITTED_AT, createdAt: ACTOR_ADMITTED_AT });
     mockLockTeamsAgainstRotation.mockResolvedValue(undefined);
     mockLogAuditInTx.mockResolvedValue(undefined);
+  });
+
+  it("refuses a stale session with 403 and issues no invitation", async () => {
+    mockRequireRecentSession.mockResolvedValue(
+      Response.json({ error: "SESSION_STEP_UP_REQUIRED" }, { status: 403 }),
+    );
+    const res = await POST(
+      createRequest("POST", `http://localhost:3000/api/teams/${TEAM_ID}/invitations`, { body: { email: "new@test.com", role: "MEMBER" } }),
+      createParams({ teamId: TEAM_ID }),
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("SESSION_STEP_UP_REQUIRED");
+    expect(mockPrismaTeamInvitation.create).not.toHaveBeenCalled();
+    expect(mockLogAuditInTx).not.toHaveBeenCalled();
+    expect(mockLogAuditAsync).not.toHaveBeenCalled();
+  });
+
+  it("answers a caller without the invite permission FORBIDDEN without asking for step-up", async () => {
+    mockRequireTeamPermission.mockRejectedValue(new TeamAuthError("FORBIDDEN", 403));
+    const res = await POST(
+      createRequest("POST", `http://localhost:3000/api/teams/${TEAM_ID}/invitations`, { body: { email: "new@test.com", role: "MEMBER" } }),
+      createParams({ teamId: TEAM_ID }),
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("FORBIDDEN");
+    expect(mockRequireRecentSession).not.toHaveBeenCalled();
   });
 
   it("returns 401 when unauthenticated", async () => {

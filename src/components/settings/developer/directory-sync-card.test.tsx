@@ -634,6 +634,45 @@ describe("DirectorySyncCard run sync", () => {
   });
 });
 
+describe("DirectorySyncCard sync step-up", () => {
+  const OTHER = { ...SAMPLE_CONFIG, id: "cfg-other", displayName: "Other" };
+  const RUN = "POST /api/directory-sync/cfg-other/run";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockReauthenticateWithPasskey.mockResolvedValue({ ok: true });
+  });
+
+  async function syncOther() {
+    const responses = [jsonRes({ error: "SESSION_STEP_UP_REQUIRED" }, 403), jsonRes({})];
+    route({ [RUN]: () => responses.shift()! }, [SAMPLE_CONFIG, OTHER]);
+    await renderLoaded();
+    fireEvent.click(screen.getAllByRole("button", { name: "syncNow" })[1]);
+  }
+
+  it("runs the sync of the same config again after a passkey reauth", async () => {
+    mockCanUsePasskeyRecovery.mockResolvedValue(true);
+    await syncOther();
+    fireEvent.click(await screen.findByTestId("passkey-reauth-action"));
+
+    await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith("syncStarted"));
+    expect(callsTo(RUN).map((c) => JSON.parse(String((c[1] as RequestInit).body)))).toEqual([
+      { dryRun: false, force: false },
+      { dryRun: false, force: false },
+    ]);
+    expect(mockToast.error).not.toHaveBeenCalled();
+  });
+
+  it("asks for a fresh sign-in, and runs nothing again, when no passkey is available", async () => {
+    mockCanUsePasskeyRecovery.mockResolvedValue(false);
+    await syncOther();
+
+    expect(await screen.findByTestId("recent-session-dialog")).toBeInTheDocument();
+    expect(callsTo(RUN)).toHaveLength(1);
+    expect(mockToast.error).not.toHaveBeenCalled();
+  });
+});
+
 describe("DirectorySyncCard sync logs", () => {
   beforeEach(() => {
     vi.clearAllMocks();

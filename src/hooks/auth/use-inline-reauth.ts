@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { reauthenticateWithPasskey } from "@/lib/auth/webauthn/passkey-reauth-client";
@@ -67,6 +67,10 @@ interface UseInlineReauthResult<T> {
  *    each caller used to maintain.
  *  - Single-action callers use the default `T = void`: call
  *    `triggerOnStaleError()` and ignore the arg in `onSuccess`.
+ *
+ * The replay runs the `onSuccess` of the latest render, and nothing once the
+ * component has unmounted. A vault lock during the ceremony unmounts the
+ * caller; the `onSuccess` captured before it would still hold the vault key.
  */
 export function useInlineReauth<T = void>(
   onSuccess: (retryArg: T) => Promise<void>,
@@ -80,6 +84,14 @@ export function useInlineReauth<T = void>(
   // The mutation to replay after reauth. Owned here so callers no longer
   // maintain their own retry-target state + clear-on-cancel plumbing.
   const [retryArg, setRetryArg] = useState<T | undefined>(undefined);
+
+  const onSuccessRef = useRef<((retryArg: T) => Promise<void>) | null>(null);
+  useEffect(() => {
+    onSuccessRef.current = onSuccess;
+    return () => {
+      onSuccessRef.current = null;
+    };
+  });
 
   const triggerOnStaleError = async (arg: T) => {
     setReauthError(null);
@@ -122,7 +134,7 @@ export function useInlineReauth<T = void>(
       // calls onSuccess). For the `T = void` default the cast is a no-op.
       const arg = retryArg as T;
       setRetryArg(undefined);
-      await onSuccess(arg);
+      await onSuccessRef.current?.(arg);
     } finally {
       setReauthenticating(false);
     }

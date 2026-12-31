@@ -19,7 +19,7 @@ export class VaultSetupPage {
     await this.passphraseInput.fill(passphrase);
     await this.confirmInput.fill(passphrase);
     await this.submitButton.click();
-    // Wait for setup to complete (PBKDF2 takes ~1-3s)
-    await this.page.waitForURL(/\/dashboard/, { timeout: 15_000 });
+    // Setup keeps the URL: wait for the form to go away (PBKDF2 takes ~1-3s).
+    await this.confirmInput.waitFor({ state: "hidden", timeout: 15_000 });
   }
 }

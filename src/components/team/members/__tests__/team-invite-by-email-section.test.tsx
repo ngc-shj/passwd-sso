@@ -14,6 +14,21 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 
 const { mockFetchApi } = vi.hoisted(() => ({ mockFetchApi: vi.fn() }));
 
+const { mockCanUsePasskeyRecovery, mockReauthenticateWithPasskey } = vi.hoisted(() => ({
+  mockCanUsePasskeyRecovery: vi.fn(),
+  mockReauthenticateWithPasskey: vi.fn(),
+}));
+
+import "@/__tests__/helpers/passkey-reauth-mocks";
+
+vi.mock("@/lib/auth/webauthn/can-use-passkey-recovery", () => ({
+  canUsePasskeyRecovery: mockCanUsePasskeyRecovery,
+}));
+
+vi.mock("@/lib/auth/webauthn/passkey-reauth-client", () => ({
+  reauthenticateWithPasskey: mockReauthenticateWithPasskey,
+}));
+
 vi.mock("next-intl", () => ({
   useTranslations: () => (key: string, params?: Record<string, unknown>) =>
     params ? `${key}:${JSON.stringify(params)}` : key,
@@ -298,5 +313,58 @@ describe("TeamInviteByEmailSection", () => {
         "https://example.com/dashboard/teams/invite/abc123",
       );
     });
+  });
+});
+
+function staleResponse(): Response {
+  return new Response(JSON.stringify({ error: "SESSION_STEP_UP_REQUIRED" }), { status: 403 });
+}
+
+describe("TeamInviteByEmailSection step-up", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFetchApi.mockReset();
+    installClipboard();
+    mockReauthenticateWithPasskey.mockResolvedValue({ ok: true });
+  });
+
+  afterEach(() => {
+    uninstallClipboard();
+  });
+
+  async function inviteStale() {
+    mockFetchApi
+      .mockResolvedValueOnce(staleResponse())
+      .mockResolvedValueOnce({ ok: true, status: 201, json: async () => ({ token: "abc123" }) });
+    const onSuccess = vi.fn();
+    render(<TeamInviteByEmailSection teamId="team-1" onSuccess={onSuccess} />);
+    fireEvent.change(screen.getByPlaceholderText("inviteEmailPlaceholder"), {
+      target: { value: "bob@example.com" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText("inviteSend"));
+    });
+    return onSuccess;
+  }
+
+  it("sends the same invitation after a passkey reauth", async () => {
+    mockCanUsePasskeyRecovery.mockResolvedValue(true);
+    const onSuccess = await inviteStale();
+    expect(onSuccess).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByTestId("passkey-reauth-action"));
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+    expect(mockFetchApi).toHaveBeenCalledTimes(2);
+    expect(mockFetchApi.mock.calls[1]).toEqual(mockFetchApi.mock.calls[0]);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("asks for a fresh sign-in, and sends nothing again, when no passkey is available", async () => {
+    mockCanUsePasskeyRecovery.mockResolvedValue(false);
+    await inviteStale();
+
+    expect(await screen.findByTestId("recent-session-dialog")).toBeInTheDocument();
+    expect(mockFetchApi).toHaveBeenCalledTimes(1);
+    expect(toast.error).not.toHaveBeenCalled();
   });
 });

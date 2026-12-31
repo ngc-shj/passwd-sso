@@ -209,3 +209,18 @@ ios cli/src extension/src load-test` returns nothing.
 | C1 | Server gate on seven handlers | locked |
 | C2 | Client recovery | locked |
 | C3 | Doc, list and manifest records | locked |
+
+## Implementation Checklist
+
+- [x] C1: `emergency-access/route.ts`, `emergency-access/[id]/approve/route.ts`,
+  `emergency-access/[id]/accept/route.ts`, `vault/setup/route.ts`,
+  `vault/delegation/route.ts`, `directory-sync/[id]/run/route.ts`,
+  `teams/[teamId]/invitations/route.ts` call `requireRecentCurrentAuthMethod`.
+- [x] C2: `use-inline-reauth.ts`, `create-grant-dialog.tsx`, `grant-card.tsx`,
+  `create-delegation-dialog.tsx`, `directory-sync-card.tsx`,
+  `team-invite-by-email-section.tsx`, `vault-setup-wizard.tsx`, `vault-context.tsx`.
+  Reused: `handleStepUpError`, `throwIfStepUp`, `isStepUpRequiredError`,
+  `useInlineReauth`, the two reauth dialogs.
+- [x] C3: `step-up-reauth-routes.md`, `stepup-route-paths.json`, `stepup-ungated-routes.txt`.
+- [x] Route tests in both trees, component, hook and vault-context tests, two E2E specs
+  and `vault-setup.page.ts`.

@@ -1,11 +1,15 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useTranslations } from "next-intl";
 import { useVault } from "@/lib/vault/vault-context";
 import { API_PATH } from "@/lib/constants/auth/api-path";
 import { fetchApi } from "@/lib/url-helpers";
 import { readApiErrorBody } from "@/lib/http/read-api-error-body";
+import { handleStepUpError } from "@/lib/http/handle-step-up-error";
+import { useInlineReauth } from "@/hooks/auth/use-inline-reauth";
+import { RecentSessionRequiredDialog } from "@/components/auth/recent-session-required-dialog";
+import { PasskeyReauthDialog } from "@/components/auth/passkey-reauth-dialog";
 import { apiErrorToI18nKey } from "@/lib/http/api-error-codes";
 import { decryptData, type EncryptedData } from "@/lib/crypto/crypto-client";
 import { buildPersonalEntryAAD, VAULT_TYPE } from "@/lib/crypto/crypto-aad";
@@ -75,6 +79,7 @@ export function CreateDelegationDialog({
 }: Props) {
   const t = useTranslations("MachineIdentity.delegation");
   const tApi = useTranslations("ApiErrors");
+  const tCommon = useTranslations("Common");
   const { encryptionKey, userId } = useVault();
   const [search, setSearch] = useState("");
   const [selectedTokenId, setSelectedTokenId] = useState<string>("");
@@ -84,6 +89,8 @@ export function CreateDelegationDialog({
   );
   const [ttlSeconds, setTtlSeconds] = useState(900);
   const [submitting, setSubmitting] = useState(false);
+  const submitRetryRef = useRef<() => Promise<void>>(async () => {});
+  const inlineReauth = useInlineReauth(() => submitRetryRef.current());
   const [loaded, setLoaded] = useState(false);
   // Set once a load attempt finishes either way; a failed load leaves
   // `loaded` false, and this keeps the spinner from staying up after it.
@@ -216,6 +223,7 @@ export function CreateDelegationDialog({
         return;
       }
 
+      // @stepup id:vault-delegation-post
       const res = await fetchApi(API_PATH.VAULT_DELEGATION, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -230,7 +238,7 @@ export function CreateDelegationDialog({
         toast.success(t("created"));
         onOpenChange(false);
         onCreated();
-      } else {
+      } else if (!(await handleStepUpError(res, inlineReauth.triggerOnStaleError))) {
         // details.message is an untranslated server string; only the code is
         // shown, through the ApiErrors catalogue.
         const body = await readApiErrorBody(res);
@@ -242,6 +250,10 @@ export function CreateDelegationDialog({
       setSubmitting(false);
     }
   };
+
+  useEffect(() => {
+    submitRetryRef.current = () => handleSubmit();
+  });
 
   const filteredEntries = entries.filter((e) => {
     if (!search) return true;
@@ -400,6 +412,15 @@ export function CreateDelegationDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+
+      <RecentSessionRequiredDialog
+        {...inlineReauth.recentSessionDialogProps}
+        cancelLabel={tCommon("cancel")}
+      />
+      <PasskeyReauthDialog
+        {...inlineReauth.reauthDialogProps}
+        cancelLabel={tCommon("cancel")}
+      />
     </Dialog>
   );
 }

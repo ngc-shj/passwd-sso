@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
 const { mockCanUsePasskeyRecovery, mockReauthenticateWithPasskey, mockToastError } =
@@ -210,5 +210,47 @@ describe("useInlineReauth reauth failure mapping", () => {
     expect(screen.getByTestId("reauth-open")).toHaveTextContent("true");
     expect(screen.getByTestId("recent-session-open")).toHaveTextContent("false");
     expect(mockToastError).not.toHaveBeenCalled();
+  });
+});
+
+describe("useInlineReauth replay after the caller changed during the ceremony", () => {
+  let finish: (result: { ok: true }) => void;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockCanUsePasskeyRecovery.mockResolvedValue(true);
+    mockReauthenticateWithPasskey.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+  });
+
+  async function startCeremony(onSuccess: (arg: string) => Promise<void>) {
+    const utils = render(<Harness onSuccess={onSuccess} />);
+    fireEvent.click(screen.getByText("trigger-A"));
+    await waitFor(() => {
+      expect(screen.getByTestId("reauth-open")).toHaveTextContent("true");
+    });
+    fireEvent.click(screen.getByText("confirm"));
+    return utils;
+  }
+
+  it("replays nothing once the component has unmounted", async () => {
+    const onSuccess = vi.fn(async () => {});
+    const { unmount } = await startCeremony(onSuccess);
+    unmount();
+    await act(async () => finish({ ok: true }));
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it("replays through the handler of the latest render", async () => {
+    const before = vi.fn(async () => {});
+    const after = vi.fn(async () => {});
+    const { rerender } = await startCeremony(before);
+    rerender(<Harness onSuccess={after} />);
+    await act(async () => finish({ ok: true }));
+    expect(after).toHaveBeenCalledWith("target-A");
+    expect(before).not.toHaveBeenCalled();
   });
 });

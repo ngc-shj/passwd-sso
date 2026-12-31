@@ -8,7 +8,7 @@
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { mockI18nNavigation } from "@/__tests__/helpers/mock-app-navigation";
 
@@ -32,6 +32,21 @@ const {
   mockToastSuccess: vi.fn(),
   mockToastError: vi.fn(),
   routerPush: vi.fn(),
+}));
+
+const { mockCanUsePasskeyRecovery, mockReauthenticateWithPasskey } = vi.hoisted(() => ({
+  mockCanUsePasskeyRecovery: vi.fn(),
+  mockReauthenticateWithPasskey: vi.fn(),
+}));
+
+import "@/__tests__/helpers/passkey-reauth-mocks";
+
+vi.mock("@/lib/auth/webauthn/can-use-passkey-recovery", () => ({
+  canUsePasskeyRecovery: mockCanUsePasskeyRecovery,
+}));
+
+vi.mock("@/lib/auth/webauthn/passkey-reauth-client", () => ({
+  reauthenticateWithPasskey: mockReauthenticateWithPasskey,
 }));
 
 vi.mock("next-intl", () => ({
@@ -62,7 +77,8 @@ vi.mock("@/lib/crypto/crypto-emergency", () => ({
     mockEncryptPrivateKey(priv, key),
 }));
 
-vi.mock("@/lib/http/api-error-codes", () => ({
+vi.mock("@/lib/http/api-error-codes", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/http/api-error-codes")>()),
   eaErrorToI18nKey: (e: unknown) => `ea:${String(e ?? "unknown")}`,
 }));
 
@@ -509,5 +525,124 @@ describe("GrantCard display", () => {
       true, true, false, false, false,
     ]);
     expect(steps[2].className).toContain("border-primary");
+  });
+});
+
+function staleResponse(): Response {
+  return new Response(JSON.stringify({ error: "SESSION_STEP_UP_REQUIRED" }), { status: 403 });
+}
+
+describe("GrantCard step-up", () => {
+  const requested = { ...baseGrant, status: EA_STATUS.REQUESTED };
+  const vaultKey = new Uint8Array(32);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFetchApi.mockReset();
+    mockCanUsePasskeyRecovery.mockResolvedValue(true);
+    mockReauthenticateWithPasskey.mockResolvedValue({ ok: true });
+    mockUseVault.mockReturnValue({ status: VAULT_STATUS.UNLOCKED, encryptionKey: vaultKey });
+    let pair = 0;
+    mockGenerateECDH.mockImplementation(async () => {
+      pair += 1;
+      return { publicKey: `pub-${pair}`, privateKey: `priv-${pair}` };
+    });
+    mockExportPublicKey.mockImplementation(async (key: string) => key);
+    mockExportPrivateKey.mockImplementation(async () => new Uint8Array(48));
+    mockEncryptPrivateKey.mockResolvedValue({ ciphertext: "ct", iv: "iv", authTag: "tag" });
+  });
+
+  function clickApprove() {
+    const buttons = screen.getAllByText("approveRequest");
+    fireEvent.click(buttons[buttons.length - 1]);
+  }
+
+  it("approves the same grant after a passkey reauth", async () => {
+    mockFetchApi.mockResolvedValueOnce(staleResponse()).mockResolvedValueOnce({ ok: true });
+    const onRefresh = vi.fn();
+    render(<GrantCard grant={requested} currentUserId="owner-1" onRefresh={onRefresh} />);
+    clickApprove();
+    fireEvent.click(await screen.findByTestId("passkey-reauth-action"));
+
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
+    expect(mockFetchApi.mock.calls.map((c) => c[0])).toEqual([
+      "/api/emergency-access/grant-1/approve",
+      "/api/emergency-access/grant-1/approve",
+    ]);
+    expect(mockToastError).not.toHaveBeenCalled();
+  });
+
+  it("accepts with a newly generated key pair after a passkey reauth", async () => {
+    mockFetchApi.mockResolvedValueOnce(staleResponse()).mockResolvedValueOnce({ ok: true });
+    const onRefresh = vi.fn();
+    render(<GrantCard grant={baseGrant} currentUserId="grantee-1" onRefresh={onRefresh} />);
+    fireEvent.click(screen.getByRole("button", { name: "accept" }));
+    fireEvent.click(await screen.findByTestId("passkey-reauth-action"));
+
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
+    expect(mockFetchApi.mock.calls.map((c) => c[0])).toEqual([
+      "/api/emergency-access/grant-1/accept",
+      "/api/emergency-access/grant-1/accept",
+    ]);
+    expect(mockFetchApi.mock.calls.map((c) => JSON.parse(c[1].body).granteePublicKey)).toEqual([
+      "pub-1",
+      "pub-2",
+    ]);
+    expect(mockToastError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["approve", requested, "owner-1", clickApprove],
+    [
+      "accept",
+      baseGrant,
+      "grantee-1",
+      () => fireEvent.click(screen.getByRole("button", { name: "accept" })),
+    ],
+  ])("asks for a fresh sign-in on a stale %s when no passkey is available", async (_name, grant, userId, click) => {
+    mockCanUsePasskeyRecovery.mockResolvedValue(false);
+    mockFetchApi.mockResolvedValueOnce(staleResponse());
+    render(<GrantCard grant={grant} currentUserId={userId} onRefresh={vi.fn()} />);
+    click();
+
+    expect(await screen.findByTestId("recent-session-dialog")).toBeInTheDocument();
+    expect(mockFetchApi).toHaveBeenCalledTimes(1);
+    expect(mockToastError).not.toHaveBeenCalled();
+  });
+
+  describe("vault locked while the passkey prompt is open", () => {
+    async function startCeremony() {
+      let finish: (result: { ok: true }) => void = () => {};
+      mockReauthenticateWithPasskey.mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      mockFetchApi.mockResolvedValueOnce(staleResponse());
+      const props = { grant: baseGrant, currentUserId: "grantee-1", onRefresh: vi.fn() };
+      const utils = render(<GrantCard {...props} />);
+      fireEvent.click(screen.getByRole("button", { name: "accept" }));
+      fireEvent.click(await screen.findByTestId("passkey-reauth-action"));
+      const settle = () => act(async () => finish({ ok: true }));
+      return { ...utils, props, settle };
+    }
+
+    it("does not accept once the card has unmounted", async () => {
+      const { unmount, settle } = await startCeremony();
+      unmount();
+      await settle();
+      expect(mockFetchApi).toHaveBeenCalledTimes(1);
+      expect(mockEncryptPrivateKey).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not accept with the key held before the lock", async () => {
+      const { rerender, props, settle } = await startCeremony();
+      mockUseVault.mockReturnValue({ status: VAULT_STATUS.LOCKED, encryptionKey: null });
+      rerender(<GrantCard {...props} />);
+      await settle();
+      expect(mockToastError).toHaveBeenCalledWith("vaultUnlockRequired");
+      expect(mockFetchApi).toHaveBeenCalledTimes(1);
+      expect(mockEncryptPrivateKey).toHaveBeenCalledTimes(1);
+    });
   });
 });

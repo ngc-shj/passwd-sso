@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { TeamInvitation } from "@prisma/client";
 import { randomBytes } from "node:crypto";
 import { auth } from "@/auth";
+import { requireRecentCurrentAuthMethod } from "@/lib/auth/session/recent-current-auth-method";
 import { prisma } from "@/lib/prisma";
 import { hashToken } from "@/lib/crypto/crypto-server";
 import { logAuditInTx, teamAuditBase } from "@/lib/audit/audit";
@@ -84,6 +85,10 @@ async function handlePOST(req: NextRequest, { params }: Params) {
   } catch (e) {
     return handleAuthError(e);
   }
+
+  // @stepup id:team-invitations-post method:POST
+  const stepUpError = await requireRecentCurrentAuthMethod(req, session.user.id);
+  if (stepUpError) return stepUpError;
 
   const result = await parseBody(req, inviteSchema);
   if (!result.ok) return result.response;
