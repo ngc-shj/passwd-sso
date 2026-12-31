@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -33,6 +33,12 @@ import {
 import { eaErrorToI18nKey } from "@/lib/http/api-error-codes";
 import { fetchApi } from "@/lib/url-helpers";
 import { readApiErrorBody } from "@/lib/http/read-api-error-body";
+import { handleStepUpError } from "@/lib/http/handle-step-up-error";
+import { useInlineReauth } from "@/hooks/auth/use-inline-reauth";
+import { RecentSessionRequiredDialog } from "@/components/auth/recent-session-required-dialog";
+import { PasskeyReauthDialog } from "@/components/auth/passkey-reauth-dialog";
+
+type GrantStepUpAction = "request" | "approve" | "accept";
 
 interface Grant {
   id: string;
@@ -174,6 +180,8 @@ export function GrantCard({ grant, currentUserId, onRefresh }: GrantCardProps) {
   const router = useRouter();
   const { status: vaultStatus, encryptionKey } = useVault();
   const [accepting, setAccepting] = useState(false);
+  const retryRef = useRef<(action: GrantStepUpAction) => Promise<void>>(async () => {});
+  const inlineReauth = useInlineReauth<GrantStepUpAction>((action) => retryRef.current(action));
   const isOwner = grant.ownerId === currentUserId;
   // Client-side wait-period check. When true, the "Access Vault" button is shown
   // even though status is still REQUESTED. The server auto-promotes to ACTIVATED
@@ -186,6 +194,8 @@ export function GrantCard({ grant, currentUserId, onRefresh }: GrantCardProps) {
   const displayName = isOwner
     ? grant.grantee?.name || grant.granteeEmail
     : grant.owner.name || grant.owner.email || "";
+
+  const translateApiError = (error: unknown) => t(eaErrorToI18nKey(error));
 
   const handleRevoke = async (permanent: boolean) => {
     try {
@@ -207,13 +217,14 @@ export function GrantCard({ grant, currentUserId, onRefresh }: GrantCardProps) {
 
   const handleApprove = async () => {
     try {
+      // @stepup id:emergency-access-approve-post
       const res = await fetchApi(apiPath.emergencyGrantAction(grant.id, "approve"), {
         method: "POST",
       });
       if (res.ok) {
         toast.success(t("approved"));
         onRefresh();
-      } else {
+      } else if (!(await handleStepUpError(res, inlineReauth.triggerOnStaleError, "approve"))) {
         toast.error(translateApiError((await readApiErrorBody(res))?.error));
       }
     } catch {
@@ -223,13 +234,14 @@ export function GrantCard({ grant, currentUserId, onRefresh }: GrantCardProps) {
 
   const handleRequest = async () => {
     try {
+      // @stepup id:emergency-access-request-post
       const res = await fetchApi(apiPath.emergencyGrantAction(grant.id, "request"), {
         method: "POST",
       });
       if (res.ok) {
         toast.success(t("requested"));
         onRefresh();
-      } else {
+      } else if (!(await handleStepUpError(res, inlineReauth.triggerOnStaleError, "request"))) {
         toast.error(translateApiError((await readApiErrorBody(res))?.error));
       }
     } catch {
@@ -247,8 +259,12 @@ export function GrantCard({ grant, currentUserId, onRefresh }: GrantCardProps) {
       const keyPair = await generateECDHKeyPair();
       const publicKeyJwk = await exportPublicKey(keyPair.publicKey);
       const privateKeyBytes = await exportPrivateKey(keyPair.privateKey);
-      const encryptedPrivKey = await encryptPrivateKey(privateKeyBytes, encryptionKey);
+      // Wipe the plaintext PKCS#8 whether or not encryption succeeded.
+      const encryptedPrivKey = await encryptPrivateKey(privateKeyBytes, encryptionKey).finally(
+        () => privateKeyBytes.fill(0),
+      );
 
+      // @stepup id:emergency-access-accept-post
       const res = await fetchApi(apiPath.emergencyGrantAction(grant.id, "accept"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -265,7 +281,7 @@ export function GrantCard({ grant, currentUserId, onRefresh }: GrantCardProps) {
       if (res.ok) {
         toast.success(t("accepted"));
         onRefresh();
-      } else {
+      } else if (!(await handleStepUpError(res, inlineReauth.triggerOnStaleError, "accept"))) {
         toast.error(translateApiError((await readApiErrorBody(res))?.error));
       }
     } catch {
@@ -291,7 +307,10 @@ export function GrantCard({ grant, currentUserId, onRefresh }: GrantCardProps) {
     }
   };
 
-  const translateApiError = (error: unknown) => t(eaErrorToI18nKey(error));
+  useEffect(() => {
+    const handlers = { request: handleRequest, approve: handleApprove, accept: handleAcceptGrant };
+    retryRef.current = (action) => handlers[action]();
+  });
 
   const vaultLocked = vaultStatus !== VAULT_STATUS.UNLOCKED;
 
@@ -492,6 +511,14 @@ export function GrantCard({ grant, currentUserId, onRefresh }: GrantCardProps) {
           </div>
         </div>
       </CardContent>
+      <RecentSessionRequiredDialog
+        {...inlineReauth.recentSessionDialogProps}
+        cancelLabel={t("cancel")}
+      />
+      <PasskeyReauthDialog
+        {...inlineReauth.reauthDialogProps}
+        cancelLabel={t("cancel")}
+      />
     </Card>
   );
 }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
 // ── Hoisted mocks ──────────────────────────────────────────
@@ -9,6 +9,21 @@ const { mockSetup, mockGetStrength, mockPush } = vi.hoisted(() => ({
   mockSetup: vi.fn(),
   mockGetStrength: vi.fn(),
   mockPush: vi.fn(),
+}));
+
+const { mockCanUsePasskeyRecovery, mockReauthenticateWithPasskey } = vi.hoisted(() => ({
+  mockCanUsePasskeyRecovery: vi.fn(),
+  mockReauthenticateWithPasskey: vi.fn(),
+}));
+
+import "@/__tests__/helpers/passkey-reauth-mocks";
+
+vi.mock("@/lib/auth/webauthn/can-use-passkey-recovery", () => ({
+  canUsePasskeyRecovery: mockCanUsePasskeyRecovery,
+}));
+
+vi.mock("@/lib/auth/webauthn/passkey-reauth-client", () => ({
+  reauthenticateWithPasskey: mockReauthenticateWithPasskey,
 }));
 
 vi.mock("next-intl", () => ({
@@ -64,6 +79,7 @@ import { VaultSetupWizard } from "./vault-setup-wizard";
 import { VaultUnlockError, VAULT_UNLOCK_INTERRUPTED, VAULT_SETUP_OUTCOME_UNKNOWN } from "@/lib/vault/vault-context";
 import { API_ERROR } from "@/lib/http/api-error-codes";
 import { SessionChangedError } from "@/lib/url-helpers";
+import { StepUpRequiredError } from "@/lib/http/handle-step-up-error";
 
 // ── Tests ───────────────────────────────────────────────────
 
@@ -266,5 +282,74 @@ describe("VaultSetupWizard form behavior", () => {
     fireEvent.click(toggle);
 
     expect(input).toHaveAttribute("type", "text");
+  });
+});
+
+describe("VaultSetupWizard step-up", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSetup.mockReset();
+    mockGetStrength.mockReturnValue({ level: 0, labelKey: null });
+    mockReauthenticateWithPasskey.mockResolvedValue({ ok: true });
+  });
+
+  function submit() {
+    render(<VaultSetupWizard />);
+    typeInto("passphrase", VALID_PASSPHRASE);
+    typeInto("confirmPassphrase", VALID_PASSPHRASE);
+    fireEvent.click(screen.getByText("setupButton"));
+  }
+
+  it("runs setup again with the same passphrase after a passkey reauth", async () => {
+    mockCanUsePasskeyRecovery.mockResolvedValue(true);
+    mockSetup.mockRejectedValueOnce(new StepUpRequiredError()).mockResolvedValueOnce(undefined);
+    submit();
+    fireEvent.click(await screen.findByTestId("passkey-reauth-action"));
+
+    await waitFor(() => expect(mockSetup).toHaveBeenCalledTimes(2));
+    expect(mockSetup.mock.calls).toEqual([[VALID_PASSPHRASE], [VALID_PASSPHRASE]]);
+    expect(screen.queryByText("setupError")).toBeNull();
+  });
+
+  it("locks both inputs while setup runs, so a replay sends what was confirmed", async () => {
+    let refuse: (reason: Error) => void = () => {};
+    mockCanUsePasskeyRecovery.mockResolvedValue(false);
+    mockSetup.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+    );
+    submit();
+
+    expect(screen.getByLabelText("passphrase")).toBeDisabled();
+    expect(screen.getByLabelText("confirmPassphrase")).toBeDisabled();
+    refuse(new StepUpRequiredError());
+    await waitFor(() => expect(screen.getByLabelText("passphrase")).toBeEnabled());
+    expect(screen.getByLabelText("confirmPassphrase")).toBeEnabled();
+  });
+
+  it("does not replay a passphrase that no longer matches its confirmation", async () => {
+    mockCanUsePasskeyRecovery.mockResolvedValue(true);
+    mockSetup.mockRejectedValueOnce(new StepUpRequiredError());
+    submit();
+    const verify = await screen.findByTestId("passkey-reauth-action");
+    typeInto("passphrase", `${VALID_PASSPHRASE}x`);
+    await act(async () => {
+      fireEvent.click(verify);
+    });
+
+    expect(mockReauthenticateWithPasskey).toHaveBeenCalledTimes(1);
+    expect(mockSetup).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for a fresh sign-in when no passkey is available", async () => {
+    mockCanUsePasskeyRecovery.mockResolvedValue(false);
+    mockSetup.mockRejectedValueOnce(new StepUpRequiredError());
+    submit();
+
+    expect(await screen.findByTestId("recent-session-dialog")).toBeInTheDocument();
+    expect(mockSetup).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("setupError")).toBeNull();
+    expect(screen.getByText("setupButton")).toBeEnabled();
   });
 });

@@ -35,6 +35,7 @@ import {
 import { VAULT_STATUS } from "@/lib/constants";
 import { SessionChangedError } from "@/lib/url-helpers";
 import { API_ERROR } from "@/lib/http/api-error-codes";
+import { isStepUpRequiredError } from "@/lib/http/handle-step-up-error";
 import { stashPrf, clearPrf } from "@/lib/auth/prf-handoff";
 import {
   encryptData,
@@ -824,6 +825,31 @@ describe("VaultProvider — setup zeroizes its local key material", () => {
     expect(result.current.encryptionKey).toBeNull();
     expect(allZero(captured.secretKey)).toBe(true);
     expect(allZero(captured.ecdhPrivBytes)).toBe(true);
+  }, 30_000);
+
+  it("throws StepUpRequiredError, installs no key and zeroizes both keys when setup needs a recent sign-in", async () => {
+    const { result, captured, caught } = await setupWith({
+      ok: false,
+      status: 403,
+      json: async () => ({ error: API_ERROR.SESSION_STEP_UP_REQUIRED }),
+    });
+
+    expect(isStepUpRequiredError(caught)).toBe(true);
+    expect(result.current.status).toBe(VAULT_STATUS.SETUP_REQUIRED);
+    expect(result.current.encryptionKey).toBeNull();
+    expect(allZero(captured.secretKey)).toBe(true);
+    expect(allZero(captured.ecdhPrivBytes)).toBe(true);
+  }, 30_000);
+
+  it("throws the refusal's own code on another 403", async () => {
+    const { caught } = await setupWith({
+      ok: false,
+      status: 403,
+      json: async () => ({ error: API_ERROR.FORBIDDEN }),
+    });
+
+    expect(isStepUpRequiredError(caught)).toBe(false);
+    expect((caught as Error).message).toBe(API_ERROR.FORBIDDEN);
   }, 30_000);
 
   it("keeps working copies of the keys after a successful setup while zeroizing the locals", async () => {

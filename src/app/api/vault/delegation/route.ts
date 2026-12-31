@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
+import { requireRecentCurrentAuthMethod } from "@/lib/auth/session/recent-current-auth-method";
 import { prisma } from "@/lib/prisma";
 import { withBypassRls } from "@/lib/tenant-rls";
 import { BYPASS_GRANT } from "@/lib/tenant-rls-grants";
@@ -91,6 +92,11 @@ async function handlePOST(request: NextRequest) {
   if (!tenantId) {
     return errorResponse(API_ERROR.NO_TENANT);
   }
+
+  // Before the limiter, so a refusal does not spend the quota the retry needs.
+  // @stepup id:vault-delegation-post method:POST
+  const stepUpError = await requireRecentCurrentAuthMethod(request, session.user.id);
+  if (stepUpError) return stepUpError;
 
   // Rate limit
   const blocked = await checkRateLimitOrFail({

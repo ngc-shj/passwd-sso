@@ -60,6 +60,10 @@ vi.mock("@/lib/auth/session/user-auth-serialization", async (importOriginal) => 
   isSessionRowLive: mockIsSessionRowLive,
 }));
 vi.mock("@/auth", () => ({ auth: mockAuth }));
+const { mockRequireRecentSession } = vi.hoisted(() => ({ mockRequireRecentSession: vi.fn() }));
+vi.mock("@/lib/auth/session/recent-current-auth-method", () => ({
+  requireRecentCurrentAuthMethod: mockRequireRecentSession,
+}));
 vi.mock("@/lib/tenant-context", () => ({ resolveUserTenantId: mockResolveUserTenantId }));
 vi.mock("@/lib/security/rate-limit", () => ({
   createRateLimiter: mockCreateRateLimiter,
@@ -159,6 +163,7 @@ const makeGetRequest = () =>
 describe("POST /api/vault/delegation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRequireRecentSession.mockResolvedValue(null);
     mockIsSessionRowLive.mockResolvedValue(true);
     mockAuth.mockResolvedValue({ user: { id: USER_ID } });
     mockResolveUserTenantId.mockResolvedValue(TENANT_ID);
@@ -177,6 +182,18 @@ describe("POST /api/vault/delegation", () => {
       expiresAt: EXPIRES_AT,
     });
     mockStoreDelegationEntries.mockResolvedValue(undefined);
+  });
+
+  it("refuses a stale session with 403 and opens no delegation session", async () => {
+    mockRequireRecentSession.mockResolvedValue(
+      Response.json({ error: "SESSION_STEP_UP_REQUIRED" }, { status: 403 }),
+    );
+    const res = await POST(makePostRequest(VALID_POST_BODY));
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("SESSION_STEP_UP_REQUIRED");
+    expect(mockRateLimiterCheck).not.toHaveBeenCalled();
+    expect(mockPrismaDelegationSession.create).not.toHaveBeenCalled();
+    expect(mockStoreDelegationEntries).not.toHaveBeenCalled();
   });
 
   it("returns 401 when no session", async () => {

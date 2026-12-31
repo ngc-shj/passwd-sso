@@ -1,5 +1,6 @@
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 import { injectSession } from "../helpers/auth";
+import { refreshSessionRecency } from "../helpers/db";
 import { getAuthState } from "../helpers/fixtures";
 import { VaultLockPage } from "../page-objects/vault-lock.page";
 import { EmergencyAccessPage } from "../page-objects/emergency-access.page";
@@ -109,6 +110,9 @@ test.describe.serial("Emergency Access", () => {
 
     const eaPage = new EmergencyAccessPage(grantorPage);
     await expect(eaPage.addTrustedContactButton).toBeVisible({ timeout: 10_000 });
+
+    // Creating a grant needs a recent sign-in; the seeded session ages with the suite.
+    await refreshSessionRecency(getAuthState().eaGrantor.sessionToken);
 
     // Create a grant with a unique email to avoid duplicate-grant conflict
     await eaPage.createGrant(NEW_GRANTEE_EMAIL, 7);

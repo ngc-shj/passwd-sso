@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createHash, randomBytes } from "crypto";
 import { auth } from "@/auth";
+import { requireRecentCurrentAuthMethod } from "@/lib/auth/session/recent-current-auth-method";
 import { prisma } from "@/lib/prisma";
 import { createRateLimiter } from "@/lib/security/rate-limit";
 import { hmacVerifier } from "@/lib/crypto/crypto-server";
@@ -111,6 +112,12 @@ async function handlePOST(request: NextRequest) {
   if (existingUser?.vaultSetupAt) {
     return errorResponse(API_ERROR.VAULT_ALREADY_SETUP);
   }
+
+  // After the check above, so a retry whose first 201 was lost still learns the
+  // vault exists without a reauth prompt.
+  // @stepup id:vault-setup-post method:POST
+  const stepUpError = await requireRecentCurrentAuthMethod(request, session.user.id);
+  if (stepUpError) return stepUpError;
 
   const result = await parseBody(request, setupSchema);
   if (!result.ok) return result.response;

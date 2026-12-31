@@ -43,6 +43,10 @@ const {
 });
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
+const { mockRequireRecentSession } = vi.hoisted(() => ({ mockRequireRecentSession: vi.fn() }));
+vi.mock("@/lib/auth/session/recent-current-auth-method", () => ({
+  requireRecentCurrentAuthMethod: mockRequireRecentSession,
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     emergencyAccessGrant: mockPrismaGrant,
@@ -86,10 +90,36 @@ const requestedGrant = {
 describe("POST /api/emergency-access/[id]/approve", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRequireRecentSession.mockResolvedValue(null);
     mockAuth.mockResolvedValue({ user: { id: "owner-1" } });
     mockPrismaGrant.findUnique.mockResolvedValue(requestedGrant);
     mockPrismaGrant.updateMany.mockResolvedValue({ count: 1 });
     mockPrismaUser.findUnique.mockResolvedValue({ email: "grantee@test.com", name: "Grantee Name" });
+  });
+
+  it("refuses a stale session with 403 and leaves the grant unchanged", async () => {
+    mockRequireRecentSession.mockResolvedValue(
+      Response.json({ error: "SESSION_STEP_UP_REQUIRED" }, { status: 403 }),
+    );
+    const res = await POST(
+      createRequest("POST", "http://localhost/api/emergency-access/grant-1/approve"),
+      createParams({ id: "grant-1" }),
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("SESSION_STEP_UP_REQUIRED");
+    expect(mockPrismaGrant.updateMany).not.toHaveBeenCalled();
+    expect(mockLogAuditInTx).not.toHaveBeenCalled();
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it("answers a non-owner 404 without asking for step-up", async () => {
+    mockAuth.mockResolvedValue({ user: { id: "other-user" } });
+    const res = await POST(
+      createRequest("POST", "http://localhost/api/emergency-access/grant-1/approve"),
+      createParams({ id: "grant-1" }),
+    );
+    expect(res.status).toBe(404);
+    expect(mockRequireRecentSession).not.toHaveBeenCalled();
   });
 
   it("returns 401 when unauthenticated", async () => {

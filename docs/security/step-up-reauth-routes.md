@@ -35,9 +35,11 @@ freshness check to the wrong user.
 A mutation is in scope when it touches one of these:
 
 1. **Identity / access grant** — adding/removing a member, changing a member role,
-   distributing a team key to a member (grants or revokes vault-key access);
+   inviting one, distributing a team key to a member (grants or revokes vault-key
+   access); authorizing an agent to decrypt entries; running a directory sync;
    service accounts; passkey registration and removal; break-glass grants.
-2. **Key custody** — key rotation, key material lifecycle.
+2. **Key custody** — key rotation, key material lifecycle, registering a public key that
+   other people's clients then encrypt to without asking them.
 3. **External sink / integration config** — webhooks, audit delivery targets,
    directory-sync, MCP clients (an attacker-controlled sink exfiltrates data).
 4. **Security policy** — tenant/team security policy (timeouts, CIDR allowlist,
@@ -67,11 +69,11 @@ recoverable soft-delete/trash path is friction-free. An update keeps the last 20
 versions of an entry's full blob and none of its overview, so repeated overwrites
 can push the original out; step-up does not cover that.
 
-Emergency access gives another person the vault key, so it counts as classes 1 and 2
-when a route is classified. Whether to gate it is undecided: its mutations that need
-only a session are in the Deferred table, except declining a grant, which gives no
-access and is in `scripts/checks/stepup-ungated-routes.txt` with the invitation-token
-routes.
+Emergency access gives another person the vault key, so it counts as classes 1 and 2.
+Creating a grant, accepting one by id and approving a request early are gated. The rest
+of its mutations are under "Mutations decided not to need step-up" below, or are in
+`scripts/checks/stepup-ungated-routes.txt` (declining a grant, and the routes that take
+an invitation token).
 
 ## Tenant routes (gated)
 
@@ -100,6 +102,7 @@ second column. Keep it in step with the route handlers.
 | `/api/tenant/scim-tokens/[tokenId]` | DELETE | token lifecycle |
 | `/api/directory-sync` | POST | integration config |
 | `/api/directory-sync/[id]` | PUT, DELETE | integration config |
+| `/api/directory-sync/[id]/run` | POST | identity (adds, reactivates and deactivates members) |
 | `/api/tenant/service-accounts` | POST | identity |
 | `/api/tenant/service-accounts/[id]` | PUT, DELETE | identity |
 | `/api/tenant/service-accounts/[id]/public-key` | PUT, DELETE | key custody (the public key entry keys are wrapped to) |
@@ -121,6 +124,7 @@ second column. Keep it in step with the route handlers.
 | `/api/teams/[teamId]/policy` | PUT | security policy |
 | `/api/teams/[teamId]/members/[memberId]` | PUT, DELETE | identity (role change / removal) |
 | `/api/teams/[teamId]/members` | POST | identity (add member → grants key access) |
+| `/api/teams/[teamId]/invitations` | POST | identity (once accepted, an admin's unlocked browser distributes the team key to the new member with no prompt) |
 | `/api/teams/[teamId]/members/[memberId]/confirm-key` | POST | key custody (key distribution) |
 | `/api/teams/[teamId]/members/[memberId]/approve` | POST | identity (admits a SCIM-pending member to the team) |
 | `/api/teams/[teamId]/members/[memberId]/reject` | POST | identity (discards a SCIM-pending membership) |
@@ -157,6 +161,21 @@ enough.
 | `/api/mcp/authorize` | GET | high-privilege grant (entry to the MCP consent page); a stale session is redirected to sign-in, not answered 403 |
 | `/api/mcp/authorize/consent` | POST | high-privilege grant (MCP client consent); a stale session is redirected back to `/api/mcp/authorize`, not answered 403 |
 
+## Emergency access, vault setup and delegation routes (gated)
+
+The refusal of these is recovered in the page: a user with a usable passkey confirms it
+and the same action is sent again. Without one, the user is asked to sign in again and
+repeats the action.
+
+| Route | Method(s) | Class |
+|-------|-----------|-------|
+| `/api/emergency-access` | POST | identity (creates a grant; once accepted, the owner's unlocked browser sends the wrapped vault key with no prompt) |
+| `/api/emergency-access/[id]/request` | POST | identity (starts the wait period; when it ends, access opens with no further check, and the grantee's cookie also returns the wrapped keys a passphrase guess can be tested on) |
+| `/api/emergency-access/[id]/approve` | POST | identity (opens access at once, skipping the wait period) |
+| `/api/emergency-access/[id]/accept` | POST | key custody (registers the public key the vault key is wrapped to) |
+| `/api/vault/setup` | POST | key custody (registers the public key a team key is wrapped to) |
+| `/api/vault/delegation` | POST | identity (authorizes an MCP client's agent to decrypt the named entries) |
+
 ## Vault-data permanent-delete routes (gated — class 7)
 
 Irreversible hard-deletes of password entries. Soft-delete (trash) is NOT here.
@@ -182,23 +201,45 @@ ceremony is stronger. Recorded in `scripts/checks/stepup-delete-exempt.txt`.
 
 | Route | Method | Why deferred |
 |-------|--------|--------------|
-| `/api/teams/[teamId]/invitations` | POST | invite is a *precursor* to membership; no immediate key access (the grant happens at member-add / confirm-key, both gated). Re-evaluate if invites ever auto-grant access. |
 | `/api/teams/[teamId]/invitations/[invId]` | DELETE | cancel invite — low impact (no access change). |
-| `/api/directory-sync/[id]/run` | POST | not decided. A run can add, reactivate and deactivate members, and `force` skips the limit on how many; its config routes are gated. |
-| `/api/tenant/access-requests` | POST | not decided. Files a JIT request; nothing is granted until the approve route, which is gated. Also reachable by an `sa_` token, which has no session. |
-| `/api/tenant/members/[userId]/reset-vault/[resetId]/revoke` | POST | not decided. Cancels a pending vault reset, so it prevents a deletion; starting and approving a reset are gated. |
-| `/api/user/mcp-tokens` | DELETE | not decided. Revokes the caller's MCP grants; `/api/api-keys/[id]` DELETE is gated. |
-| `/api/user/mcp-tokens/[id]` | DELETE | not decided. Same as above, for one grant. |
-| `/api/emergency-access` | POST | not decided. Creates a grant. Once the grantee accepts, the owner's unlocked browser sends the wrapped vault key on its own, with no prompt; access then needs a request plus the wait period or `[id]/approve`. |
-| `/api/emergency-access/[id]/accept` | POST | not decided. The invited account registers the public key the vault key is wrapped to, on its session alone; the service-account public-key routes are gated. |
-| `/api/emergency-access/[id]/confirm` | POST | not decided. Stores the vault key wrapped for the grantee. The owner's client calls it in the background while the vault is unlocked, so a step-up refusal here would not reach the user. |
-| `/api/emergency-access/[id]/request` | POST | not decided. The grantee starts the wait period, after which access opens; the owner is emailed and can refuse until then. |
-| `/api/emergency-access/[id]/approve` | POST | not decided. Activates a requested grant at once, skipping the wait period, on the owner's session alone. |
-| `/api/emergency-access/[id]/revoke` | POST | not decided. With `permanent`, ends the grant and erases the wrapped key; without it, refuses a pending request and leaves the grant in place. |
-| `/api/passwords/[id]/attachments/[attachmentId]/migrate` | PUT | not decided. Re-wraps a legacy attachment under a new key; the team counterpart is gated. |
-| `/api/vault/setup` | POST | not decided. Registers the user's first public key, refused once a vault exists. A team admin's unlocked browser wraps the team key to it on its own (`confirm-key`, gated on the admin's session). |
-| `/api/sessions` | DELETE | not decided. Signs out the caller's other sessions and revokes their extension and iOS tokens; `/api/api-keys/[id]` DELETE is gated. |
-| `/api/vault/delegation` | POST | not decided. Lets an MCP token the user already consented to (gated) use named entries. |
+
+## Mutations decided not to need step-up
+
+A mutation needs step-up when a session cookie alone lets its holder have a key they
+control registered as one other people's clients encrypt to, widen someone's access, or
+change membership. It does not when it only takes access away, which is also how a user
+responds to a compromise, or when the cookie alone gains its holder nothing because a
+gated step or a secret is still needed. These were decided on that rule:
+
+- `POST /api/emergency-access/[id]/confirm`: the owner's client calls it in the
+  background, so a refusal would never be seen. A usable wrap needs the unlocked vault
+  key. A cookie alone can store an unusable one, which exposes nothing but silently
+  ends a pending request and breaks that grant until the owner's next key rotation or
+  a new grant. An owner who can no longer unlock their vault can do neither.
+- `POST /api/emergency-access/[id]/revoke`: takes access away. Refusing a pending request
+  is time-critical. A permanent revoke is undone by a new grant and a new
+  acceptance, which need the owner's unlocked vault: if the owner cannot unlock it, the
+  contact's access is lost.
+- `DELETE /api/sessions`: takes access away; undone by signing in, and on each browser
+  extension and phone by connecting it again, since their tokens are revoked too.
+- `DELETE /api/user/mcp-tokens`, `DELETE /api/user/mcp-tokens/[id]`: take access away;
+  undone by a new consent, which is gated.
+- `POST /api/tenant/access-requests`: grants nothing until the approve route, which is
+  gated and refuses the requester. It also accepts an `sa_` token, which has no session.
+- `POST /api/tenant/members/[userId]/reset-vault/[resetId]/revoke`: cancels a pending
+  deletion; undone by starting and approving the reset again, both gated. The start is
+  limited to one per member per day, so each cancellation can cost up to a day.
+- `PUT /api/passwords/[id]/attachments/[attachmentId]/migrate`: rewrites one of the
+  caller's own attachments and gives no one access. A cookie alone can store an
+  unusable key, which loses the attachment and stops key rotation until it is deleted;
+  the ungated delete can already do the first and the ungated upload the second. Key
+  rotation calls it in a loop that a refusal would stop part way.
+
+Revocations in the gated tables (API keys, SCIM and service-account tokens, passkeys,
+break-glass) stay gated, and so does denying a JIT request. A new route is ungated on
+this rule when it ends the caller's own access, ends access the caller gave to their own
+vault, or cancels a pending request without judging it. One that acts on another
+person's credentials or a shared integration is gated like its siblings.
 
 ## Maintenance
 

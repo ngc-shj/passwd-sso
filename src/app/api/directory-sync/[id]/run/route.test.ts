@@ -25,6 +25,10 @@ const {
 }));
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
+const { mockRequireRecentSession } = vi.hoisted(() => ({ mockRequireRecentSession: vi.fn() }));
+vi.mock("@/lib/auth/session/recent-current-auth-method", () => ({
+  requireRecentCurrentAuthMethod: mockRequireRecentSession,
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     directorySyncConfig: { findFirst: mockConfigFindFirst },
@@ -96,11 +100,36 @@ const CTX = createParams({ id: "config-1" });
 describe("POST /api/directory-sync/[id]/run", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRequireRecentSession.mockResolvedValue(null);
     mockAuth.mockResolvedValue(DEFAULT_SESSION);
     mockRequireTenantPermission.mockResolvedValue(MEMBER);
     mockConfigFindFirst.mockResolvedValue(BASE_CONFIG);
     mockRunDirectorySync.mockResolvedValue(SUCCESS_RESULT);
     mockRateLimitCheck.mockResolvedValue({ allowed: true });
+  });
+
+  it.each([
+    ["a plain run", { dryRun: false, force: false }],
+    ["a forced run", { dryRun: false, force: true }],
+    ["a dry run", { dryRun: true, force: false }],
+  ])("refuses %s from a stale session with 403 and runs nothing", async (_name, body) => {
+    mockRequireRecentSession.mockResolvedValue(
+      Response.json({ error: "SESSION_STEP_UP_REQUIRED" }, { status: 403 }),
+    );
+    const res = await POST(createRequest("POST", ROUTE_URL, { body }), CTX);
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("SESSION_STEP_UP_REQUIRED");
+    expect(mockRateLimitCheck).not.toHaveBeenCalled();
+    expect(mockRunDirectorySync).not.toHaveBeenCalled();
+  });
+
+  it("answers a caller without the permission 403 FORBIDDEN without asking for step-up", async () => {
+    mockRequireTenantPermission.mockRejectedValue(
+      Object.assign(new Error("FORBIDDEN"), { name: "TenantAuthError", status: 403 }),
+    );
+    const res = await POST(createRequest("POST", ROUTE_URL), CTX);
+    expect((await res.json()).error).toBe("FORBIDDEN");
+    expect(mockRequireRecentSession).not.toHaveBeenCalled();
   });
 
   it("returns 401 when unauthenticated", async () => {

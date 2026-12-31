@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
+import { requireRecentCurrentAuthMethod } from "@/lib/auth/session/recent-current-auth-method";
 import { prisma } from "@/lib/prisma";
 import { acceptEmergencyGrantByIdSchema } from "@/lib/validations";
 import { transition } from "@/lib/emergency-access/emergency-access-state";
@@ -59,6 +60,10 @@ async function handlePOST(
   if (grant.ownerId === session.user.id) {
     return errorResponse(API_ERROR.CANNOT_GRANT_SELF);
   }
+
+  // @stepup id:emergency-access-accept-post method:POST
+  const stepUpError = await requireRecentCurrentAuthMethod(req, session.user.id);
+  if (stepUpError) return stepUpError;
 
   const result = await parseBody(req, acceptEmergencyGrantByIdSchema);
   if (!result.ok) return result.response;

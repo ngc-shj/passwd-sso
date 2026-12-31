@@ -17,6 +17,10 @@ const { mockAuth, mockPrismaUser, mockPrismaVaultKey, mockTransaction, mockRateL
   };
 });
 vi.mock("@/auth", () => ({ auth: mockAuth }));
+const { mockRequireRecentSession } = vi.hoisted(() => ({ mockRequireRecentSession: vi.fn() }));
+vi.mock("@/lib/auth/session/recent-current-auth-method", () => ({
+  requireRecentCurrentAuthMethod: mockRequireRecentSession,
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: mockPrismaUser,
@@ -73,9 +77,31 @@ const validBody = {
 describe("POST /api/vault/setup", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRequireRecentSession.mockResolvedValue(null);
     mockAuth.mockResolvedValue({ user: { id: "test-user-id" } });
     mockRateLimiter.check.mockResolvedValue({ allowed: true });
     mockTransaction.mockResolvedValue([{}, {}]);
+  });
+
+  it("refuses a stale session with 403 and writes no vault", async () => {
+    mockPrismaUser.findUnique.mockResolvedValue({ vaultSetupAt: null });
+    mockRequireRecentSession.mockResolvedValue(
+      Response.json({ error: "SESSION_STEP_UP_REQUIRED" }, { status: 403 }),
+    );
+    const res = await POST(createRequest("POST", "http://localhost:3000/api/vault/setup", { body: validBody }));
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("SESSION_STEP_UP_REQUIRED");
+    expect(mockTransaction).not.toHaveBeenCalled();
+    expect(mockPrismaUser.update).not.toHaveBeenCalled();
+    expect(mockPrismaVaultKey.create).not.toHaveBeenCalled();
+  });
+
+  it("reports an existing vault without asking for step-up", async () => {
+    mockPrismaUser.findUnique.mockResolvedValue({ vaultSetupAt: new Date() });
+    const res = await POST(createRequest("POST", "http://localhost:3000/api/vault/setup", { body: validBody }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("VAULT_ALREADY_SETUP");
+    expect(mockRequireRecentSession).not.toHaveBeenCalled();
   });
 
   it("returns 401 when unauthenticated", async () => {

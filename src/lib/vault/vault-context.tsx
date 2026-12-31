@@ -47,6 +47,7 @@ import { API_PATH, apiPath, VAULT_STATUS, ATTACHMENT_ENCRYPTION_MODE, INITIAL_VA
 import type { VaultStatus } from "@/lib/constants";
 import { API_ERROR } from "@/lib/http/api-error-codes";
 import { parseJsonBodyOnce, readApiErrorBody } from "@/lib/http/read-api-error-body";
+import { throwIfStepUp } from "@/lib/http/handle-step-up-error";
 import { fetchApi, SessionChangedError } from "@/lib/url-helpers";
 import { hexDecode, hexEncode } from "../crypto/crypto-utils";
 import { takePrf } from "@/lib/auth/prf-handoff";
@@ -817,6 +818,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       };
       let res: Response;
       try {
+        // @stepup id:vault-setup-post
         res = await fetchApi(API_PATH.VAULT_SETUP, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -843,6 +845,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       if (!res.ok) {
         // A refused session needs a new sign-in, as for the unlock paths.
         if (res.status === 401) throw new VaultUnlockError(API_ERROR.UNAUTHORIZED);
+        await throwIfStepUp(res);
         const err = await readApiErrorBody(res);
         if (res.status >= 500 && !is5xxPreRouteRefusal(err?.error)) {
           throw outcomeUnknown();

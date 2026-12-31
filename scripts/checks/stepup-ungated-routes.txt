@@ -78,6 +78,11 @@ POST /api/teams/invitations/accept  # invitation token, by the invited email's o
 
 # ─── Ends or refuses access, grants none ───
 DELETE /api/sessions/[id]  # signs out one of the caller's sessions
+DELETE /api/sessions  # signs out the caller's other sessions (doc: decided not to need step-up)
+DELETE /api/user/mcp-tokens  # ends the caller's MCP grants (doc: decided not to need step-up)
+DELETE /api/user/mcp-tokens/[id]  # ends one of the caller's MCP grants (doc: decided not to need step-up)
+POST /api/emergency-access/[id]/revoke  # ends the caller's grant or refuses a request on it (doc: decided not to need step-up)
+POST /api/tenant/members/[userId]/reset-vault/[resetId]/revoke  # cancels a pending vault reset (doc: decided not to need step-up)
 DELETE /api/vault/delegation  # ends the caller's delegation sessions; also called on vault lock
 DELETE /api/vault/delegation/[id]  # ends one of the caller's delegation sessions
 DELETE /api/tenant/operator-tokens/[id]  # revokes a token; decided for incident-response speed (docs/archive/review/admin-token-redesign-plan.md)
@@ -86,6 +91,8 @@ DELETE /api/share-links/[id]  # revokes a share link
 
 # ─── Requests or prepares; the granting step is a separate route ───
 POST /api/teams  # creates a team and its first key for the caller, who needs TEAM_CREATE; no existing team changes
+POST /api/tenant/access-requests  # files a JIT request; the approve route grants it (doc: decided not to need step-up)
+POST /api/emergency-access/[id]/confirm  # background call storing a wrap made with the unlocked vault key (doc: decided not to need step-up)
 POST /api/vault/ssh/sign-authorize  # authorizes and audits one signature the CLI agent makes with a key it already holds
 
 # ─── The caller's own content (doc: NOT gated) ───
@@ -95,6 +102,7 @@ POST /api/passwords/[id]/restore  # restores from trash
 POST /api/passwords/[id]/history/[historyId]/restore  # restores an earlier version
 POST /api/passwords/[id]/attachments  # adds an attachment
 DELETE /api/passwords/[id]/attachments/[attachmentId]  # deletes one attachment for good; the doc leaves attachments ungated
+PUT /api/passwords/[id]/attachments/[attachmentId]/migrate  # re-wraps one legacy attachment during key rotation (doc: decided not to need step-up)
 POST /api/passwords/bulk-archive  # archives entries, reversible
 POST /api/passwords/bulk-restore  # restores entries from trash
 POST /api/passwords/bulk-trash  # moves entries to trash, reversible until the trash is purged

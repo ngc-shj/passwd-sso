@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,6 +18,10 @@ import { toast } from "sonner";
 import { TEAM_ROLE, apiPath } from "@/lib/constants";
 import { fetchApi, appUrl } from "@/lib/url-helpers";
 import { parseJsonBodyOnce, readApiErrorBody } from "@/lib/http/read-api-error-body";
+import { handleStepUpError } from "@/lib/http/handle-step-up-error";
+import { useInlineReauth } from "@/hooks/auth/use-inline-reauth";
+import { RecentSessionRequiredDialog } from "@/components/auth/recent-session-required-dialog";
+import { PasskeyReauthDialog } from "@/components/auth/passkey-reauth-dialog";
 import { readNonEmptyStringField } from "@/lib/http/read-body-field";
 import { API_ERROR, apiErrorToI18nKey } from "@/lib/http/api-error-codes";
 import { COPY_OUTCOME, copySecretToClipboard } from "@/lib/clipboard/copy-secret";
@@ -30,11 +34,15 @@ interface Props {
 export function TeamInviteByEmailSection({ teamId, onSuccess }: Props) {
   const t = useTranslations("Team");
   const tApi = useTranslations("ApiErrors");
+  const tCommon = useTranslations("Common");
   const [invEmail, setInvEmail] = useState("");
   const [invRole, setInvRole] = useState<string>(TEAM_ROLE.MEMBER);
   const [inviting, setInviting] = useState(false);
   // The link is shown once: the server keeps only the token's digest.
   const [issuedLink, setIssuedLink] = useState<{ email: string; url: string } | null>(null);
+
+  const inviteRetryRef = useRef<() => Promise<void>>(async () => {});
+  const inlineReauth = useInlineReauth(() => inviteRetryRef.current());
 
   const handleInvite = async () => {
     const email = invEmail.trim();
@@ -42,6 +50,7 @@ export function TeamInviteByEmailSection({ teamId, onSuccess }: Props) {
     setInviting(true);
     setIssuedLink(null);
     try {
+      // @stepup id:team-invitations-post
       const res = await fetchApi(apiPath.teamInvitations(teamId), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -60,6 +69,7 @@ export function TeamInviteByEmailSection({ teamId, onSuccess }: Props) {
         return;
       }
       if (!res.ok) {
+        if (await handleStepUpError(res, inlineReauth.triggerOnStaleError)) return;
         throw new Error("Failed");
       }
       // The invitation exists from here on: nothing below may be reported as
@@ -88,6 +98,10 @@ export function TeamInviteByEmailSection({ teamId, onSuccess }: Props) {
       setInviting(false);
     }
   };
+
+  useEffect(() => {
+    inviteRetryRef.current = () => handleInvite();
+  });
 
   return (
     <section className="space-y-4">
@@ -151,6 +165,14 @@ export function TeamInviteByEmailSection({ teamId, onSuccess }: Props) {
           </Button>
         </div>
       )}
+      <RecentSessionRequiredDialog
+        {...inlineReauth.recentSessionDialogProps}
+        cancelLabel={tCommon("cancel")}
+      />
+      <PasskeyReauthDialog
+        {...inlineReauth.reauthDialogProps}
+        cancelLabel={tCommon("cancel")}
+      />
     </section>
   );
 }

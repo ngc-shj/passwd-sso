@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,6 +25,10 @@ import { toast } from "sonner";
 import { Plus } from "lucide-react";
 import { eaErrorToI18nKey } from "@/lib/http/api-error-codes";
 import { parseJsonBodyOnce, readApiErrorBody } from "@/lib/http/read-api-error-body";
+import { handleStepUpError } from "@/lib/http/handle-step-up-error";
+import { useInlineReauth } from "@/hooks/auth/use-inline-reauth";
+import { RecentSessionRequiredDialog } from "@/components/auth/recent-session-required-dialog";
+import { PasskeyReauthDialog } from "@/components/auth/passkey-reauth-dialog";
 import { readNonEmptyStringField } from "@/lib/http/read-body-field";
 import { API_PATH } from "@/lib/constants";
 import { fetchApi, appUrl } from "@/lib/url-helpers";
@@ -53,6 +57,8 @@ export function CreateGrantDialog({ onCreated }: CreateGrantDialogProps) {
   const [waitDays, setWaitDays] = useState("7");
   const [loading, setLoading] = useState(false);
   const [created, setCreated] = useState<CreatedState | null>(null);
+  const submitRetryRef = useRef<() => Promise<void>>(async () => {});
+  const inlineReauth = useInlineReauth(() => submitRetryRef.current());
 
   const isValidEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 
@@ -81,6 +87,7 @@ export function CreateGrantDialog({ onCreated }: CreateGrantDialogProps) {
     setLoading(true);
 
     try {
+      // @stepup id:emergency-access-post
       const res = await fetchApi(API_PATH.EMERGENCY_ACCESS, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -88,6 +95,7 @@ export function CreateGrantDialog({ onCreated }: CreateGrantDialogProps) {
       });
 
       if (!res.ok) {
+        if (await handleStepUpError(res, inlineReauth.triggerOnStaleError)) return;
         const body = await readApiErrorBody(res);
         toast.error(t(eaErrorToI18nKey(body?.error)));
         return;
@@ -119,6 +127,10 @@ export function CreateGrantDialog({ onCreated }: CreateGrantDialogProps) {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    submitRetryRef.current = () => handleSubmit();
+  });
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -198,6 +210,15 @@ export function CreateGrantDialog({ onCreated }: CreateGrantDialogProps) {
           )}
         </DialogFooter>
       </DialogContent>
+
+      <RecentSessionRequiredDialog
+        {...inlineReauth.recentSessionDialogProps}
+        cancelLabel={t("cancel")}
+      />
+      <PasskeyReauthDialog
+        {...inlineReauth.reauthDialogProps}
+        cancelLabel={t("cancel")}
+      />
     </Dialog>
   );
 }

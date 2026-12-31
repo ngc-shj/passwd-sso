@@ -13,6 +13,10 @@ const { mockAuth, mockPrismaGrant, mockPrismaUser, mockTxGrantUpdateMany, mockTx
 }));
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
+const { mockRequireRecentSession } = vi.hoisted(() => ({ mockRequireRecentSession: vi.fn() }));
+vi.mock("@/lib/auth/session/recent-current-auth-method", () => ({
+  requireRecentCurrentAuthMethod: mockRequireRecentSession,
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     emergencyAccessGrant: mockPrismaGrant,
@@ -56,6 +60,7 @@ const pendingGrant = {
 describe("POST /api/emergency-access/[id]/accept", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRequireRecentSession.mockResolvedValue(null);
     mockAuth.mockResolvedValue({ user: { id: "grantee-1", email: "grantee@example.com" } });
     mockRateLimiter.check.mockResolvedValue({ allowed: true });
     mockPrismaGrant.findUnique.mockResolvedValue(pendingGrant);
@@ -65,6 +70,32 @@ describe("POST /api/emergency-access/[id]/accept", () => {
     mockPrismaGrant.updateMany.mockImplementation((...args) => mockTxGrantUpdateMany(...args));
     mockTxKeyPairCreate.mockResolvedValue({});
     mockPrismaUser.findUnique.mockResolvedValue({ email: "owner@test.com", name: "Owner Name" });
+  });
+
+  it("refuses a stale session with 403 and stores no key pair", async () => {
+    mockRequireRecentSession.mockResolvedValue(
+      Response.json({ error: "SESSION_STEP_UP_REQUIRED" }, { status: 403 }),
+    );
+    const res = await POST(
+      createRequest("POST", "http://localhost/api/emergency-access/grant-1/accept", { body: validBody }),
+      createParams({ id: "grant-1" }),
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("SESSION_STEP_UP_REQUIRED");
+    expect(mockPrismaGrant.updateMany).not.toHaveBeenCalled();
+    expect(mockTxKeyPairCreate).not.toHaveBeenCalled();
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it("tells an account the grant is not addressed to so without asking for step-up", async () => {
+    mockAuth.mockResolvedValue({ user: { id: "grantee-1", email: "someone-else@example.com" } });
+    const res = await POST(
+      createRequest("POST", "http://localhost/api/emergency-access/grant-1/accept", { body: validBody }),
+      createParams({ id: "grant-1" }),
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("NOT_AUTHORIZED_FOR_GRANT");
+    expect(mockRequireRecentSession).not.toHaveBeenCalled();
   });
 
   it("returns 401 when unauthenticated", async () => {

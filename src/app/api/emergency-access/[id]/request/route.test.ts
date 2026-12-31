@@ -13,6 +13,13 @@ const { mockAuth, mockPrismaGrant, mockPrismaUser, mockSendEmail, mockWithBypass
 }));
 
 vi.mock("@/auth", () => ({ auth: mockAuth }));
+const { mockRequireRecentSession, mockLimiterCheck } = vi.hoisted(() => ({
+  mockRequireRecentSession: vi.fn(),
+  mockLimiterCheck: vi.fn(),
+}));
+vi.mock("@/lib/auth/session/recent-current-auth-method", () => ({
+  requireRecentCurrentAuthMethod: mockRequireRecentSession,
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: { emergencyAccessGrant: mockPrismaGrant, user: mockPrismaUser },
 }));
@@ -23,7 +30,7 @@ vi.mock("@/lib/audit/audit", () => ({
   personalAuditBase: vi.fn((_, userId) => ({ scope: "PERSONAL", userId })),
 }));
 vi.mock("@/lib/security/rate-limit", () => ({
-  createRateLimiter: () => ({ check: () => Promise.resolve({ allowed: true }) }),
+  createRateLimiter: () => ({ check: mockLimiterCheck }),
 }));
 vi.mock("@/lib/tenant-rls", async (importOriginal) => ({ ...(await importOriginal()) as Record<string, unknown>,
   withBypassRls: mockWithBypassRls,
@@ -35,6 +42,8 @@ import { EA_STATUS } from "@/lib/constants";
 describe("POST /api/emergency-access/[id]/request", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRequireRecentSession.mockResolvedValue(null);
+    mockLimiterCheck.mockResolvedValue({ allowed: true });
     mockAuth.mockResolvedValue({ user: { id: "grantee-1" } });
     mockPrismaGrant.findUnique.mockResolvedValue({
       id: "grant-1",
@@ -48,6 +57,21 @@ describe("POST /api/emergency-access/[id]/request", () => {
       if (where.id === "grantee-1") return Promise.resolve({ email: "grantee@test.com", name: "Grantee Name" });
       return Promise.resolve(null);
     });
+  });
+
+  it("refuses a stale session with 403 and starts no wait period", async () => {
+    mockRequireRecentSession.mockResolvedValue(
+      Response.json({ error: "SESSION_STEP_UP_REQUIRED" }, { status: 403 }),
+    );
+    const res = await POST(
+      createRequest("POST", "http://localhost/api/emergency-access/grant-1/request"),
+      createParams({ id: "grant-1" }),
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("SESSION_STEP_UP_REQUIRED");
+    expect(mockLimiterCheck).not.toHaveBeenCalled();
+    expect(mockPrismaGrant.updateMany).not.toHaveBeenCalled();
+    expect(mockSendEmail).not.toHaveBeenCalled();
   });
 
   it("returns 401 when unauthenticated", async () => {

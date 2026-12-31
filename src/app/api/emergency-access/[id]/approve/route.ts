@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
+import { requireRecentCurrentAuthMethod } from "@/lib/auth/session/recent-current-auth-method";
 import { prisma } from "@/lib/prisma";
 import { transition } from "@/lib/emergency-access/emergency-access-state";
 import { logAuditInTx, personalAuditBase } from "@/lib/audit/audit";
@@ -37,6 +38,10 @@ async function handlePOST(
   if (!grant || grant.ownerId !== session.user.id) {
     return notFound();
   }
+
+  // @stepup id:emergency-access-approve-post method:POST
+  const stepUpError = await requireRecentCurrentAuthMethod(req, session.user.id);
+  if (stepUpError) return stepUpError;
 
   // Atomic compare-and-swap on status: blocks concurrent transitions out of the
   // permitted from-set even if a parallel revoke/request/etc. lands between
