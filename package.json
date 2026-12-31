@@ -107,7 +107,7 @@
     "react-hook-form": "^7.93.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "resend": "^6.49.0",
+    "resend": "^6.51.2",
     "sonner": "2.0.8",
     "tailwind-merge": "^3.7.3",
     "undici": "^7.30.5",
