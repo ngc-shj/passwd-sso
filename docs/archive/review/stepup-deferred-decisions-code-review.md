@@ -19,7 +19,22 @@ raised: swapped `dryRun` and `force` in the sync replay (the only caller sends b
 false), and the invitation gate placed after the duplicate-member checks (still after the
 permission check and before every write).
 
+## Round 2
+
+Functionality and testing: no findings; eight more mutants turned tests red.
+
+| ID | Severity | Finding | Resolution |
+|---|---|---|---|
+| S5 | Minor | The migrate reason said the ungated upload can also lose an existing attachment; the delete can, the upload cannot. | Sentence corrected. |
+
+## Tightening-only skip — Round 2
+
+S5 was applied without a third round: one documentation sentence inside the Round 1 fix,
+with no change to code or to any decision.
+
 ## Environment
+
+- Full pre-PR checks passed on the Round 1 fix commit.
 
 - Integration tests importing a changed handler ran on a scratch database: pass.
 - E2E: not run locally; the two changed specs run in the CI E2E job.

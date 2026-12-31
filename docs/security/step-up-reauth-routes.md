@@ -232,7 +232,8 @@ gated step or a secret is still needed. These were decided on that rule:
 - `PUT /api/passwords/[id]/attachments/[attachmentId]/migrate`: rewrites one of the
   caller's own attachments and gives no one access. A cookie alone can store an
   unusable key, which loses the attachment and stops key rotation until it is deleted;
-  the ungated upload can do the same. Key rotation calls it in a loop that a refusal would stop part way.
+  the ungated delete can already do the first and the ungated upload the second. Key
+  rotation calls it in a loop that a refusal would stop part way.
 
 Revocations in the gated tables (API keys, SCIM and service-account tokens, passkeys,
 break-glass) stay gated, and so does denying a JIT request. A new route is ungated on
