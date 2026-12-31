@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import { injectSession } from "../helpers/auth";
 import { refreshSessionRecency } from "../helpers/db";
 import { getAuthState } from "../helpers/fixtures";
+import { DashboardPage } from "../page-objects/dashboard.page";
 import { VaultSetupPage } from "../page-objects/vault-setup.page";
 
 test.describe("Vault Setup", () => {
@@ -46,7 +47,8 @@ test.describe("Vault Setup", () => {
     await refreshSessionRecency(getAuthState().fresh.sessionToken);
     await setupPage.setup("MySecurePassphrase!2026");
 
-    // Should stay on the dashboard after successful setup
-    await expect(page).toHaveURL(/\/dashboard/);
+    // The form also goes away for an expired session or a locked vault; only an
+    // unlocked one offers a new item.
+    await expect(new DashboardPage(page).newItemButton).toBeVisible({ timeout: 10_000 });
   });
 });

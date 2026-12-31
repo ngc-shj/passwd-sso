@@ -256,7 +256,10 @@ export function GrantCard({ grant, currentUserId, onRefresh }: GrantCardProps) {
       const keyPair = await generateECDHKeyPair();
       const publicKeyJwk = await exportPublicKey(keyPair.publicKey);
       const privateKeyBytes = await exportPrivateKey(keyPair.privateKey);
-      const encryptedPrivKey = await encryptPrivateKey(privateKeyBytes, encryptionKey);
+      // Wipe the plaintext PKCS#8 whether or not encryption succeeded.
+      const encryptedPrivKey = await encryptPrivateKey(privateKeyBytes, encryptionKey).finally(
+        () => privateKeyBytes.fill(0),
+      );
 
       // @stepup id:emergency-access-accept-post
       const res = await fetchApi(apiPath.emergencyGrantAction(grant.id, "accept"), {

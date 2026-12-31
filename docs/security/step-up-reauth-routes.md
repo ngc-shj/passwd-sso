@@ -163,8 +163,9 @@ enough.
 
 ## Emergency access, vault setup and delegation routes (gated)
 
-The refusal of these is recovered in the page: the reauth dialog opens and the same
-action is sent again.
+The refusal of these is recovered in the page: a user with a usable passkey confirms it
+and the same action is sent again. Without one, the user is asked to sign in again and
+repeats the action.
 
 | Route | Method(s) | Class |
 |-------|-----------|-------|

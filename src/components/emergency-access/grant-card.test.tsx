@@ -532,6 +532,39 @@ function staleResponse(): Response {
   return new Response(JSON.stringify({ error: "SESSION_STEP_UP_REQUIRED" }), { status: 403 });
 }
 
+describe("GrantCard accept wipes the plaintext private key", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFetchApi.mockReset();
+    mockUseVault.mockReturnValue({
+      status: VAULT_STATUS.UNLOCKED,
+      encryptionKey: new Uint8Array(32),
+    });
+    mockGenerateECDH.mockResolvedValue({ publicKey: "pub", privateKey: "priv" });
+    mockExportPublicKey.mockResolvedValue("pub");
+  });
+
+  it.each([
+    ["encryption succeeds", async () => ({ ciphertext: "ct", iv: "iv", authTag: "tag" })],
+    ["encryption fails", async () => { throw new Error("encrypt"); }],
+  ])("when %s", async (_name, encrypt) => {
+    const pkcs8 = new Uint8Array(48).fill(0x5a);
+    mockExportPrivateKey.mockResolvedValue(pkcs8);
+    const atEncryption: Uint8Array[] = [];
+    mockEncryptPrivateKey.mockImplementation((bytes: Uint8Array) => {
+      atEncryption.push(bytes.slice());
+      return encrypt();
+    });
+    mockFetchApi.mockResolvedValue({ ok: true });
+    render(<GrantCard grant={baseGrant} currentUserId="grantee-1" onRefresh={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "accept" }));
+
+    await waitFor(() => expect(pkcs8.every((b) => b === 0)).toBe(true));
+    expect(atEncryption).toHaveLength(1);
+    expect(atEncryption[0].every((b) => b === 0x5a)).toBe(true);
+  });
+});
+
 describe("GrantCard step-up", () => {
   const requested = { ...baseGrant, status: EA_STATUS.REQUESTED };
   const vaultKey = new Uint8Array(32);
