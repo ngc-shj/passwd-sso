@@ -1,7 +1,7 @@
 /**
  * Parser for the `<name>  # reason` allowlist / baseline files of the migration
  * gates (check-destructive-migration, check-migration-transaction,
- * check-migration-rls-dml). The reason delimiter is the FIRST `#` on the line,
+ * check-migration-rls-dml) and of check-stepup-route-table. The reason delimiter is the FIRST `#` on the line,
  * so a name cannot contain one; check-destructive-wrapper-derivation's exempt
  * file keys do (`path#function`) and keep their own parser.
  */

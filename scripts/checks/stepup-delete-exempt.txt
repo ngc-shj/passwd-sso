@@ -1,8 +1,12 @@
-# Step-up exempt allowlist (check-permanent-delete-stepup.sh)
+# Step-up exempt allowlist (check-permanent-delete-stepup.sh,
+# check-stepup-route-table.mjs)
 #
 # Route files that perform an irreversible vault-data hard-delete but are
 # INTENTIONALLY exempt from the `requireRecentCurrentAuthMethod` (step-up)
 # requirement, because they are gated by a stronger / different ceremony.
+#
+# An entry covers the whole file: check-stepup-route-table.mjs reads it as every
+# mutating method the file exports needing no step-up.
 #
 # One repo-relative path per line. Lines beginning with `#` are comments.
 # Every entry MUST state, in a trailing comment, why step-up does not apply.
