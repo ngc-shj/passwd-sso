@@ -170,6 +170,7 @@ repeats the action.
 | Route | Method(s) | Class |
 |-------|-----------|-------|
 | `/api/emergency-access` | POST | identity (creates a grant; once accepted, the owner's unlocked browser sends the wrapped vault key with no prompt) |
+| `/api/emergency-access/[id]/request` | POST | identity (starts the wait period; when it ends, access opens with no further check, and the grantee's cookie also returns the wrapped keys a passphrase guess can be tested on) |
 | `/api/emergency-access/[id]/approve` | POST | identity (opens access at once, skipping the wait period) |
 | `/api/emergency-access/[id]/accept` | POST | key custody (registers the public key the vault key is wrapped to) |
 | `/api/vault/setup` | POST | key custody (registers the public key a team key is wrapped to) |
@@ -212,23 +213,26 @@ gated step or a secret is still needed. These were decided on that rule:
 
 - `POST /api/emergency-access/[id]/confirm`: the owner's client calls it in the
   background, so a refusal would never be seen. A usable wrap needs the unlocked vault
-  key. A cookie alone can store an unusable one, which breaks that grant until the
-  owner's next key rotation or a new grant; it exposes nothing.
-- `POST /api/emergency-access/[id]/request`: starts the wait period; the owner is
-  emailed and can refuse. The wrapped key opens only with the grantee's private key,
-  which is encrypted under the grantee's vault key.
+  key. A cookie alone can store an unusable one, which exposes nothing but silently
+  ends a pending request and breaks that grant until the owner's next key rotation or
+  a new grant. An owner who can no longer unlock their vault can do neither.
 - `POST /api/emergency-access/[id]/revoke`: takes access away. Refusing a pending request
-  is time-critical. A permanent revoke is undone by a new grant and a new acceptance.
-- `DELETE /api/sessions`: takes access away; undone by signing in.
+  is time-critical. A permanent revoke is undone by a new grant and a new
+  acceptance, which need the owner's unlocked vault: if the owner cannot unlock it, the
+  contact's access is lost.
+- `DELETE /api/sessions`: takes access away; undone by signing in, and on each browser
+  extension and phone by connecting it again, since their tokens are revoked too.
 - `DELETE /api/user/mcp-tokens`, `DELETE /api/user/mcp-tokens/[id]`: take access away;
   undone by a new consent, which is gated.
 - `POST /api/tenant/access-requests`: grants nothing until the approve route, which is
   gated and refuses the requester. It also accepts an `sa_` token, which has no session.
 - `POST /api/tenant/members/[userId]/reset-vault/[resetId]/revoke`: cancels a pending
-  deletion; undone by starting and approving the reset again, both gated.
+  deletion; undone by starting and approving the reset again, both gated. The start is
+  limited to one per member per day, so each cancellation can cost up to a day.
 - `PUT /api/passwords/[id]/attachments/[attachmentId]/migrate`: rewrites one of the
-  caller's own attachments, which the ungated delete can already destroy, and gives no
-  one access. Key rotation calls it in a loop that a refusal would stop part way.
+  caller's own attachments and gives no one access. A cookie alone can store an
+  unusable key, which loses the attachment and stops key rotation until it is deleted;
+  the ungated upload can do the same. Key rotation calls it in a loop that a refusal would stop part way.
 
 Revocations in the gated tables (API keys, SCIM and service-account tokens, passkeys,
 break-glass) stay gated, and so does denying a JIT request. A new route is ungated on

@@ -5,6 +5,7 @@ import { transition } from "@/lib/emergency-access/emergency-access-state";
 import { logAuditAsync, personalAuditBase } from "@/lib/audit/audit";
 import { sendEmail } from "@/lib/email";
 import { emergencyAccessRequestedEmail } from "@/lib/email/templates/emergency-access";
+import { requireRecentCurrentAuthMethod } from "@/lib/auth/session/recent-current-auth-method";
 import { createRateLimiter } from "@/lib/security/rate-limit";
 import { API_ERROR } from "@/lib/http/api-error-codes";
 import { EA_STATUS, EA_ACTOR, AUDIT_TARGET_TYPE, AUDIT_ACTION } from "@/lib/constants";
@@ -26,6 +27,11 @@ async function handlePOST(
   if (!session?.user?.id) {
     return unauthorized();
   }
+
+  // Before the limiter: a refusal must not spend the quota the retry needs.
+  // @stepup id:emergency-access-request-post method:POST
+  const stepUpError = await requireRecentCurrentAuthMethod(req, session.user.id);
+  if (stepUpError) return stepUpError;
 
   const rl = await requestLimiter.check(`rl:ea_request:${session.user.id}`);
   if (!rl.allowed) {

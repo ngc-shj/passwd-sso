@@ -31,11 +31,12 @@ someone's access or change membership. Do not gate when the method only takes ac
 away (it is also what a user does in response to a compromise), or when the cookie
 alone gains the holder nothing because a second gated step or a secret is needed.
 
-### Gated (7)
+### Gated (8)
 
 | Method | Rule | Why |
 |---|---|---|
 | `POST /api/emergency-access` | a | The owner's unlocked browser wraps the vault key for an accepted grantee with no prompt. Creating the grant is the last point where the owner is present. |
+| `POST /api/emergency-access/[id]/request` | b | Moved here in code review. When the wait ends, the vault read opens access with no further check; the same cookie then returns the owner's ciphertext, the wraps, and what a guess of the grantee's passphrase can be tested on. The owner may be unable to refuse: that is the case the feature is for. |
 | `POST /api/emergency-access/[id]/approve` | b | Removes the wait period, which is the owner's time to notice and refuse. |
 | `POST /api/emergency-access/[id]/accept` | a | Registers the public key that vault key is wrapped to; needs no invitation token. |
 | `POST /api/vault/setup` | a | Registers the public key a team admin's browser wraps the team key to, with no prompt. |
@@ -43,12 +44,11 @@ alone gains the holder nothing because a second gated step or a secret is needed
 | `POST /api/vault/delegation` | b | A delegation session is what authorizes the agent holding the MCP token to decrypt the named entries; consent grants only the ability to be authorized. The caller also supplies the entry labels the agent reads. |
 | `POST /api/teams/[teamId]/invitations` | a, b | The caller receives the token and picks the address. Once accepted, an admin's unlocked browser wraps the team key for the new member with no prompt. The direct route, `POST .../members`, is gated. |
 
-### Ungated (9)
+### Ungated (8)
 
 | Method | Why |
 |---|---|
 | `POST /api/emergency-access/[id]/confirm` | Background call; a refusal is never seen. It cannot produce a usable wrap without the unlocked vault key, and the grant and the grantee key it wraps to are created by gated methods or with the invitation token. A cookie alone can store an unusable wrap, which breaks that grant until the owner's next key rotation or a new grant; no data is exposed. |
-| `POST /api/emergency-access/[id]/request` | Starts the wait period; the owner is emailed and can refuse. The wrapped key opens only with the grantee's private key, which is encrypted under the grantee's vault key. |
 | `POST /api/emergency-access/[id]/revoke` | Only takes access away; refusing a pending request is time-critical. |
 | `DELETE /api/sessions` | Only takes access away; `DELETE /api/sessions/[id]` is already ungated. |
 | `DELETE /api/user/mcp-tokens`, `DELETE /api/user/mcp-tokens/[id]` | Only takes access away; a new grant goes through the gated consent route. |
@@ -72,26 +72,29 @@ another person's credentials or a shared integration is gated like its siblings.
 
 ### C1. Server gate
 
-Each of the seven handlers calls, directly in the exported handler:
+Each of the eight handlers calls, directly in the exported handler:
 
     // @stepup id:<id> method:POST
     const stepUpError = await requireRecentCurrentAuthMethod(req, session.user.id);
     if (stepUpError) return stepUpError;
 
-Ids: `emergency-access-post`, `emergency-access-approve-post`,
+Ids: `emergency-access-post`, `emergency-access-request-post`,
+`emergency-access-approve-post`,
 `emergency-access-accept-post`, `vault-setup-post`, `directory-sync-run-post`,
 `vault-delegation-post`, `team-invitations-post`.
 
 - **Control class**: enforceable boundary. Authority: the session row's timestamps
   read by the helper; the cookie holder cannot write them without the ceremony.
 - **Position**, before any write, email or sync run:
-  - create, delegation, and directory-sync run (after the permission check): before the
+  - create, request, delegation, and directory-sync run (after the permission check): before the
     rate limiter, so a refusal does not spend the quota the retry needs (run allows 1
     per window).
   - invitations: after the permission check, as in the members route.
   - approve: after the owner check. accept: after the grantee checks.
   - setup: after the "already set up" check, so a retry after a lost 201 still reaches
     `VAULT_ALREADY_SETUP` without a prompt.
+- **Replay**: a form keeps what the user submitted. The setup inputs are disabled while
+  it runs, and the replay validates again.
 - **Acceptance**: a stale session gets 403 `SESSION_STEP_UP_REQUIRED` and the mutation
   spy is not called; a fresh one behaves as before.
 
@@ -110,7 +113,7 @@ mutation replayed after its UI is gone.
 | Caller | Reads | On step-up refusal |
 |---|---|---|
 | `create-grant-dialog.tsx` | `error` | keep the dialog and its input, replay the submit |
-| `grant-card.tsx` approve, accept | `error` | replay by action kind; accept generates a new key pair |
+| `grant-card.tsx` request, approve, accept | `error` | replay by action kind; accept generates a new key pair |
 | `directory-sync-card.tsx` run | `error`, `details` | replay with the same `configId`, `dryRun`, `force` |
 | `vault-context.tsx` `setup` | `error` | throw `StepUpRequiredError`; the existing `finally` zeroes the keys. `setup` generates every key and salt inside the call, so a replay starts from the passphrase alone |
 | `vault-setup-wizard.tsx` | the thrown error | keep the typed passphrase, replay the submit |
@@ -123,21 +126,21 @@ accepts, and the shared readers cache the parse, so a later read still works. Th
 does not accept `isStepUpRequired`. The reauth dialogs are rendered outside any
 `AlertDialogContent`.
 
-No other client calls the seven (for the two added, `rg` over the same trees finds only
+No other client calls the eight (for the two added, `rg` over the same trees finds only
 the web callers above): `rg -ln 'directory-sync|emergency-access|vault/setup'
 ios cli/src extension/src load-test` returns nothing.
 
 ### C3. Records
 
-- The doc: seven rows in gated tables (a new "Emergency access, vault setup and
+- The doc: eight rows in gated tables (a new "Emergency access, vault setup and
   delegation routes (gated)" table; directory-sync in the tenant table; invitations in
   the team table); the 15 "not decided" rows and the invitation POST row leave the
   Deferred table. The decision rule and the ungated reasons go in a section "Mutations
   decided not to need step-up" as bullets: the gate rejects a table row naming a route
   outside a gated or Deferred section. The sentence saying emergency access is undecided
   is replaced.
-- `stepup-ungated-routes.txt`: nine entries whose reasons cite that section.
-- `stepup-route-paths.json`: seven ids.
+- `stepup-ungated-routes.txt`: eight entries whose reasons cite that section.
+- `stepup-route-paths.json`: eight ids.
 - **Forbidden patterns**: `pattern: not decided` in the doc — reason: the issue's exit
   condition. `pattern: SKIP_PRE_PR_GATE` — reason: gates run.
 
@@ -150,6 +153,7 @@ ios cli/src extension/src load-test` returns nothing.
   | Route | Not called when stale | Answered before step-up |
   |---|---|---|
   | create | limiter, create, email | |
+  | request | limiter, `updateMany`, email | |
   | approve | `updateMany`, audit, email | non-owner: 404 |
   | accept | `updateMany`, key pair create, email | wrong address: `NOT_AUTHORIZED_FOR_GRANT` |
   | run (also with `force`, `dryRun`) | limiter, `runDirectorySync` | no permission |
@@ -206,13 +210,14 @@ ios cli/src extension/src load-test` returns nothing.
 
 | ID | Subject | Status |
 |----|---------|--------|
-| C1 | Server gate on seven handlers | locked |
+| C1 | Server gate on eight handlers | locked |
 | C2 | Client recovery | locked |
 | C3 | Doc, list and manifest records | locked |
 
 ## Implementation Checklist
 
-- [x] C1: `emergency-access/route.ts`, `emergency-access/[id]/approve/route.ts`,
+- [x] C1: `emergency-access/route.ts`, `emergency-access/[id]/request/route.ts`,
+  `emergency-access/[id]/approve/route.ts`,
   `emergency-access/[id]/accept/route.ts`, `vault/setup/route.ts`,
   `vault/delegation/route.ts`, `directory-sync/[id]/run/route.ts`,
   `teams/[teamId]/invitations/route.ts` call `requireRecentCurrentAuthMethod`.

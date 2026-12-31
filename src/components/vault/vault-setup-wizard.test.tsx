@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
 // ── Hoisted mocks ──────────────────────────────────────────
@@ -309,6 +309,37 @@ describe("VaultSetupWizard step-up", () => {
     await waitFor(() => expect(mockSetup).toHaveBeenCalledTimes(2));
     expect(mockSetup.mock.calls).toEqual([[VALID_PASSPHRASE], [VALID_PASSPHRASE]]);
     expect(screen.queryByText("setupError")).toBeNull();
+  });
+
+  it("locks both inputs while setup runs, so a replay sends what was confirmed", async () => {
+    let refuse: (reason: Error) => void = () => {};
+    mockCanUsePasskeyRecovery.mockResolvedValue(false);
+    mockSetup.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+    );
+    submit();
+
+    expect(screen.getByLabelText("passphrase")).toBeDisabled();
+    expect(screen.getByLabelText("confirmPassphrase")).toBeDisabled();
+    refuse(new StepUpRequiredError());
+    await waitFor(() => expect(screen.getByLabelText("passphrase")).toBeEnabled());
+    expect(screen.getByLabelText("confirmPassphrase")).toBeEnabled();
+  });
+
+  it("does not replay a passphrase that no longer matches its confirmation", async () => {
+    mockCanUsePasskeyRecovery.mockResolvedValue(true);
+    mockSetup.mockRejectedValueOnce(new StepUpRequiredError());
+    submit();
+    const verify = await screen.findByTestId("passkey-reauth-action");
+    typeInto("passphrase", `${VALID_PASSPHRASE}x`);
+    await act(async () => {
+      fireEvent.click(verify);
+    });
+
+    expect(mockReauthenticateWithPasskey).toHaveBeenCalledTimes(1);
+    expect(mockSetup).toHaveBeenCalledTimes(1);
   });
 
   it("asks for a fresh sign-in when no passkey is available", async () => {

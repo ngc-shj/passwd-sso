@@ -585,10 +585,30 @@ describe("GrantCard step-up", () => {
     mockEncryptPrivateKey.mockResolvedValue({ ciphertext: "ct", iv: "iv", authTag: "tag" });
   });
 
-  function clickApprove() {
-    const buttons = screen.getAllByText("approveRequest");
+  const idle = { ...baseGrant, status: EA_STATUS.IDLE };
+
+  // The trigger, then its confirmation dialog's action: both render under the mocks.
+  function clickLast(text: string) {
+    const buttons = screen.getAllByText(text);
     fireEvent.click(buttons[buttons.length - 1]);
   }
+  const clickApprove = () => clickLast("approveRequest");
+  const clickRequest = () => clickLast("requestAccess");
+
+  it("requests access to the same grant after a passkey reauth", async () => {
+    mockFetchApi.mockResolvedValueOnce(staleResponse()).mockResolvedValueOnce({ ok: true });
+    const onRefresh = vi.fn();
+    render(<GrantCard grant={idle} currentUserId="grantee-1" onRefresh={onRefresh} />);
+    clickRequest();
+    fireEvent.click(await screen.findByTestId("passkey-reauth-action"));
+
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
+    expect(mockFetchApi.mock.calls.map((c) => c[0])).toEqual([
+      "/api/emergency-access/grant-1/request",
+      "/api/emergency-access/grant-1/request",
+    ]);
+    expect(mockToastError).not.toHaveBeenCalled();
+  });
 
   it("approves the same grant after a passkey reauth", async () => {
     mockFetchApi.mockResolvedValueOnce(staleResponse()).mockResolvedValueOnce({ ok: true });
@@ -625,6 +645,7 @@ describe("GrantCard step-up", () => {
   });
 
   it.each([
+    ["request", idle, "grantee-1", clickRequest],
     ["approve", requested, "owner-1", clickApprove],
     [
       "accept",

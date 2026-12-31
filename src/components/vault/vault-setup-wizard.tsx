@@ -50,6 +50,7 @@ export function VaultSetupWizard({ contextMessage }: VaultSetupWizardProps) {
   const inlineReauth = useInlineReauth(() => setupRetryRef.current());
 
   const submitSetup = async () => {
+    if (!isValid) return;
     setLoading(true);
     setError("");
     try {
@@ -92,7 +93,6 @@ export function VaultSetupWizard({ contextMessage }: VaultSetupWizardProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isValid) return;
     await submitSetup();
   };
 
@@ -130,6 +130,9 @@ export function VaultSetupWizard({ contextMessage }: VaultSetupWizardProps) {
                   placeholder={t("passphrasePlaceholder")}
                   autoComplete="new-password"
                   required
+                  // A step-up replay submits these values again: they must stay
+                  // the ones the user confirmed.
+                  disabled={loading}
                 />
                 <Button
                   type="button"
@@ -181,6 +184,7 @@ export function VaultSetupWizard({ contextMessage }: VaultSetupWizardProps) {
                 placeholder={t("confirmPlaceholder")}
                 autoComplete="new-password"
                 required
+                disabled={loading}
               />
               {confirm && passphrase !== confirm && (
                 <p className="text-xs text-destructive">

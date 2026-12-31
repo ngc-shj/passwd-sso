@@ -42,7 +42,15 @@ export function PasskeyReauthDialog({
   onAction,
 }: Props) {
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => {
+        // Escape would hide the dialog without stopping the ceremony, and the
+        // action would still be sent.
+        if (!next && isReauthenticating) return;
+        onOpenChange(next);
+      }}
+    >
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>

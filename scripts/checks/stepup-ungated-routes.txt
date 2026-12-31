@@ -92,7 +92,6 @@ DELETE /api/share-links/[id]  # revokes a share link
 # ─── Requests or prepares; the granting step is a separate route ───
 POST /api/teams  # creates a team and its first key for the caller, who needs TEAM_CREATE; no existing team changes
 POST /api/tenant/access-requests  # files a JIT request; the approve route grants it (doc: decided not to need step-up)
-POST /api/emergency-access/[id]/request  # starts the wait period the owner can refuse in (doc: decided not to need step-up)
 POST /api/emergency-access/[id]/confirm  # background call storing a wrap made with the unlocked vault key (doc: decided not to need step-up)
 POST /api/vault/ssh/sign-authorize  # authorizes and audits one signature the CLI agent makes with a key it already holds
 

@@ -68,6 +68,7 @@
   "tenant-webhook-delete": { "method": "DELETE", "pathTokens": ["apiPath.tenantWebhookById", "/api/tenant/webhooks/"] },
   "tenant-team-owner-post": { "method": "POST", "pathTokens": ["apiPath.tenantTeamOwner", "/api/tenant/teams/"] },
   "emergency-access-post": { "method": "POST", "pathTokens": ["API_PATH.EMERGENCY_ACCESS"] },
+  "emergency-access-request-post": { "method": "POST", "pathTokens": ["apiPath.emergencyGrantAction"] },
   "emergency-access-approve-post": { "method": "POST", "pathTokens": ["apiPath.emergencyGrantAction"] },
   "emergency-access-accept-post": { "method": "POST", "pathTokens": ["apiPath.emergencyGrantAction"] },
   "vault-setup-post": { "method": "POST", "pathTokens": ["API_PATH.VAULT_SETUP", "/api/vault/setup"] },
