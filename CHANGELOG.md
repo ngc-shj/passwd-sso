@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.6.3](https://github.com/ngc-shj/passwd-sso/compare/passwd-sso-v0.6.2...passwd-sso-v0.6.3) (2026-12-31)
+
+
+### Features
+
+* **security:** decide step-up for the 15 undecided mutations ([#1146](https://github.com/ngc-shj/passwd-sso/issues/1146)) ([a80ec59](https://github.com/ngc-shj/passwd-sso/commit/a80ec59eb4d2022084b57ae7ce629a47b840c836))
+
+
+### Bug Fixes
+
+* answer 404, not 500, for malformed and unknown ids ([#1132](https://github.com/ngc-shj/passwd-sso/issues/1132)) ([4704118](https://github.com/ngc-shj/passwd-sso/commit/4704118d3559e9f8ea255c8f615e12c3c516d216))
+* **deps:** override mysql2, node-html-parser and audit-fix parse5, semver ([#1130](https://github.com/ngc-shj/passwd-sso/issues/1130)) ([58cd8ff](https://github.com/ngc-shj/passwd-sso/commit/58cd8ff0a5f54f490e44dd914770fb5c78533c85))
+* **security:** raise js-yaml and minimatch override floors ([#1142](https://github.com/ngc-shj/passwd-sso/issues/1142)) ([17bc96f](https://github.com/ngc-shj/passwd-sso/commit/17bc96fdbac1631b4933f8bc229d4c8ed6abd975))
+
 ## [0.6.2](https://github.com/ngc-shj/passwd-sso/compare/passwd-sso-v0.6.1...passwd-sso-v0.6.2) (2026-12-20)
 
 
