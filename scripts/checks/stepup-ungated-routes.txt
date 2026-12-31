@@ -1,0 +1,143 @@
+# Mutations that require no step-up (check-stepup-route-table.mjs)
+#
+# Every POST/PUT/PATCH/DELETE handler under src/app/api either enforces step-up
+# and has a row in a gated table of docs/security/step-up-reauth-routes.md, or is
+# in that doc's Deferred table, or stepup-delete-exempt.txt, or here.
+#
+# One `METHOD /api/path  # reason` per line. The reason states a fact about the
+# handler (what authenticates it, or what it changes) or cites a recorded
+# decision. It is not a place to park an open question. If the effect falls in a gated class of the doc (or a sibling
+# route with the same effect is gated) and the handler asks for no other fresh
+# proof, add step-up and a gated row, or a Deferred row.
+
+# ─── No browser session: a stale cookie is not what authenticates the call ───
+POST /api/admin/rotate-master-key  # answers 410 Gone, changes nothing
+POST /api/admin/rotate-master-key/initiate  # operator bearer token (verifyAdminToken)
+POST /api/admin/rotate-master-key/[rotationId]/approve  # operator bearer token (verifyAdminToken)
+POST /api/admin/rotate-master-key/[rotationId]/execute  # operator bearer token (verifyAdminToken)
+POST /api/admin/rotate-master-key/[rotationId]/revoke  # operator bearer token (verifyAdminToken)
+POST /api/maintenance/audit-outbox-purge-failed  # operator bearer token (verifyAdminToken)
+POST /api/maintenance/dcr-cleanup  # answers 410 Gone behind an operator bearer token
+POST /api/maintenance/purge-audit-logs  # operator bearer token (verifyAdminToken)
+POST /api/maintenance/purge-history  # operator bearer token (verifyAdminToken)
+POST /api/scim/v2/Users  # SCIM bearer token (authorizeScim)
+PUT /api/scim/v2/Users/[id]  # SCIM bearer token (authorizeScim)
+PATCH /api/scim/v2/Users/[id]  # SCIM bearer token (authorizeScim)
+DELETE /api/scim/v2/Users/[id]  # SCIM bearer token (authorizeScim)
+POST /api/scim/v2/Groups  # SCIM bearer token (authorizeScim)
+PUT /api/scim/v2/Groups/[id]  # SCIM bearer token (authorizeScim)
+PATCH /api/scim/v2/Groups/[id]  # SCIM bearer token (authorizeScim)
+DELETE /api/scim/v2/Groups/[id]  # SCIM bearer token (authorizeScim)
+POST /api/v1/passwords  # API key bearer token
+PUT /api/v1/passwords/[id]  # API key bearer token
+DELETE /api/v1/passwords/[id]  # API key bearer token; soft delete only, a permanent delete is refused
+POST /api/mcp  # MCP bearer token (validateMcpToken)
+POST /api/mcp/token  # OAuth token endpoint: authorization code with PKCE, or refresh token
+POST /api/mcp/revoke  # OAuth revocation endpoint: the presented token names itself
+POST /api/mcp/register  # unauthenticated dynamic client registration; grants nothing until the gated consent
+POST /api/mobile/token  # one-time bridge code with PKCE and a DPoP proof; the code comes from the gated authorize
+POST /api/mobile/token/refresh  # refresh token with a DPoP proof
+POST /api/mobile/autofill-token  # client bearer token with a DPoP proof (validateExtensionToken)
+POST /api/mobile/cache-rollback-report  # client bearer token with a DPoP proof; records an audit event
+PUT /api/mobile/favicon-pref  # client bearer token with a DPoP proof; display preference
+POST /api/extension/token  # answers 410 Gone, issues nothing
+DELETE /api/extension/token  # the presented bearer token revokes itself
+POST /api/extension/token/exchange  # one-time bridge code with a DPoP proof; the code comes from the gated bridge-code route
+POST /api/extension/token/refresh  # client bearer token with a DPoP proof, rotated on use
+POST /api/extension/key/reset  # client bearer token; revokes tokens bound to its own key
+POST /api/vault/unlock/verify  # client bearer token and the vault auth hash; a session cookie is refused
+POST /api/csp-report  # unauthenticated browser report sink
+POST /api/share-links/verify-access  # unauthenticated visitor proving a share's access password
+
+# ─── Sign-in and the re-authentication ceremony itself ───
+POST /api/auth/[...nextauth]  # Auth.js sign-in, callback and sign-out
+POST /api/auth/passkey/options  # pre-sign-in challenge
+POST /api/auth/passkey/options/email  # pre-sign-in challenge
+POST /api/auth/passkey/verify  # sign-in by WebAuthn assertion
+POST /api/auth/passkey/reauth/options  # challenge for the ceremony that makes a session recent
+POST /api/auth/passkey/reauth/verify  # the ceremony that makes a session recent (WebAuthn assertion)
+
+# ─── The handler asks for another fresh proof ───
+POST /api/vault/change-passphrase  # verifies the current passphrase (checkStoredVerifier)
+POST /api/vault/rotate-key  # verifies the current passphrase (checkStoredVerifier)
+POST /api/vault/recovery-key/generate  # verifies the current passphrase (checkStoredVerifier)
+POST /api/vault/recovery-key/recover  # verifies the recovery key's verifier hash
+POST /api/vault/unlock  # verifies the vault auth hash derived from the passphrase
+POST /api/travel-mode/disable  # verifies the passphrase (checkStoredVerifier)
+POST /api/webauthn/authenticate/options  # challenge for a WebAuthn assertion; changes nothing else
+POST /api/webauthn/authenticate/verify  # verifies a WebAuthn assertion
+POST /api/webauthn/credentials/[id]/prf/options  # challenge for the assertion the prf route verifies
+POST /api/webauthn/credentials/[id]/prf  # verifies a WebAuthn assertion by the same credential
+POST /api/emergency-access/accept  # invitation token, by the invited email's own account
+POST /api/emergency-access/reject  # invitation token; the invited account declines
+POST /api/teams/invitations/accept  # invitation token, by the invited email's own account (doc: NOT gated)
+
+# ─── Ends or refuses access, grants none ───
+DELETE /api/sessions  # signs out the caller's other sessions and extension tokens
+DELETE /api/sessions/[id]  # signs out one of the caller's sessions
+DELETE /api/vault/delegation  # ends the caller's delegation sessions; also called on vault lock
+DELETE /api/vault/delegation/[id]  # ends one of the caller's delegation sessions
+DELETE /api/tenant/operator-tokens/[id]  # revokes a token; decided for incident-response speed (docs/archive/review/admin-token-redesign-plan.md)
+POST /api/emergency-access/[id]/decline  # the invited account declines a grant
+DELETE /api/share-links/[id]  # revokes a share link
+
+# ─── Requests or prepares; the granting step is a separate route ───
+POST /api/vault/setup  # stores the first vault key; refused once a vault exists, so no key is replaced
+POST /api/emergency-access/[id]/accept  # the invited account registers its public key; the owner's confirm gives access
+POST /api/teams  # creates a team and its first key for the caller, who needs TEAM_CREATE; no existing team changes
+POST /api/vault/ssh/sign-authorize  # authorizes and audits one signature the CLI agent makes with a key it already holds
+
+# ─── The caller's own content (doc: NOT gated) ───
+POST /api/passwords  # creates an entry
+PUT /api/passwords/[id]  # updates an entry; the previous version is kept in history
+POST /api/passwords/[id]/restore  # restores from trash
+POST /api/passwords/[id]/history/[historyId]/restore  # restores an earlier version
+POST /api/passwords/[id]/attachments  # adds an attachment
+DELETE /api/passwords/[id]/attachments/[attachmentId]  # deletes one attachment for good; the doc leaves attachments ungated
+POST /api/passwords/bulk-archive  # archives entries, reversible
+POST /api/passwords/bulk-restore  # restores entries from trash
+POST /api/passwords/bulk-trash  # moves entries to trash, reversible
+POST /api/passwords/bulk-import  # creates entries
+POST /api/passwords/generate  # returns a random password, stores nothing
+POST /api/folders  # creates a folder
+PUT /api/folders/[id]  # renames or moves a folder
+DELETE /api/folders/[id]  # deletes a folder, not the entries in it
+POST /api/tags  # creates a tag
+PUT /api/tags/[id]  # updates a tag
+DELETE /api/tags/[id]  # deletes a tag, not the entries carrying it
+POST /api/share-links  # shares one entry the caller can read
+POST /api/sends  # creates a text send from content the caller supplies
+POST /api/sends/file  # creates a file send from content the caller supplies
+
+# ─── Team content (doc: NOT gated) ───
+PUT /api/teams/[teamId]  # team name and description only
+POST /api/teams/[teamId]/passwords  # creates an entry
+PUT /api/teams/[teamId]/passwords/[id]  # updates an entry; the previous version is kept in history
+POST /api/teams/[teamId]/passwords/[id]/restore  # restores from trash
+POST /api/teams/[teamId]/passwords/[id]/history/[historyId]/restore  # restores an earlier version
+POST /api/teams/[teamId]/passwords/[id]/favorite  # the caller's own favorite flag
+POST /api/teams/[teamId]/passwords/[id]/attachments  # adds an attachment
+DELETE /api/teams/[teamId]/passwords/[id]/attachments/[attachmentId]  # deletes one attachment for good; the doc leaves attachments ungated
+POST /api/teams/[teamId]/passwords/bulk-archive  # archives entries, reversible
+POST /api/teams/[teamId]/passwords/bulk-restore  # restores entries from trash
+POST /api/teams/[teamId]/passwords/bulk-trash  # moves entries to trash, reversible
+POST /api/teams/[teamId]/passwords/bulk-import  # creates entries
+POST /api/teams/[teamId]/folders  # creates a folder
+PUT /api/teams/[teamId]/folders/[id]  # renames or moves a folder
+DELETE /api/teams/[teamId]/folders/[id]  # deletes a folder, not the entries in it
+POST /api/teams/[teamId]/tags  # creates a tag
+PUT /api/teams/[teamId]/tags/[id]  # updates a tag
+DELETE /api/teams/[teamId]/tags/[id]  # deletes a tag, not the entries carrying it
+
+# ─── Preferences, notices and records ───
+POST /api/travel-mode/enable  # hides entries from the caller; turning it off needs the passphrase
+PUT /api/user/locale  # display preference
+PUT /api/user/favicon-pref  # display preference
+PATCH /api/webauthn/credentials/[id]  # renames a passkey
+PATCH /api/notifications  # marks notifications read
+PATCH /api/notifications/[id]  # marks a notification read
+DELETE /api/notifications/[id]  # dismisses a notification
+POST /api/watchtower/start  # rate-limits a scan the client runs
+POST /api/watchtower/alert  # notifies the caller of breaches their client found
+POST /api/audit-logs/export  # records that the client exported entries
+POST /api/audit-logs/import  # records that the client imported entries

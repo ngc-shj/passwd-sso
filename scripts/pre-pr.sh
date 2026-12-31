@@ -375,6 +375,7 @@ queue_step "Static: public-contract" node scripts/checks/check-public-contract.m
 queue_step "Static: api-error-body-drift" bash scripts/checks/check-api-error-body-drift.sh
 queue_step "Static: fail-closed-routes-have-test" bash scripts/checks/check-fail-closed-routes-have-test.sh
 queue_step "Static: permanent-delete-stepup" bash scripts/checks/check-permanent-delete-stepup.sh
+queue_step "Static: stepup-route-table" node scripts/checks/check-stepup-route-table.mjs
 queue_step "Static: step-up-client-coverage" bash scripts/checks/check-step-up-client-coverage.sh
 queue_step "Static: passkey-mint-gate" bash scripts/checks/check-passkey-mint-gate.sh
 queue_step "Static: raw-body-read" bash scripts/checks/check-raw-body-read.sh

@@ -45,9 +45,9 @@
 #     file, regardless of which HTTP method or branch it guards. This holds for
 #     today's routes because every matched file is single-purpose (the
 #     destructive method IS the gated one), but a future multi-handler route
-#     that step-up's a GET while leaving its DELETE unguarded would pass. Such
-#     routes need manual confirmation.
+#     that step-up's a GET while leaving its DELETE unguarded would pass here.
 #   - A step-up call that is COMMENTED OUT still satisfies the call-pattern grep.
+# check-stepup-route-table.mjs reads the handlers per method and catches both.
 # The guard targets the realistic failure mode — a new destructive route landing
 # with no step-up at all, or the line being deleted — both of which it catches.
 # Deliberately commenting out / misplacing a security check is a conscious act

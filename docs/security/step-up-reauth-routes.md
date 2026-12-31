@@ -173,6 +173,18 @@ ceremony is stronger. Recorded in `scripts/checks/stepup-delete-exempt.txt`.
 |-------|--------|--------------|
 | `/api/teams/[teamId]/invitations` | POST | invite is a *precursor* to membership; no immediate key access (the grant happens at member-add / confirm-key, both gated). Re-evaluate if invites ever auto-grant access. |
 | `/api/teams/[teamId]/invitations/[invId]` | DELETE | cancel invite — low impact (no access change). |
+| `/api/directory-sync/[id]/run` | POST | not decided. A run can deactivate members, and `force` skips the limit on how many; its config routes are gated. |
+| `/api/tenant/access-requests` | POST | not decided. Files a JIT request; nothing is granted until the approve route, which is gated. Also reachable by an `sa_` token, which has no session. |
+| `/api/tenant/members/[userId]/reset-vault/[resetId]/revoke` | POST | not decided. Cancels a pending vault reset, so it prevents a deletion; starting and approving a reset are gated. |
+| `/api/user/mcp-tokens` | DELETE | not decided. Revokes the caller's MCP grants; `/api/api-keys/[id]` DELETE is gated. |
+| `/api/user/mcp-tokens/[id]` | DELETE | not decided. Same as above, for one grant. |
+| `/api/emergency-access` | POST | not decided. Creates a grant; it gives no access until the owner confirms the key. |
+| `/api/emergency-access/[id]/confirm` | POST | not decided. Stores the vault key wrapped for the grantee; producing the wrap needs the unlocked vault. |
+| `/api/emergency-access/[id]/request` | POST | not decided. The grantee starts the wait period, after which access opens; the owner is emailed and can refuse until then. |
+| `/api/emergency-access/[id]/approve` | POST | not decided. Activates a requested grant at once, skipping the wait period, on the owner's session alone. |
+| `/api/emergency-access/[id]/revoke` | POST | not decided. Ends a grantee's access; `permanent` also erases the wrapped key. |
+| `/api/passwords/[id]/attachments/[attachmentId]/migrate` | PUT | not decided. Re-wraps a legacy attachment under a new key; the team counterpart is gated. |
+| `/api/vault/delegation` | POST | not decided. Lets an MCP token the user already consented to (gated) use named entries. |
 
 ## Maintenance
 
@@ -185,11 +197,18 @@ ceremony is stronger. Recorded in `scripts/checks/stepup-delete-exempt.txt`.
   reject test asserting the mutation spy is not called. Missing the centralized mock
   silently 401s every existing test for that handler.
 - This doc is the lightweight stand-in for a centralized operation-sensitivity guard
-  (the structural SSoT — see PR #606 SC2). For one gated class it is now
-  machine-enforced: **class 7 (irreversible vault-data delete)** is checked by
-  `scripts/checks/check-permanent-delete-stepup.sh` (wired into `pre-pr.sh` and CI).
-  A new route that hard-deletes password entries without step-up — and is not in
-  `scripts/checks/stepup-delete-exempt.txt` — fails CI. The other gated classes
-  (identity/key/sink/policy/mint) are not yet machine-enforced; for those this table
-  remains the audit surface, conformance-checkable with
-  `grep -rL requireRecentCurrentAuthMethod <each gated route file>`.
+  (the structural SSoT — see PR #606 SC2), and its tables are machine-read. Two
+  gates in `pre-pr.sh` and CI hold it to the code:
+  - `scripts/checks/check-stepup-route-table.mjs` compares every table with the
+    handlers, method by method. It fails on a gated row whose handler does not
+    enforce step-up, a handler that enforces it without a row, a
+    POST/PUT/PATCH/DELETE under `src/app/api` that is classified nowhere, and an
+    entry for a route or method that no longer exists. A mutation that needs no
+    step-up goes in `scripts/checks/stepup-ungated-routes.txt` with a reason; one
+    whose need is an open question goes in the Deferred table above. It does not
+    check that the call precedes the mutation, or a GET that changes state unless
+    it is listed or calls the helper; its header lists the limits.
+  - `scripts/checks/check-permanent-delete-stepup.sh` starts from the delete
+    primitives instead: a route file that hard-deletes password entries without
+    step-up — and is not in `scripts/checks/stepup-delete-exempt.txt` — fails,
+    whatever the tables say (class 7).
