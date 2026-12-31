@@ -131,6 +131,19 @@ describe("accepted", () => {
     files[EXEMPT] = "src/app/api/b/route.ts  # one-time token ceremony\n";
     expect(findings()).toEqual([]);
   });
+
+  it("every method of a multi-method row, beside a file that is not a route", () => {
+    files[NOTE] = IMPORT + handler("PUT", GUARD) + handler("DELETE", GUARD);
+    files["src/app/api/notes/helpers.ts"] = "export const helper = () => null;\n";
+    files[DOC] = docWith({ gated: "| `/api/notes` | PUT, DELETE | lifecycle |\n" });
+    expect(findings()).toEqual([]);
+  });
+});
+
+it("sorts the findings", () => {
+  files["src/app/api/a/route.ts"] = handler("POST");
+  files["src/app/api/b/route.ts"] = handler("DELETE");
+  expect(findings().map((f) => f.match(/\w+ \/api\/\w+/)[0])).toEqual(["DELETE /api/b", "POST /api/a"]);
 });
 
 describe("GATED_WITHOUT_STEPUP", () => {
@@ -181,6 +194,11 @@ describe("STEPUP_NOT_ENFORCED", () => {
   ])("%s", (_name, body, line) => {
     files[TEAM] = gatedRoute(body);
     only("STEPUP_NOT_ENFORCED", `${TEAM}:${line} `);
+  });
+
+  it("a dropped result in a route that is in no list", () => {
+    files[NOTE] = IMPORT + handler("POST", "  await requireRecentCurrentAuthMethod(req, userId);\n");
+    only("STEPUP_NOT_ENFORCED", `${NOTE}:3 `);
   });
 
   it("a same-file helper", () => {

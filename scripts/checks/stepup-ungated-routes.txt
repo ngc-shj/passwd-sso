@@ -6,9 +6,13 @@
 #
 # One `METHOD /api/path  # reason` per line. The reason states a fact about the
 # handler (what authenticates it, or what it changes) or cites a recorded
-# decision. It is not a place to park an open question. If the effect falls in a gated class of the doc (or a sibling
-# route with the same effect is gated) and the handler asks for no other fresh
-# proof, add step-up and a gated row, or a Deferred row.
+# decision. It is not a place to park an open question: when all of these hold,
+# add step-up and a gated row, or a Deferred row, instead of a line here.
+#   - the method accepts a browser session;
+#   - its effect falls in a gated class of the doc or leads directly to one, or
+#     a sibling route with the same effect is gated;
+#   - the handler asks for no other fresh proof;
+#   - no decision against step-up is recorded.
 
 # ─── No browser session: a stale cookie is not what authenticates the call ───
 POST /api/admin/rotate-master-key  # answers 410 Gone, changes nothing
@@ -62,7 +66,7 @@ POST /api/vault/change-passphrase  # verifies the current passphrase (checkStore
 POST /api/vault/rotate-key  # verifies the current passphrase (checkStoredVerifier)
 POST /api/vault/recovery-key/generate  # verifies the current passphrase (checkStoredVerifier)
 POST /api/vault/recovery-key/recover  # verifies the recovery key's verifier hash
-POST /api/vault/unlock  # verifies the vault auth hash derived from the passphrase
+POST /api/vault/unlock  # verifies the vault auth hash, which proves the client holds the vault secret key
 POST /api/travel-mode/disable  # verifies the passphrase (checkStoredVerifier)
 POST /api/webauthn/authenticate/options  # challenge for a WebAuthn assertion; changes nothing else
 POST /api/webauthn/authenticate/verify  # verifies a WebAuthn assertion

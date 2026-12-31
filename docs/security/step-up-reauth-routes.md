@@ -182,7 +182,7 @@ ceremony is stronger. Recorded in `scripts/checks/stepup-delete-exempt.txt`.
 | `/api/emergency-access/[id]/confirm` | POST | not decided. Stores the vault key wrapped for the grantee; producing the wrap needs the unlocked vault. |
 | `/api/emergency-access/[id]/request` | POST | not decided. The grantee starts the wait period, after which access opens; the owner is emailed and can refuse until then. |
 | `/api/emergency-access/[id]/approve` | POST | not decided. Activates a requested grant at once, skipping the wait period, on the owner's session alone. |
-| `/api/emergency-access/[id]/revoke` | POST | not decided. Ends a grantee's access; `permanent` also erases the wrapped key. |
+| `/api/emergency-access/[id]/revoke` | POST | not decided. With `permanent`, ends the grant and erases the wrapped key; without it, refuses a pending request and leaves the grant in place. |
 | `/api/passwords/[id]/attachments/[attachmentId]/migrate` | PUT | not decided. Re-wraps a legacy attachment under a new key; the team counterpart is gated. |
 | `/api/vault/delegation` | POST | not decided. Lets an MCP token the user already consented to (gated) use named entries. |
 
