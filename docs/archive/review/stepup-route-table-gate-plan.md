@@ -56,7 +56,7 @@ calls.
 
 `parseRouteTables(markdown) → { gated: Map<key, sections[]>, deferred: Set<key> }`, key = `"METHOD /api/path"`.
 
-- Sections whose `##` heading contains `(gated` are gated; the `## Deferred` section is deferred.
+- Sections whose `##` heading contains `routes (gated` are gated; the `## Deferred` section is deferred.
 - A table row naming `/api/` whose first cell is not exactly one backticked path, a route row in any other
   section, a method cell that is not exactly a
   comma-separated list of HTTP methods, no gated row at all, or no Deferred section ⇒ `DOC_FORMAT`.
@@ -127,15 +127,14 @@ One rule decides between this list and the doc's Deferred table, applied to all 
 **the method accepts a browser session, its effect is in a gated class or is a direct precursor of one (or the
 route acting on the same kind of object is gated), it asks for no other fresh proof (passphrase verifier,
 WebAuthn assertion, one-time token), and no decision is recorded ⇒ Deferred**, so an open question is not
-filed as settled. Result, 12 rows: `directory-sync/[id]/run` POST; `emergency-access` POST and
-its `[id]/request`, `[id]/approve`, `[id]/confirm`, `[id]/revoke` POST; `passwords/[id]/attachments/[attachmentId]/migrate`
-PUT; `vault/delegation` POST; `tenant/access-requests` POST;
+filed as settled. Result, 15 rows: `directory-sync/[id]/run` POST; `emergency-access` POST and
+its `[id]/accept`, `[id]/request`, `[id]/approve`, `[id]/confirm`, `[id]/revoke` POST; `passwords/[id]/attachments/[attachmentId]/migrate`
+PUT; `vault/setup` and `vault/delegation` POST; `sessions` DELETE; `tenant/access-requests` POST;
 `tenant/members/[userId]/reset-vault/[resetId]/revoke` POST; `user/mcp-tokens` and `user/mcp-tokens/[id]`
-DELETE (revoking an API key, the same kind of object, is gated). The other 116 go to the list. Near misses:
+DELETE (revoking an API key, the same kind of object, is gated). The other 113 go to the list. Near misses:
 `tenant/operator-tokens/[id]` DELETE has a recorded decision (`admin-token-redesign-plan.md`: incident-response
-speed); ending one's own sessions or
-delegations is in no class and has no gated counterpart; `vault/setup` replaces no key, since it is refused
-once a vault exists. The gate changes no route's behaviour.
+speed); ending one of one's own sessions, or
+one's delegations, is in no class and has no gated counterpart. The gate changes no route's behaviour.
 
 ### C5 Wiring
 

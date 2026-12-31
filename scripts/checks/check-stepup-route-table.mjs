@@ -317,7 +317,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.error(findings.join("\n"));
     console.error(
       `\n${findings.length} finding(s). A mutation in a gated class of ${DOC} needs step-up AND a row there;\n` +
-        `any other mutation needs a line with a reason in ${UNGATED}.`,
+        `one whose need is undecided, a row in its Deferred table; any other, a line with a reason in ${UNGATED}.`,
     );
     process.exit(1);
   }

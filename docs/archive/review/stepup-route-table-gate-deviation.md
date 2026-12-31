@@ -5,6 +5,8 @@
 - **Files beyond the checklist.** `scripts/checks/stepup-delete-exempt.txt` and
   `scripts/checks/lib/reasoned-allowlist.mjs` got header comments naming the new gate. An exempt entry now
   also classifies every mutating method of its file, which someone adding one has to know. No entry or code changed.
+- **Classification after the plan.** Code review moved three more methods to Deferred (12 to 15 rows, 116 to 113 list
+  entries); C4 is updated.
 - **Mechanical hooks, kept as is.** `check-hardcoded-reuse` matches `"withRequestLog"` with a constant private to a
   test file, which a gate cannot import. `check-markdown-autolinks` flags issue numbers that are meant to link.
 

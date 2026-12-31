@@ -125,7 +125,7 @@ describe("accepted", () => {
   it("a mutation in each of the three not-gated lists, and an unlisted GET", () => {
     files[NOTE] = handler("GET") + handler("POST");
     files["src/app/api/a/route.ts"] = handler("PUT");
-    files["src/app/api/b/route.ts"] = handler("DELETE");
+    files["src/app/api/b/route.ts"] = handler("POST") + handler("DELETE");
     files[UNGATED] = "POST /api/notes  # creates a note\n";
     files[DOC] = docWith({ deferred: "| `/api/a` | PUT | open |\n" });
     files[EXEMPT] = "src/app/api/b/route.ts  # one-time token ceremony\n";
@@ -312,7 +312,9 @@ describe("input findings stop the run before classification", () => {
     ["no gated row", () => docWith().replaceAll("| `/api/teams/[teamId]` | DELETE |", "| none | none |")],
   ])("DOC_FORMAT: %s", (_name, text) => {
     files[DOC] = text();
-    only("DOC_FORMAT", DOC);
+    // A defect of the whole doc is reported on line 1.
+    const line = files[DOC].split("\n").findIndex((l) => l.includes("/api/notes")) + 1 || 1;
+    only("DOC_FORMAT", `${DOC}:${line} `);
   });
 
   it.each([

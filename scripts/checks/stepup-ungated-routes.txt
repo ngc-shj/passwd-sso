@@ -77,7 +77,6 @@ POST /api/emergency-access/reject  # invitation token; the invited account decli
 POST /api/teams/invitations/accept  # invitation token, by the invited email's own account (doc: NOT gated)
 
 # ─── Ends or refuses access, grants none ───
-DELETE /api/sessions  # signs out the caller's other sessions and extension tokens
 DELETE /api/sessions/[id]  # signs out one of the caller's sessions
 DELETE /api/vault/delegation  # ends the caller's delegation sessions; also called on vault lock
 DELETE /api/vault/delegation/[id]  # ends one of the caller's delegation sessions
@@ -86,21 +85,19 @@ POST /api/emergency-access/[id]/decline  # the invited account declines a grant
 DELETE /api/share-links/[id]  # revokes a share link
 
 # ─── Requests or prepares; the granting step is a separate route ───
-POST /api/vault/setup  # stores the first vault key; refused once a vault exists, so no key is replaced
-POST /api/emergency-access/[id]/accept  # the invited account registers its public key; the owner's confirm gives access
 POST /api/teams  # creates a team and its first key for the caller, who needs TEAM_CREATE; no existing team changes
 POST /api/vault/ssh/sign-authorize  # authorizes and audits one signature the CLI agent makes with a key it already holds
 
 # ─── The caller's own content (doc: NOT gated) ───
 POST /api/passwords  # creates an entry
-PUT /api/passwords/[id]  # updates an entry; the previous version is kept in history
+PUT /api/passwords/[id]  # updates an entry (doc: NOT gated); the last 20 versions of the blob are kept, the overview is not
 POST /api/passwords/[id]/restore  # restores from trash
 POST /api/passwords/[id]/history/[historyId]/restore  # restores an earlier version
 POST /api/passwords/[id]/attachments  # adds an attachment
 DELETE /api/passwords/[id]/attachments/[attachmentId]  # deletes one attachment for good; the doc leaves attachments ungated
 POST /api/passwords/bulk-archive  # archives entries, reversible
 POST /api/passwords/bulk-restore  # restores entries from trash
-POST /api/passwords/bulk-trash  # moves entries to trash, reversible
+POST /api/passwords/bulk-trash  # moves entries to trash, reversible until the trash is purged
 POST /api/passwords/bulk-import  # creates entries
 POST /api/passwords/generate  # returns a random password, stores nothing
 POST /api/folders  # creates a folder
@@ -109,6 +106,8 @@ DELETE /api/folders/[id]  # deletes a folder, not the entries in it
 POST /api/tags  # creates a tag
 PUT /api/tags/[id]  # updates a tag
 DELETE /api/tags/[id]  # deletes a tag, not the entries carrying it
+
+# ─── Shares content outside the account; the doc names no class for it ───
 POST /api/share-links  # shares one entry the caller can read
 POST /api/sends  # creates a text send from content the caller supplies
 POST /api/sends/file  # creates a file send from content the caller supplies
@@ -116,7 +115,7 @@ POST /api/sends/file  # creates a file send from content the caller supplies
 # ─── Team content (doc: NOT gated) ───
 PUT /api/teams/[teamId]  # team name and description only
 POST /api/teams/[teamId]/passwords  # creates an entry
-PUT /api/teams/[teamId]/passwords/[id]  # updates an entry; the previous version is kept in history
+PUT /api/teams/[teamId]/passwords/[id]  # updates an entry (doc: NOT gated); the last 20 versions of the blob are kept, the overview is not
 POST /api/teams/[teamId]/passwords/[id]/restore  # restores from trash
 POST /api/teams/[teamId]/passwords/[id]/history/[historyId]/restore  # restores an earlier version
 POST /api/teams/[teamId]/passwords/[id]/favorite  # the caller's own favorite flag
@@ -124,7 +123,7 @@ POST /api/teams/[teamId]/passwords/[id]/attachments  # adds an attachment
 DELETE /api/teams/[teamId]/passwords/[id]/attachments/[attachmentId]  # deletes one attachment for good; the doc leaves attachments ungated
 POST /api/teams/[teamId]/passwords/bulk-archive  # archives entries, reversible
 POST /api/teams/[teamId]/passwords/bulk-restore  # restores entries from trash
-POST /api/teams/[teamId]/passwords/bulk-trash  # moves entries to trash, reversible
+POST /api/teams/[teamId]/passwords/bulk-trash  # moves entries to trash, reversible until the trash is purged
 POST /api/teams/[teamId]/passwords/bulk-import  # creates entries
 POST /api/teams/[teamId]/folders  # creates a folder
 PUT /api/teams/[teamId]/folders/[id]  # renames or moves a folder
@@ -134,7 +133,7 @@ PUT /api/teams/[teamId]/tags/[id]  # updates a tag
 DELETE /api/teams/[teamId]/tags/[id]  # deletes a tag, not the entries carrying it
 
 # ─── Preferences, notices and records ───
-POST /api/travel-mode/enable  # hides entries from the caller; turning it off needs the passphrase
+POST /api/travel-mode/enable  # sets the flag clients use to hide entries; turning it off needs the passphrase
 PUT /api/user/locale  # display preference
 PUT /api/user/favicon-pref  # display preference
 PATCH /api/webauthn/credentials/[id]  # renames a passkey
