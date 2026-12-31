@@ -37,4 +37,8 @@ with no change to code or to any decision.
 - Full pre-PR checks passed on the Round 1 fix commit.
 
 - Integration tests importing a changed handler ran on a scratch database: pass.
-- E2E: not run locally; the two changed specs run in the CI E2E job.
+- E2E: run locally at `b03d044ff` against a production build and a throwaway database, with the
+  extension project's build skipped. The two changed specs pass (9 tests). The full suite: 216 passed,
+  2 failed, 2 skipped, 1 did not run. `session-passkey-gate` failed on a Sentry request the local DSN
+  caused and passes with Sentry unset. `rekey-body-limit` refuses any server Playwright did not start
+  itself, so its two tests run only in CI.
