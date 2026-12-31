@@ -67,8 +67,11 @@ recoverable soft-delete/trash path is friction-free. An update keeps the last 20
 versions of an entry's full blob and none of its overview, so repeated overwrites
 can push the original out; step-up does not cover that.
 
-Emergency access is in no class yet: its routes are open questions in the Deferred
-table.
+Emergency access gives another person the vault key, so it counts as classes 1 and 2
+when a route is classified. Whether to gate it is undecided: its mutations that need
+only a session are in the Deferred table, except declining a grant, which gives no
+access and is in `scripts/checks/stepup-ungated-routes.txt` with the invitation-token
+routes.
 
 ## Tenant routes (gated)
 

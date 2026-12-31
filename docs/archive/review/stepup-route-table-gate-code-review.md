@@ -37,3 +37,17 @@ Seeds rejected: conditional returns and `&&` narrowing (limit stated in the gate
 ### Environment Verification Report
 
 N/A: no environment constraints declared in Phase 1.
+
+## Round 2
+
+Round 1 findings: all resolved. Functionality and testing: no findings.
+
+| ID | Severity | Finding | Resolution |
+|---|---|---|---|
+| CS7 | Minor (R3, R49, new) | "Emergency access is in no class yet" (from the CS6 fix) would send a new emergency-access mutation to the settled list under the list's own rule | The doc now counts it as classes 1 and 2, with gating undecided |
+
+Recurring Issue Check: R3 and R49 fired (CS7); R29, R42, RT7, RT10 rechecked, clean; others as in round 1.
+
+## Round 3 (confirming CS7)
+
+No findings. All findings of rounds 1 and 2 are resolved; none is carried forward.
